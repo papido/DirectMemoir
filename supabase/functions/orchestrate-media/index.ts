@@ -2,8 +2,7 @@
 // Orchestrates AI Lyrics (GPT-4o-mini / Haiku), Music (Suno / MiniMax),
 // and Video (Fal.ai Kling / MiniMax Video) for a 30-second collaborative short film.
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { createClient } from "@supabase/supabase-js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -27,7 +26,7 @@ interface RoomData {
   status: string;
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -37,7 +36,7 @@ serve(async (req: Request) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const openAiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
     const falKey = Deno.env.get("FAL_KEY") ?? "";
-    const sunoKey = Deno.env.get("SUNO_API_KEY") ?? "";
+    // const sunoKey = Deno.env.get("SUNO_API_KEY") ?? "";
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -150,7 +149,7 @@ Respond ONLY with valid JSON with keys: "lyrics" and "video_prompts".`
     }
 
     if (videoPrompts.length < 3) {
-      videoPrompts = turns.map((t: TurnData, i: number) => {
+      videoPrompts = turns.map((t: TurnData, _i: number) => {
         return `Cinematic 8k, photorealistic ${room.genre} atmosphere: ${t.scene_text}, dynamic camera motion, atmospheric volumetric lighting, 35mm film grain`;
       });
     }

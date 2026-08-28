@@ -2,9 +2,7 @@
 // Securely receives and validates RevenueCat in-app purchase events
 // and credits the user's balance in public.profiles.
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-// @deno-types="https://esm.sh/@supabase/supabase-js@2.39.0/dist/module/index.d.ts"
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { createClient } from "@supabase/supabase-js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -20,7 +18,7 @@ const PRODUCT_CREDIT_MAP: Record<string, number> = {
   "default_pack": 3,
 };
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -56,7 +54,7 @@ serve(async (req: Request) => {
     }
 
     // Determine credits to award
-    let creditsToGrant = PRODUCT_CREDIT_MAP[productId] || 1;
+    const creditsToGrant = PRODUCT_CREDIT_MAP[productId] || 1;
 
     // Only process relevant purchase events
     const qualifyingEvents = [
