@@ -1,0 +1,377 @@
+// AuthScreen: Email, Password, Google, Apple ID & Guest Demo Access
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+} from 'react-native';
+import { Film, Mail, Lock, User, Sparkles, ChevronRight, Zap } from 'lucide-react-native';
+import { useAuthStore } from '../stores/authStore';
+import { THEME } from '../constants/theme';
+
+interface AuthScreenProps {
+  onAuthenticated: () => void;
+}
+
+export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('');
+
+  const {
+    signInWithEmail,
+    signUpWithEmail,
+    signInWithGoogle,
+    signInWithApple,
+    signInAsGuest,
+    isLoading,
+    error,
+  } = useAuthStore();
+
+  const handleEmailAuth = async () => {
+    if (!email || !password) return;
+    let ok = false;
+    if (isSignUp) {
+      ok = await signUpWithEmail(email, password, username || 'Director');
+    } else {
+      ok = await signInWithEmail(email, password);
+    }
+    if (ok) onAuthenticated();
+  };
+
+  const handleGoogle = async () => {
+    const ok = await signInWithGoogle();
+    if (ok) onAuthenticated();
+  };
+
+  const handleApple = async () => {
+    const ok = await signInWithApple();
+    if (ok) onAuthenticated();
+  };
+
+  const handleGuest = async () => {
+    await signInAsGuest();
+    onAuthenticated();
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Cinema Brand Header */}
+        <View style={styles.brandHeader}>
+          <View style={styles.logoBadge}>
+            <Film size={36} color="#8B5CF6" />
+          </View>
+          <Text style={styles.brandTitle}>CINERELAY</Text>
+          <Text style={styles.brandSubtitle}>Collaborative AI Short Films With Friends</Text>
+          <View style={styles.creditGiftBadge}>
+            <Zap size={14} color="#F59E0B" fill="#F59E0B" />
+            <Text style={styles.creditGiftText}>New Directors Get 2 Free Film Cuts</Text>
+          </View>
+        </View>
+
+        {/* Error notification */}
+        {error ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : null}
+
+        {/* Form Container */}
+        <View style={styles.formContainer}>
+          {isSignUp && (
+            <View style={styles.inputWrap}>
+              <User size={18} color={THEME.colors.textMuted} style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Director Handle (e.g. Quentin)"
+                placeholderTextColor={THEME.colors.textDim}
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+              />
+            </View>
+          )}
+
+          <View style={styles.inputWrap}>
+            <Mail size={18} color={THEME.colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Email address"
+              placeholderTextColor={THEME.colors.textDim}
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+          </View>
+
+          <View style={styles.inputWrap}>
+            <Lock size={18} color={THEME.colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Password"
+              placeholderTextColor={THEME.colors.textDim}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+            />
+          </View>
+
+          {/* Primary Action Button */}
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            onPress={handleEmailAuth}
+            activeOpacity={0.8}
+            disabled={isLoading}
+          >
+            {isLoading ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <Text style={styles.primaryBtnText}>
+                {isSignUp ? 'Create Director Profile' : 'Enter Writers Room'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          {/* Switch Mode */}
+          <TouchableOpacity
+            style={styles.switchRow}
+            onPress={() => setIsSignUp(!isSignUp)}
+          >
+            <Text style={styles.switchText}>
+              {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+              <Text style={styles.switchHighlight}>
+                {isSignUp ? 'Sign In' : 'Create One'}
+              </Text>
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Divider */}
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>OR CONTINUE WITH</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
+        {/* Social Logins */}
+        <View style={styles.socialRow}>
+          <TouchableOpacity style={styles.socialBtn} onPress={handleGoogle} activeOpacity={0.8}>
+            <Text style={styles.socialBtnText}>Google</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.socialBtn} onPress={handleApple} activeOpacity={0.8}>
+            <Text style={styles.socialBtnText}>Apple ID</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Instant Guest / Demo Mode Button */}
+        <TouchableOpacity
+          style={styles.guestBtn}
+          onPress={handleGuest}
+          activeOpacity={0.8}
+        >
+          <View style={styles.guestContent}>
+            <Sparkles size={16} color="#F59E0B" />
+            <Text style={styles.guestBtnText}>Instant Demo Access (Skip Login)</Text>
+          </View>
+          <ChevronRight size={16} color={THEME.colors.textDim} />
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: THEME.colors.background,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 40,
+  },
+  brandHeader: {
+    alignItems: 'center',
+    marginBottom: 28,
+  },
+  logoBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(139, 92, 246, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  brandTitle: {
+    color: '#FFF',
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: 4,
+    marginBottom: 6,
+  },
+  brandSubtitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  creditGiftBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: THEME.radius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+  },
+  creditGiftText: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 6,
+  },
+  errorBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  errorText: {
+    color: '#EF4444',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  formContainer: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    height: 48,
+  },
+  inputIcon: {
+    marginRight: 10,
+  },
+  input: {
+    flex: 1,
+    color: '#FFF',
+    fontSize: 14,
+  },
+  primaryBtn: {
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+    shadowColor: THEME.colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  primaryBtnText: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  switchRow: {
+    alignItems: 'center',
+    marginTop: 14,
+  },
+  switchText: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+  },
+  switchHighlight: {
+    color: THEME.colors.primaryLight,
+    fontWeight: '700',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 20,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: THEME.colors.border,
+  },
+  dividerText: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    fontWeight: '700',
+    marginHorizontal: 12,
+    letterSpacing: 1,
+  },
+  socialRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  socialBtn: {
+    flex: 0.48,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  socialBtnText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  guestBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.colors.surfaceHighlight,
+    borderRadius: THEME.radius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.25)',
+  },
+  guestContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  guestBtnText: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '600',
+    marginLeft: 8,
+  },
+});

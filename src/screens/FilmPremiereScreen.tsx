@@ -1,0 +1,388 @@
+// FilmPremiereScreen: Screening Room for Completed 30-second Short Film with Credits Roll & Sharing
+import React from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Image,
+} from 'react-native';
+import { ArrowLeft, Share2, Sparkles, Film, Music, MessageCircle, MessageSquare, Plus } from 'lucide-react-native';
+import { MediaSyncPlayer } from '../components/MediaSyncPlayer';
+import { CreditBadge } from '../components/CreditBadge';
+import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage } from '../services/sharing';
+import { useRoomStore } from '../stores/roomStore';
+import { StoryRoom } from '../types';
+import { THEME } from '../constants/theme';
+
+interface FilmPremiereScreenProps {
+  room: StoryRoom;
+  onBack: () => void;
+  onNewFilm: () => void;
+}
+
+export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
+  room,
+  onBack,
+  onNewFilm,
+}) => {
+  const turns = useRoomStore((s) => s.turns);
+
+  const videoSource =
+    room.final_video_url ||
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+  const audioSource =
+    room.final_song_url ||
+    'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+          <ArrowLeft size={20} color="#FFF" />
+        </TouchableOpacity>
+        <View style={styles.headerCenter}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {room.title}
+          </Text>
+          <Text style={styles.headerSub}>Premiere Screening Room</Text>
+        </View>
+        <CreditBadge />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Media Synchronized Player */}
+        <MediaSyncPlayer
+          videoUrl={videoSource}
+          songUrl={audioSource}
+          turns={turns}
+          title={room.title}
+          genre={room.genre}
+        />
+
+        {/* Film Title & Metadata */}
+        <View style={styles.metaCard}>
+          <Text style={styles.filmTitle}>"{room.title}"</Text>
+          <View style={styles.genreRow}>
+            <View style={styles.tag}>
+              <Music size={12} color="#A78BFA" />
+              <Text style={styles.tagText}>{room.genre}</Text>
+            </View>
+            <View style={styles.tag}>
+              <Text style={styles.tagText}>{room.bpm} BPM</Text>
+            </View>
+            <View style={styles.tag}>
+              <Text style={styles.tagText}>{room.musical_key}</Text>
+            </View>
+            <View style={[styles.tag, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
+              <Text style={[styles.tagText, { color: '#10B981' }]}>30s Short Film</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Social Share Bar */}
+        <View style={styles.shareSection}>
+          <Text style={styles.sectionHeading}>SHARE PREMIERE CUT</Text>
+          <View style={styles.shareButtonsRow}>
+            <TouchableOpacity
+              style={styles.whatsAppShareBtn}
+              activeOpacity={0.8}
+              onPress={() => inviteViaWhatsApp(room)}
+            >
+              <MessageCircle size={16} color="#FFF" />
+              <Text style={styles.shareBtnText}>WhatsApp</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iMessageShareBtn}
+              activeOpacity={0.8}
+              onPress={() => inviteViaIMessage(room)}
+            >
+              <MessageSquare size={16} color="#FFF" />
+              <Text style={styles.shareBtnText}>iMessage</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.generalShareBtn}
+              activeOpacity={0.8}
+              onPress={() => shareCompletedFilm(room)}
+            >
+              <Share2 size={16} color="#FFF" />
+              <Text style={styles.shareBtnText}>Share</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Film Credits Roll */}
+        <View style={styles.creditsSection}>
+          <View style={styles.creditsHeader}>
+            <Film size={16} color="#F59E0B" />
+            <Text style={styles.creditsHeading}>FILM CREDITS ROLL</Text>
+          </View>
+
+          {turns.length > 0 ? (
+            turns.map((turn, index) => (
+              <View key={turn.id} style={styles.creditItem}>
+                <View style={styles.creditIndex}>
+                  <Text style={styles.creditIndexText}>{index + 1}</Text>
+                </View>
+                <View style={styles.creditContent}>
+                  <Text style={styles.creditRole}>
+                    DIRECTOR • SCENE {index + 1}
+                  </Text>
+                  <Text style={styles.creditName}>
+                    @{turn.author_profile?.username || 'Crew Member'}
+                  </Text>
+                  <Text style={styles.creditExcerpt} numberOfLines={2}>
+                    "{turn.scene_text}"
+                  </Text>
+                </View>
+              </View>
+            ))
+          ) : (
+            <View style={styles.creditItem}>
+              <View style={styles.creditIndex}>
+                <Text style={styles.creditIndexText}>★</Text>
+              </View>
+              <View style={styles.creditContent}>
+                <Text style={styles.creditRole}>DIRECTED COLLABORATIVELY</Text>
+                <Text style={styles.creditName}>CineRelay Filmmakers</Text>
+              </View>
+            </View>
+          )}
+
+          {/* AI Engines Attributions */}
+          <View style={styles.aiAttributionBox}>
+            <Sparkles size={14} color="#8B5CF6" />
+            <Text style={styles.aiAttributionText}>
+              Soundtrack generated by Suno / MiniMax Music API. Cinematic video rendered by fal.ai Kling API.
+            </Text>
+          </View>
+        </View>
+
+        {/* Create Next Film CTA */}
+        <TouchableOpacity
+          style={styles.newFilmBtn}
+          onPress={onNewFilm}
+          activeOpacity={0.8}
+        >
+          <Plus size={18} color="#FFF" style={{ marginRight: 8 }} />
+          <Text style={styles.newFilmBtnText}>Direct Another Short Film</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: THEME.colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 54,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.surface,
+  },
+  backBtn: {
+    padding: 6,
+  },
+  headerCenter: {
+    flex: 1,
+    marginHorizontal: 12,
+  },
+  headerTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  headerSub: {
+    color: THEME.colors.primaryLight,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  metaCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  filmTitle: {
+    color: '#FFF',
+    fontSize: 22,
+    fontWeight: '900',
+    marginBottom: 10,
+  },
+  genreRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceHighlight,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+    marginRight: 6,
+    marginBottom: 6,
+  },
+  tagText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '600',
+    marginLeft: 4,
+  },
+  shareSection: {
+    marginTop: 20,
+  },
+  sectionHeading: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginBottom: 10,
+  },
+  shareButtonsRow: {
+    flexDirection: 'row',
+  },
+  whatsAppShareBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#25D366',
+    borderRadius: THEME.radius.md,
+    paddingVertical: 12,
+    marginRight: 8,
+  },
+  iMessageShareBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#007AFF',
+    borderRadius: THEME.radius.md,
+    paddingVertical: 12,
+    marginRight: 8,
+  },
+  generalShareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: THEME.colors.surfaceHighlight,
+    borderRadius: THEME.radius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.primary,
+  },
+  shareBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 6,
+  },
+  creditsSection: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.xl,
+    padding: 18,
+    marginTop: 20,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  creditsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  creditsHeading: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginLeft: 6,
+  },
+  creditItem: {
+    flexDirection: 'row',
+    marginBottom: 14,
+  },
+  creditIndex: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.surfaceHighlight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    marginTop: 2,
+  },
+  creditIndexText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  creditContent: {
+    flex: 1,
+  },
+  creditRole: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  creditName: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  creditExcerpt: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    marginTop: 3,
+    fontStyle: 'italic',
+  },
+  aiAttributionBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+    padding: 10,
+    borderRadius: 8,
+    marginTop: 4,
+  },
+  aiAttributionText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 11,
+    marginLeft: 8,
+    flex: 1,
+  },
+  newFilmBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.lg,
+    paddingVertical: 16,
+    marginTop: 20,
+  },
+  newFilmBtnText: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});

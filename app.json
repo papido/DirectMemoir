@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "CineRelay",
+    "slug": "cinerelay",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "cinerelay",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B0D13"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.cinerelay.app",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ],
+        "NSMicrophoneUsageDescription": "CineRelay needs microphone access for voice-assisted turn recording.",
+        "NSPhotoLibraryUsageDescription": "CineRelay saves your generated 30-second movies to your camera roll."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B0D13"
+      },
+      "package": "com.cinerelay.app",
+      "permissions": [
+        "RECORD_AUDIO",
+        "INTERNET",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow CineRelay to access your microphone for recording voice turns."
+        }
+      ]
+    ]
+  }
+}

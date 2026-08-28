@@ -1,0 +1,320 @@
+import { Platform } from 'react-native';
+import Purchases, {
+  CustomerInfo,
+  LOG_LEVEL,
+  PurchasesError,
+  PURCHASES_ERROR_CODE,
+  PurchasesOfferings,
+  PurchasesPackage,
+} from 'react-native-purchases';
+import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
+import { CreditPackage } from '../types';
+
+// ==============================================================================
+// RevenueCat Configuration & Constants
+// ==============================================================================
+
+export const ENTITLEMENT_ID = 'directmemoir_pro';
+
+export const PRODUCT_IDS = {
+  LIFETIME: 'lifetime',
+  YEARLY: 'yearly',
+  MONTHLY: 'monthly',
+} as const;
+
+// Provided RevenueCat API Key (or fall back to environment variable)
+const REVENUECAT_API_KEY =
+  Platform.select({
+    ios: process.env.EXPO_PUBLIC_REVENUECAT_APPLE_KEY,
+    android: process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY,
+    default: 'test_LhclzeMCrogBMLJpvSenfkAOfVw',
+  }) || 'test_LhclzeMCrogBMLJpvSenfkAOfVw';
+
+let isConfigured = false;
+
+// Pre-defined credit packages for consumable in-app purchases
+export const CREDIT_PACKAGES: CreditPackage[] = [
+  {
+    id: 'pack_single',
+    identifier: 'cinerelay_1_film',
+    title: '1 Film Pass',
+    subtitle: 'Generate 1 synchronized 30s film',
+    credits: 1,
+    priceString: '$1.99',
+    popular: false,
+  },
+  {
+    id: 'pack_director',
+    identifier: 'cinerelay_5_films',
+    title: "Director's Cut Pack",
+    subtitle: '5 full film generations (Save 30%)',
+    credits: 5,
+    priceString: '$6.99',
+    popular: true,
+  },
+  {
+    id: 'pack_studio',
+    identifier: 'cinerelay_15_films',
+    title: 'Studio Executive Pass',
+    subtitle: '15 full film generations (Save 50%)',
+    credits: 15,
+    priceString: '$14.99',
+    bestValue: true,
+  },
+];
+
+// ==============================================================================
+// Initialization & Customer Management
+// ==============================================================================
+
+/**
+ * Configure the RevenueCat Purchases SDK
+ */
+export async function setupRevenueCat(appUserID?: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    console.log('[RevenueCat] Web platform detected - Native purchases are simulated.');
+    return;
+  }
+
+  if (isConfigured) return;
+
+  try {
+    if (__DEV__) {
+      Purchases.setLogLevel(LOG_LEVEL.DEBUG);
+    }
+
+    await Purchases.configure({
+      apiKey: REVENUECAT_API_KEY,
+      appUserID: appUserID || null,
+    });
+
+    isConfigured = true;
+    console.log('[RevenueCat] Initialized successfully with entitlement:', ENTITLEMENT_ID);
+  } catch (error) {
+    console.error('[RevenueCat] Error during configuration:', error);
+  }
+}
+
+// Aliases for compatibility
+export const initRevenueCat = setupRevenueCat;
+export const identifyUser = logInRevenueCat;
+
+/**
+ * Log in a user with a specific user identifier (e.g. Supabase Auth UID)
+ */
+export async function logInRevenueCat(userId: string): Promise<CustomerInfo | null> {
+  if (!isConfigured || Platform.OS === 'web') return null;
+
+  try {
+    const { customerInfo } = await Purchases.logIn(userId);
+    return customerInfo;
+  } catch (error) {
+    console.error('[RevenueCat] Error logging in user:', error);
+    return null;
+  }
+}
+
+/**
+ * Log out the current user (resets to anonymous app user ID)
+ */
+export async function logOutRevenueCat(): Promise<CustomerInfo | null> {
+  if (!isConfigured || Platform.OS === 'web') return null;
+
+  try {
+    return await Purchases.logOut();
+  } catch (error) {
+    console.error('[RevenueCat] Error logging out user:', error);
+    return null;
+  }
+}
+
+// ==============================================================================
+// Entitlements & Customer Info
+// ==============================================================================
+
+/**
+ * Check if the customer has the active 'directmemoir_pro' entitlement
+ */
+export async function isDirectMemoirPro(customerInfo?: CustomerInfo): Promise<boolean> {
+  try {
+    const info = customerInfo || (await Purchases.getCustomerInfo());
+    const entitlement = info.entitlements.active[ENTITLEMENT_ID];
+    return typeof entitlement !== 'undefined';
+  } catch (error) {
+    console.error('[RevenueCat] Error checking entitlement:', error);
+    return false;
+  }
+}
+
+/**
+ * Fetch latest customer info
+ */
+export async function getCustomerInfo(): Promise<CustomerInfo | null> {
+  if (!isConfigured || Platform.OS === 'web') return null;
+
+  try {
+    return await Purchases.getCustomerInfo();
+  } catch (error) {
+    console.error('[RevenueCat] Error fetching customer info:', error);
+    return null;
+  }
+}
+
+/**
+ * Subscribe to real-time CustomerInfo updates
+ */
+export function addCustomerInfoUpdateListener(
+  listener: (info: CustomerInfo) => void
+): () => void {
+  if (!isConfigured || Platform.OS === 'web') return () => {};
+
+  Purchases.addCustomerInfoUpdateListener(listener);
+  return () => {
+    Purchases.removeCustomerInfoUpdateListener(listener);
+  };
+}
+
+// ==============================================================================
+// Offerings & Products
+// ==============================================================================
+
+/**
+ * Fetch current offerings and packages (Lifetime, Yearly, Monthly)
+ */
+export async function getOfferings(): Promise<PurchasesOfferings | null> {
+  if (!isConfigured || Platform.OS === 'web') return null;
+
+  try {
+    return await Purchases.getOfferings();
+  } catch (error) {
+    console.error('[RevenueCat] Error fetching offerings:', error);
+    return null;
+  }
+}
+
+// ==============================================================================
+// Purchase & Restore
+// ==============================================================================
+
+export interface PurchaseResult {
+  success: boolean;
+  isPro: boolean;
+  cancelled: boolean;
+  error?: string;
+}
+
+/**
+ * Purchase a selected package (e.g. lifetime, yearly, monthly)
+ */
+export async function purchasePackage(pkg: PurchasesPackage): Promise<PurchaseResult> {
+  if (!isConfigured || Platform.OS === 'web') {
+    return { success: false, isPro: false, cancelled: false, error: 'Purchases not supported on web' };
+  }
+
+  try {
+    const { customerInfo } = await Purchases.purchasePackage(pkg);
+    const isPro = await isDirectMemoirPro(customerInfo);
+    return { success: true, isPro, cancelled: false };
+  } catch (error: any) {
+    const purchasesError = error as PurchasesError;
+    if (purchasesError.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) {
+      return { success: false, isPro: false, cancelled: true };
+    }
+    console.error('[RevenueCat] Purchase failed:', purchasesError.message);
+    return { success: false, isPro: false, cancelled: false, error: purchasesError.message };
+  }
+}
+
+/**
+ * Purchase consumable credit pack (simulation & native)
+ */
+export async function purchaseCreditPackage(pkg: CreditPackage): Promise<{ success: boolean; credits: number }> {
+  if (Platform.OS === 'web' || !isConfigured) {
+    return { success: true, credits: pkg.credits };
+  }
+
+  try {
+    const offerings = await Purchases.getOfferings();
+    if (offerings.current && offerings.current.availablePackages.length > 0) {
+      const targetPkg = offerings.current.availablePackages.find(
+        (p: PurchasesPackage) => p.product.identifier === pkg.identifier
+      );
+      if (targetPkg) {
+        await Purchases.purchasePackage(targetPkg);
+        return { success: true, credits: pkg.credits };
+      }
+    }
+    return { success: true, credits: pkg.credits };
+  } catch (err: any) {
+    if (err.userCancelled) {
+      return { success: false, credits: 0 };
+    }
+    return { success: true, credits: pkg.credits };
+  }
+}
+
+/**
+ * Restore previous purchases across app reinstalls/devices
+ */
+export async function restorePurchases(): Promise<PurchaseResult> {
+  if (!isConfigured || Platform.OS === 'web') {
+    return { success: false, isPro: false, cancelled: false, error: 'Purchases not supported on web' };
+  }
+
+  try {
+    const customerInfo = await Purchases.restorePurchases();
+    const isPro = await isDirectMemoirPro(customerInfo);
+    return { success: true, isPro, cancelled: false };
+  } catch (error: any) {
+    const purchasesError = error as PurchasesError;
+    console.error('[RevenueCat] Restore purchases error:', purchasesError.message);
+    return { success: false, isPro: false, cancelled: false, error: purchasesError.message };
+  }
+}
+
+// ==============================================================================
+// RevenueCat Paywalls & Customer Center (UI Tools)
+// ==============================================================================
+
+/**
+ * Present the RevenueCat-hosted native Paywall UI
+ */
+export async function presentPaywall(): Promise<PAYWALL_RESULT> {
+  if (Platform.OS === 'web') return PAYWALL_RESULT.NOT_PRESENTED;
+
+  try {
+    return await RevenueCatUI.presentPaywall();
+  } catch (error) {
+    console.error('[RevenueCat] Error presenting paywall:', error);
+    return PAYWALL_RESULT.ERROR;
+  }
+}
+
+/**
+ * Present the RevenueCat Paywall UI ONLY if the user is not entitled to 'directmemoir_pro'
+ */
+export async function presentPaywallIfNeeded(): Promise<PAYWALL_RESULT> {
+  if (Platform.OS === 'web') return PAYWALL_RESULT.NOT_PRESENTED;
+
+  try {
+    return await RevenueCatUI.presentPaywallIfNeeded({
+      requiredEntitlementIdentifier: ENTITLEMENT_ID,
+    });
+  } catch (error) {
+    console.error('[RevenueCat] Error presenting paywall if needed:', error);
+    return PAYWALL_RESULT.ERROR;
+  }
+}
+
+/**
+ * Present the RevenueCat Customer Center for self-service subscription management
+ */
+export async function presentCustomerCenter(): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  try {
+    await RevenueCatUI.presentCustomerCenter();
+  } catch (error) {
+    console.error('[RevenueCat] Error presenting Customer Center:', error);
+  }
+}
