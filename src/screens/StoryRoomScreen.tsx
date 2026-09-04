@@ -1,4 +1,4 @@
-// StoryRoomScreen: Collaborative Turn-Based Scene Writing Studio
+// StoryRoomScreen: Collaborative Turn-Based Scene Writing Studio with Character Continuity & Swapping
 import React, { useState } from 'react';
 import {
   View,
@@ -10,11 +10,27 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Image,
+  Alert,
 } from 'react-native';
-import { ArrowLeft, Send, Sparkles, Clock, CheckCircle, Film, Edit3 } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Send,
+  Sparkles,
+  Clock,
+  CheckCircle,
+  Film,
+  Edit3,
+  UserCheck,
+  RefreshCw,
+  Scissors,
+  Camera,
+} from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
+import { supabase, uploadReferenceImage } from '../services/supabase';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
 
@@ -32,9 +48,17 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const currentUser = useAuthStore((s) => s.user);
   const { turns, submitTurn, isLoading } = useRoomStore();
   const [sceneText, setSceneText] = useState('');
+  const [charA, setCharA] = useState<string | null>(
+    room.character_a_url || (room.reference_images && room.reference_images[0]) || null
+  );
+  const [charB, setCharB] = useState<string | null>(
+    room.character_b_url || (room.reference_images && room.reference_images[1]) || null
+  );
+  const [isSwappingChar, setIsSwappingChar] = useState(false);
 
   const currentTurnIndex = turns.length + 1; // 1, 2, or 3
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
+  const lastVideoScreenshot = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
 
   const handleSubmit = async () => {
     if (!sceneText.trim()) return;
@@ -47,11 +71,49 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     }
   };
 
+  const handleSwapCharacter = async (characterSlot: 'A' | 'B') => {
+    try {
+      setIsSwappingChar(true);
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [16, 9],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets && result.assets[0]?.uri) {
+        const localUri = result.assets[0].uri;
+        const uploadedUrl = await uploadReferenceImage(
+          room.id,
+          localUri,
+          characterSlot === 'A' ? 10 : 20
+        );
+
+        if (characterSlot === 'A') {
+          setCharA(uploadedUrl);
+          await supabase.from('story_rooms').update({ character_a_url: uploadedUrl }).eq('id', room.id);
+        } else {
+          setCharB(uploadedUrl);
+          await supabase.from('story_rooms').update({ character_b_url: uploadedUrl }).eq('id', room.id);
+        }
+
+        Alert.alert(
+          'Character Updated',
+          `Character ${characterSlot} has been swapped for upcoming scenes while maintaining story continuity!`
+        );
+      }
+    } catch (err) {
+      console.warn('Swap character error:', err);
+    } finally {
+      setIsSwappingChar(false);
+    }
+  };
+
   // Genre specific prompt inspirations
   const getPromptInspiration = () => {
     switch (room.genre) {
       case '80s Synthwave':
-        return 'Describe a glowing highway, chrome sports car, or synth-lit downtown alley...';
+        return 'Describe Character A and Character B driving through neon highways or singing into a retro microphone...';
       case 'Cyberpunk':
         return 'Describe a towering neon holographic megacity, dark rain, or high-tech espionage...';
       case 'Orchestral Fantasy':
@@ -118,6 +180,93 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               </View>
             );
           })}
+        </View>
+
+        {/* Character Continuity & Swap Strip */}
+        <View style={styles.characterContinuityCard}>
+          <View style={styles.characterContinuityHeader}>
+            <View style={styles.charHeaderLeft}>
+              <UserCheck size={16} color="#EC4899" />
+              <Text style={styles.charSectionTitle}>Visual Character References</Text>
+            </View>
+            {turns.length >= 1 && (
+              <View style={styles.swapNoticeBadge}>
+                <Text style={styles.swapNoticeText}>Swap Allowed</Text>
+              </View>
+            )}
+          </View>
+
+          <View style={styles.charactersRow}>
+            {/* Character A */}
+            <View style={styles.charBox}>
+              <Image
+                source={{
+                  uri:
+                    charA ||
+                    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
+                }}
+                style={styles.charImage}
+              />
+              <View style={styles.charBadge}>
+                <Text style={styles.charBadgeText}>Image 1: Character A</Text>
+              </View>
+              {turns.length >= 1 && (
+                <TouchableOpacity
+                  style={styles.swapBtn}
+                  onPress={() => handleSwapCharacter('A')}
+                  activeOpacity={0.8}
+                  disabled={isSwappingChar}
+                >
+                  <RefreshCw size={11} color="#FFF" />
+                  <Text style={styles.swapBtnText}>Replace</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Character B */}
+            <View style={styles.charBox}>
+              <Image
+                source={{
+                  uri:
+                    charB ||
+                    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&auto=format&fit=crop&q=80',
+                }}
+                style={styles.charImage}
+              />
+              <View style={styles.charBadge}>
+                <Text style={styles.charBadgeText}>Image 2: Character B</Text>
+              </View>
+              {turns.length >= 1 && (
+                <TouchableOpacity
+                  style={styles.swapBtn}
+                  onPress={() => handleSwapCharacter('B')}
+                  activeOpacity={0.8}
+                  disabled={isSwappingChar}
+                >
+                  <RefreshCw size={11} color="#FFF" />
+                  <Text style={styles.swapBtnText}>Replace</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Previous Video Screenshot Context */}
+            {lastVideoScreenshot && (
+              <View style={styles.charBox}>
+                <Image source={{ uri: lastVideoScreenshot }} style={styles.charImage} />
+                <View style={[styles.charBadge, { backgroundColor: '#8B5CF6' }]}>
+                  <Text style={styles.charBadgeText}>Last Video Frame</Text>
+                </View>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* 10-Second Audio Segment Context Banner */}
+        <View style={styles.segmentBanner}>
+          <Scissors size={14} color="#06B6D4" />
+          <Text style={styles.segmentBannerText}>
+            Scored to 10s Segment {Math.min(3, currentTurnIndex)} ({(Math.min(3, currentTurnIndex) - 1) * 10}s - {Math.min(3, currentTurnIndex) * 10}s)
+          </Text>
         </View>
 
         {/* Status Callout Banner */}
@@ -187,7 +336,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
           <TextInput
             style={styles.textArea}
-            placeholder="Type cinematic actions, camera lighting, dialogue or emotional mood..."
+            placeholder="Describe Character A and Character B's actions, lighting, camera angles, and emotions..."
             placeholderTextColor={THEME.colors.textDim}
             multiline
             numberOfLines={5}
@@ -206,11 +355,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               <ActivityIndicator color="#FFF" />
             ) : (
               <>
-                <Send size={16} color="#FFF" style={{ marginRight: 8 }} />
+                <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
-                  {currentTurnIndex >= 3
-                    ? 'Submit Final Scene & Render Movie 🍿'
-                    : 'Pass Relay to Next Friend →'}
+                  {currentTurnIndex >= 3 ? 'Render Master Film cut' : 'Pass Film Relay'}
                 </Text>
               </>
             )}
@@ -252,7 +399,7 @@ const styles = StyleSheet.create({
   headerSub: {
     color: THEME.colors.accentCyan,
     fontSize: 12,
-    marginTop: 2,
+    fontWeight: '600',
   },
   scrollContent: {
     padding: 20,
@@ -260,55 +407,159 @@ const styles = StyleSheet.create({
   },
   trackerRow: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 20,
+    justifyContent: 'space-between',
+    marginBottom: 16,
   },
   trackerStep: {
+    flex: 1,
     alignItems: 'center',
   },
   trackerDot: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: THEME.colors.surfaceHighlight,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderWidth: 2,
+    borderColor: THEME.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
-    borderWidth: 1.5,
-    borderColor: THEME.colors.border,
+    marginBottom: 4,
   },
   trackerDotFinished: {
     backgroundColor: '#10B981',
     borderColor: '#10B981',
   },
   trackerDotCurrent: {
-    backgroundColor: THEME.colors.primary,
-    borderColor: THEME.colors.primaryLight,
+    borderColor: THEME.colors.primary,
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
   },
   trackerStepNumber: {
-    color: '#FFF',
-    fontSize: 13,
+    color: THEME.colors.textMuted,
+    fontSize: 12,
     fontWeight: '700',
   },
   trackerStepLabel: {
     color: THEME.colors.textDim,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '600',
+  },
+  characterContinuityCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  characterContinuityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  charHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  charSectionTitle: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 6,
+  },
+  swapNoticeBadge: {
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 4,
+  },
+  swapNoticeText: {
+    color: '#EC4899',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  charactersRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  charBox: {
+    flex: 1,
+    marginHorizontal: 3,
+    position: 'relative',
+    borderRadius: THEME.radius.md,
+    overflow: 'hidden',
+    height: 86,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  charImage: {
+    width: '100%',
+    height: '100%',
+  },
+  charBadge: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    paddingVertical: 2,
+    alignItems: 'center',
+  },
+  charBadgeText: {
+    color: '#FFF',
+    fontSize: 8,
+    fontWeight: '800',
+  },
+  swapBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 2,
+    paddingHorizontal: 5,
+    borderRadius: 4,
+    borderWidth: 0.5,
+    borderColor: '#EC4899',
+  },
+  swapBtnText: {
+    color: '#FFF',
+    fontSize: 8,
+    fontWeight: '700',
+    marginLeft: 2,
+  },
+  segmentBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: THEME.radius.md,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(6, 182, 212, 0.3)',
+  },
+  segmentBannerText: {
+    color: '#06B6D4',
+    fontSize: 11,
+    fontWeight: '700',
+    marginLeft: 6,
   },
   calloutBanner: {
     flexDirection: 'row',
     alignItems: 'center',
+    borderRadius: THEME.radius.lg,
     padding: 14,
-    borderRadius: THEME.radius.md,
-    marginBottom: 18,
+    marginBottom: 16,
     borderWidth: 1,
   },
   myTurnBanner: {
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
     borderColor: 'rgba(16, 185, 129, 0.3)',
   },
   waitingBanner: {
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
     borderColor: 'rgba(245, 158, 11, 0.3)',
   },
   calloutTextCol: {
@@ -318,51 +569,48 @@ const styles = StyleSheet.create({
   calloutTitle: {
     fontSize: 14,
     fontWeight: '700',
-    marginBottom: 2,
   },
   calloutSub: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
+    fontSize: 11,
+    marginTop: 2,
   },
   scriptHistorySection: {
-    marginBottom: 20,
+    marginBottom: 16,
   },
   historyHeading: {
-    color: THEME.colors.textDim,
+    color: THEME.colors.textMuted,
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1.5,
-    marginBottom: 10,
+    letterSpacing: 1,
+    marginBottom: 8,
   },
   scriptCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
+    backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.md,
-    padding: 14,
-    marginBottom: 10,
+    padding: 12,
+    marginBottom: 8,
     borderLeftWidth: 3,
     borderLeftColor: THEME.colors.primary,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
   },
   scriptHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   scriptSceneNumber: {
     color: THEME.colors.primaryLight,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
   },
   scriptAuthor: {
     color: THEME.colors.textDim,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 10,
   },
   scriptBody: {
     color: '#FFF',
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 18,
   },
   editorCard: {
     backgroundColor: THEME.colors.surface,
@@ -378,15 +626,15 @@ const styles = StyleSheet.create({
   },
   editorHeading: {
     color: '#FFF',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     marginLeft: 6,
   },
   inspirationText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
+    lineHeight: 16,
     marginBottom: 12,
-    fontStyle: 'italic',
   },
   textArea: {
     backgroundColor: THEME.colors.surfaceSubtle,
@@ -396,7 +644,7 @@ const styles = StyleSheet.create({
     padding: 14,
     color: '#FFF',
     fontSize: 14,
-    minHeight: 120,
+    minHeight: 110,
     marginBottom: 16,
   },
   submitBtn: {
@@ -404,15 +652,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.md,
-    paddingVertical: 14,
+    borderRadius: THEME.radius.lg,
+    paddingVertical: 16,
+    shadowColor: THEME.colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
   },
   disabledSubmitBtn: {
     opacity: 0.5,
   },
   submitBtnText: {
     color: '#FFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

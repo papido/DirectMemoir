@@ -1,7 +1,7 @@
-// GenerationStudioScreen: Realtime AI Multi-Stage Production Studio
+// GenerationStudioScreen: Realtime AI Multi-Stage Production Studio with Visual Continuity & Frame Chaining
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Image } from 'react-native';
-import { Sparkles, Music, Film, CheckCircle2, Clapperboard, Disc } from 'lucide-react-native';
+import { View, Text, StyleSheet, ActivityIndicator, Image, ScrollView } from 'react-native';
+import { Sparkles, Music, Film, CheckCircle2, Clapperboard, Disc, ArrowRight, Layers } from 'lucide-react-native';
 import { useRoomStore } from '../stores/roomStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
@@ -15,7 +15,7 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
   room,
   onFinished,
 }) => {
-  const { isGenerating, generationStage, generationProgress, activeRoom } = useRoomStore();
+  const { isGenerating, generationStage, generationProgress, extractedFrames, activeRoom } = useRoomStore();
 
   useEffect(() => {
     if (!isGenerating && activeRoom?.status === 'completed') {
@@ -23,12 +23,16 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
     }
   }, [isGenerating, activeRoom?.status]);
 
+  const referenceImages = room.reference_images || [];
+
   const stages = [
     {
       id: 1,
       title: 'Narrative & Lyrics Generation',
       engine: 'GPT-4o-mini / Claude 3.5 Haiku',
-      desc: 'Refining 3 story turns into synchronized song lyrics and visual camera prompts.',
+      desc: referenceImages.length > 0
+        ? `Refining 3 story turns into lyrics and visual prompts aligned with ${referenceImages.length} reference art image(s).`
+        : 'Refining 3 story turns into synchronized song lyrics and visual camera prompts.',
       icon: Sparkles,
       color: '#8B5CF6',
     },
@@ -42,9 +46,9 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
     },
     {
       id: 3,
-      title: 'Rendering 3 x 10s Video Scenes',
-      engine: 'fal.ai (MiniMax Video / Kling API)',
-      desc: 'Generating 3 photorealistic 10-second cinematic sequences.',
+      title: 'Sequential Video Chaining (3 x 10s)',
+      engine: 'fal.ai Kling / MiniMax Image-to-Video',
+      desc: 'Clip 1 (Ref Art) → Extract Last Frame 1 → Clip 2 → Extract Last Frame 2 → Clip 3.',
       icon: Film,
       color: '#06B6D4',
     },
@@ -60,86 +64,120 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Stage Header */}
-      <View style={styles.header}>
-        <View style={styles.logoPill}>
-          <Disc size={18} color="#8B5CF6" />
-          <Text style={styles.logoPillText}>AI PRODUCTION STAGE</Text>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Stage Header */}
+        <View style={styles.header}>
+          <View style={styles.logoPill}>
+            <Disc size={18} color="#8B5CF6" />
+            <Text style={styles.logoPillText}>AI PRODUCTION STAGE</Text>
+          </View>
+          <Text style={styles.title}>"{room.title}"</Text>
+          <Text style={styles.genreTag}>
+            {room.genre} • {room.bpm} BPM • {room.musical_key}
+          </Text>
         </View>
-        <Text style={styles.title}>"{room.title}"</Text>
-        <Text style={styles.genreTag}>
-          {room.genre} • {room.bpm} BPM • {room.musical_key}
-        </Text>
-      </View>
 
-      {/* Main Studio Timeline */}
-      <View style={styles.timelineCard}>
-        {stages.map((stage) => {
-          const isDone = generationStage > stage.id;
-          const isCurrent = generationStage === stage.id;
-          const isUpcoming = generationStage < stage.id;
+        {/* Visual Continuity Strip (Reference Art + Extracted Frames) */}
+        {(referenceImages.length > 0 || extractedFrames.length > 0) && (
+          <View style={styles.continuityStripCard}>
+            <View style={styles.continuityHeader}>
+              <Layers size={14} color="#EC4899" />
+              <Text style={styles.continuityTitle}>VISUAL CONTINUITY PIPELINE</Text>
+            </View>
 
-          const StageIcon = stage.icon;
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.framesScroll}>
+              {/* Reference Images */}
+              {referenceImages.map((uri, idx) => (
+                <View key={`ref_${idx}`} style={styles.frameThumbnailWrap}>
+                  <Image source={{ uri }} style={styles.frameThumb} />
+                  <View style={[styles.frameBadge, { backgroundColor: '#8B5CF6' }]}>
+                    <Text style={styles.frameBadgeText}>Ref Art {idx + 1}</Text>
+                  </View>
+                </View>
+              ))}
 
-          return (
-            <View key={stage.id} style={styles.stageRow}>
-              {/* Status Icon */}
-              <View
-                style={[
-                  styles.statusIconWrap,
-                  isDone && styles.statusDone,
-                  isCurrent && [styles.statusCurrent, { borderColor: stage.color }],
-                ]}
-              >
-                {isDone ? (
-                  <CheckCircle2 size={20} color="#10B981" />
-                ) : isCurrent ? (
-                  <ActivityIndicator size="small" color={stage.color} />
-                ) : (
-                  <StageIcon size={18} color={THEME.colors.textDim} />
-                )}
-              </View>
+              {/* Extracted Last Frames */}
+              {extractedFrames.map((uri, idx) => (
+                <View key={`frame_${idx}`} style={styles.frameThumbnailWrap}>
+                  <Image source={{ uri }} style={styles.frameThumb} />
+                  <View style={[styles.frameBadge, { backgroundColor: '#10B981' }]}>
+                    <Text style={styles.frameBadgeText}>Last Frame {idx + 1}</Text>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        )}
 
-              {/* Stage Details */}
-              <View style={styles.stageDetails}>
-                <View style={styles.stageHeadingRow}>
-                  <Text
-                    style={[
-                      styles.stageTitle,
-                      isCurrent && { color: '#FFF' },
-                      isDone && { color: THEME.colors.textMuted },
-                      isUpcoming && { color: THEME.colors.textDim },
-                    ]}
-                  >
-                    {stage.title}
-                  </Text>
-                  <Text style={[styles.engineBadge, { color: stage.color }]}>
-                    {stage.engine.split(' ')[0]}
-                  </Text>
+        {/* Main Studio Timeline */}
+        <View style={styles.timelineCard}>
+          {stages.map((stage) => {
+            const isDone = generationStage > stage.id;
+            const isCurrent = generationStage === stage.id;
+            const isUpcoming = generationStage < stage.id;
+
+            const StageIcon = stage.icon;
+
+            return (
+              <View key={stage.id} style={styles.stageRow}>
+                {/* Status Icon */}
+                <View
+                  style={[
+                    styles.statusIconWrap,
+                    isDone && styles.statusDone,
+                    isCurrent && [styles.statusCurrent, { borderColor: stage.color }],
+                  ]}
+                >
+                  {isDone ? (
+                    <CheckCircle2 size={20} color="#10B981" />
+                  ) : isCurrent ? (
+                    <ActivityIndicator size="small" color={stage.color} />
+                  ) : (
+                    <StageIcon size={18} color={THEME.colors.textDim} />
+                  )}
                 </View>
 
-                <Text style={styles.stageDesc}>{stage.desc}</Text>
+                {/* Stage Details */}
+                <View style={styles.stageDetails}>
+                  <View style={styles.stageHeadingRow}>
+                    <Text
+                      style={[
+                        styles.stageTitle,
+                        isCurrent && { color: '#FFF' },
+                        isDone && { color: THEME.colors.textMuted },
+                        isUpcoming && { color: THEME.colors.textDim },
+                      ]}
+                    >
+                      {stage.title}
+                    </Text>
+                    <Text style={[styles.engineBadge, { color: stage.color }]}>
+                      {stage.engine.split(' ')[0]}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.stageDesc}>{stage.desc}</Text>
+                </View>
               </View>
-            </View>
-          );
-        })}
-      </View>
+            );
+          })}
+        </View>
 
-      {/* Progress Live Feedback */}
-      <View style={styles.progressBox}>
-        <ActivityIndicator size="small" color="#F59E0B" style={{ marginRight: 10 }} />
-        <Text style={styles.progressText}>
-          {generationProgress || 'Preparing AI cinema pipeline engines...'}
-        </Text>
-      </View>
+        {/* Progress Live Feedback */}
+        <View style={styles.progressBox}>
+          <ActivityIndicator size="small" color="#F59E0B" style={{ marginRight: 10 }} />
+          <Text style={styles.progressText}>
+            {generationProgress || 'Preparing AI cinema pipeline engines...'}
+          </Text>
+        </View>
 
-      {/* Trivia / Fun facts */}
-      <View style={styles.triviaCard}>
-        <Text style={styles.triviaLabel}>DID YOU KNOW?</Text>
-        <Text style={styles.triviaText}>
-          Each 30-second CineRelay film combines text generation, high-fidelity neural audio synthesis, and 3 parallel text-to-video clips stitched on Supabase Storage.
-        </Text>
-      </View>
+        {/* Trivia / Fun facts */}
+        <View style={styles.triviaCard}>
+          <Text style={styles.triviaLabel}>VISUAL CONTINUITY TECHNOLOGY</Text>
+          <Text style={styles.triviaText}>
+            CineRelay saves the final frame of each 10s video clip to Supabase Storage, feeding it directly into the next clip's image-to-video diffusion pipeline so character faces and lighting stay consistent across all 30 seconds!
+          </Text>
+        </View>
+      </ScrollView>
     </View>
   );
 };
@@ -148,13 +186,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.colors.background,
+  },
+  scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 60,
-    justifyContent: 'center',
+    paddingTop: 54,
+    paddingBottom: 40,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   logoPill: {
     flexDirection: 'row',
@@ -176,9 +216,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: '#FFF',
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '900',
-    marginBottom: 6,
+    marginBottom: 4,
     textAlign: 'center',
   },
   genreTag: {
@@ -186,18 +226,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  continuityStripCard: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.lg,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(236, 72, 153, 0.3)',
+  },
+  continuityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  continuityTitle: {
+    color: '#EC4899',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginLeft: 6,
+  },
+  framesScroll: {
+    flexDirection: 'row',
+  },
+  frameThumbnailWrap: {
+    width: 90,
+    height: 60,
+    borderRadius: 6,
+    overflow: 'hidden',
+    position: 'relative',
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  frameThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  frameBadge: {
+    position: 'absolute',
+    bottom: 2,
+    left: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 3,
+  },
+  frameBadgeText: {
+    color: '#FFF',
+    fontSize: 8,
+    fontWeight: '800',
+  },
   timelineCard: {
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.xl,
-    padding: 20,
+    padding: 18,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    marginBottom: 18,
+    marginBottom: 16,
   },
   stageRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   statusIconWrap: {
     width: 36,
@@ -249,7 +339,7 @@ const styles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     borderColor: 'rgba(245, 158, 11, 0.25)',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   progressText: {
     color: '#F59E0B',

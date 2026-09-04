@@ -1,4 +1,4 @@
-// Zustand Auth Store: Supabase Session, Profiles, Credits & Multi-Provider Auth
+// Zustand Auth Store: Supabase Session, Profiles, Device-Bound Credits & Multi-Provider Auth
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../services/supabase';
@@ -10,6 +10,7 @@ interface AuthState {
   session: any | null;
   isLoading: boolean;
   error: string | null;
+  deviceId: string | null;
   
   initialize: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
@@ -17,39 +18,86 @@ interface AuthState {
   signInWithGoogle: () => Promise<boolean>;
   signInWithApple: () => Promise<boolean>;
   signInAsGuest: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  updateProfile: (updates: { username?: string; avatar_url?: string }) => Promise<boolean>;
   updateCreditsLocally: (delta: number) => void;
+  refreshProfile: () => Promise<void>;
+  syncDeviceCreditsWithServer: (userId: string) => Promise<number>;
   signOut: () => Promise<void>;
 }
 
 const GUEST_STORAGE_KEY = '@cinerelay_guest_profile';
+const DEVICE_ID_KEY = '@cinerelay_device_id';
+const DEVICE_CREDITS_KEY = '@cinerelay_device_credits_ledger';
+const DEVICE_CLAIMED_KEY = '@cinerelay_device_welcome_claimed';
+
+/**
+ * Retrieve or generate persistent device identifier
+ */
+export async function getOrCreateDeviceId(): Promise<string> {
+  let deviceId = await AsyncStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    deviceId = 'dev_' + Math.random().toString(36).substring(2, 12) + '_' + Date.now();
+    await AsyncStorage.setItem(DEVICE_ID_KEY, deviceId);
+  }
+  return deviceId;
+}
+
+/**
+ * Get device-bound remaining free welcome credits (max 2 once per device)
+ */
+export async function getDeviceRemainingCredits(): Promise<number> {
+  const claimed = await AsyncStorage.getItem(DEVICE_CLAIMED_KEY);
+  if (!claimed) {
+    // First time on this device -> Grant 2 free credits and mark claimed
+    await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, 'true');
+    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, '2');
+    return 2;
+  }
+  const stored = await AsyncStorage.getItem(DEVICE_CREDITS_KEY);
+  return stored !== null ? Math.max(0, parseInt(stored, 10)) : 0;
+}
+
+/**
+ * Update device credits ledger on disk
+ */
+export async function setDeviceRemainingCredits(credits: number): Promise<void> {
+  await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, 'true');
+  await AsyncStorage.setItem(DEVICE_CREDITS_KEY, Math.max(0, credits).toString());
+}
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   session: null,
   isLoading: true,
   error: null,
+  deviceId: null,
 
   initialize: async () => {
     try {
       set({ isLoading: true, error: null });
 
+      const deviceId = await getOrCreateDeviceId();
+      set({ deviceId });
+
       // Check Supabase session
-      const { data: { session }, error } = await supabase.auth.getSession();
+      const { data: { session } } = await supabase.auth.getSession();
 
       if (session?.user) {
         set({ session });
+        await get().syncDeviceCreditsWithServer(session.user.id);
         await get().refreshProfile();
       } else {
         // Check for cached guest profile
         const cachedGuest = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
         if (cachedGuest) {
           const profile: UserProfile = JSON.parse(cachedGuest);
-          set({ user: profile, session: null });
+          const deviceCredits = await getDeviceRemainingCredits();
+          const updatedProfile = { ...profile, credits_balance: Math.min(profile.credits_balance, deviceCredits) };
+          set({ user: updatedProfile, session: null });
           await initRevenueCat(profile.id);
         } else {
-          // Auto-start as Guest for zero-friction exploration
-          await get().signInAsGuest();
+          // Do not auto sign-in; keep user: null so AuthScreen is shown
+          set({ user: null, session: null });
         }
       }
 
@@ -57,17 +105,38 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       supabase.auth.onAuthStateChange(async (_event, newSession) => {
         set({ session: newSession });
         if (newSession?.user) {
+          await get().syncDeviceCreditsWithServer(newSession.user.id);
           await get().refreshProfile();
+        } else if (!get().user) {
+          set({ session: null });
         }
       });
     } catch (err: any) {
       console.warn('Auth init warning:', err);
-      // Ensure guest access is always available
-      if (!get().user) {
-        await get().signInAsGuest();
-      }
     } finally {
       set({ isLoading: false });
+    }
+  },
+
+  syncDeviceCreditsWithServer: async (userId: string): Promise<number> => {
+    try {
+      const deviceId = await getOrCreateDeviceId();
+      const localDeviceCredits = await getDeviceRemainingCredits();
+
+      const { data: serverCredits, error } = await supabase.rpc('claim_or_sync_device_credits', {
+        p_device_id: deviceId,
+        p_user_id: userId,
+        p_local_credits: localDeviceCredits,
+      });
+
+      if (!error && typeof serverCredits === 'number') {
+        await setDeviceRemainingCredits(serverCredits);
+        return serverCredits;
+      }
+      return localDeviceCredits;
+    } catch (err) {
+      console.warn('syncDeviceCreditsWithServer error:', err);
+      return await getDeviceRemainingCredits();
     }
   },
 
@@ -93,6 +162,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           created_at: data.created_at,
         };
         set({ user: profile });
+        await setDeviceRemainingCredits(data.credits_balance);
         await identifyUser(profile.id);
       }
     } catch (err) {
@@ -106,6 +176,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       set({ session: data.session });
+      if (data.session?.user) {
+        await get().syncDeviceCreditsWithServer(data.session.user.id);
+      }
       await get().refreshProfile();
       return true;
     } catch (err: any) {
@@ -119,15 +192,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signUpWithEmail: async (email, password, username) => {
     try {
       set({ isLoading: true, error: null });
+      const deviceId = await getOrCreateDeviceId();
+      const localDeviceCredits = await getDeviceRemainingCredits();
+
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          data: { username },
+          data: {
+            username,
+            device_id: deviceId,
+            initial_device_credits: localDeviceCredits,
+          },
         },
       });
       if (error) throw error;
       set({ session: data.session });
+
+      if (data.session?.user) {
+        await get().syncDeviceCreditsWithServer(data.session.user.id);
+      }
       await get().refreshProfile();
       return true;
     } catch (err: any) {
@@ -148,7 +232,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (error) throw error;
       return true;
     } catch (err: any) {
-      set({ error: err.message || 'Google sign in failed' });
+      set({ error: err.message || 'Failed to sign in with Google' });
       return false;
     } finally {
       set({ isLoading: false });
@@ -165,7 +249,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (error) throw error;
       return true;
     } catch (err: any) {
-      set({ error: err.message || 'Apple sign in failed' });
+      set({ error: err.message || 'Failed to sign in with Apple' });
       return false;
     } finally {
       set({ isLoading: false });
@@ -173,19 +257,49 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signInAsGuest: async () => {
-    // Generate a permanent guest session with 2 free film credits
-    const guestId = 'guest_' + Math.random().toString(36).substring(2, 10);
+    set({ isLoading: true });
+    const deviceId = await getOrCreateDeviceId();
+    const guestId = 'guest_' + Math.random().toString(36).substring(2, 9);
+    const remainingCredits = await getDeviceRemainingCredits();
+
     const guestProfile: UserProfile = {
       id: guestId,
-      username: 'Director_' + guestId.slice(-4),
+      username: `Guest_${guestId.substring(6, 10).toUpperCase()}`,
       avatar_url: `https://api.dicebear.com/7.x/bottts/png?seed=${guestId}`,
-      credits_balance: 2, // 2 free welcome credits
+      credits_balance: remainingCredits,
       created_at: new Date().toISOString(),
     };
 
     await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(guestProfile));
-    set({ user: guestProfile, session: null, isLoading: false, error: null });
+    set({ user: guestProfile, session: null, isLoading: false, error: null, deviceId });
     await initRevenueCat(guestProfile.id);
+  },
+
+  updateProfile: async (updates: { username?: string; avatar_url?: string }) => {
+    const { user, session } = get();
+    if (!user) return false;
+
+    const newProfile: UserProfile = {
+      ...user,
+      ...(updates.username ? { username: updates.username } : {}),
+      ...(updates.avatar_url ? { avatar_url: updates.avatar_url } : {}),
+    };
+
+    set({ user: newProfile });
+
+    if (session?.user) {
+      try {
+        await supabase
+          .from('profiles')
+          .update(updates)
+          .eq('id', session.user.id);
+      } catch (err) {
+        console.warn('Failed to update remote profile:', err);
+      }
+    } else {
+      await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(newProfile));
+    }
+    return true;
   },
 
   updateCreditsLocally: (delta: number) => {
@@ -194,13 +308,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const newBalance = Math.max(0, user.credits_balance + delta);
     const updated = { ...user, credits_balance: newBalance };
     set({ user: updated });
+    
+    // Update local guest storage and persistent device credits ledger
     AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
+    setDeviceRemainingCredits(newBalance);
   },
 
   signOut: async () => {
     await supabase.auth.signOut().catch(() => {});
     await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-    set({ user: null, session: null });
-    await get().signInAsGuest();
+    set({ user: null, session: null, error: null });
   },
 }));

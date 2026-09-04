@@ -35,27 +35,54 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
   useEffect(() => {
     if (!player) return;
 
-    const subscription = player.addListener('statusChange', (status) => {
+    // Check initial status if already ready
+    if (player.status === 'readyToPlay') {
+      setIsLoading(false);
+      if (player.duration) {
+        setDurationSeconds(player.duration);
+      }
+    }
+
+    const statusSubscription = player.addListener('statusChange', (payload) => {
       setIsPlaying(player.playing);
       setIsMuted(player.muted);
-      if (status.status === 'readyToPlay') {
+      if (payload.status === 'readyToPlay') {
         setIsLoading(false);
         if (player.duration) {
           setDurationSeconds(player.duration);
         }
-      } else if (status.status === 'loading') {
+      } else if (payload.status === 'loading') {
         setIsLoading(true);
+      } else if (payload.status === 'error' || payload.status === 'idle') {
+        setIsLoading(false);
       }
     });
 
+    const playingSubscription = player.addListener('playingChange', (payload) => {
+      setIsPlaying(payload.isPlaying);
+      if (payload.isPlaying) {
+        setIsLoading(false);
+      }
+    });
+
+    // Fallback timer so spinner never gets permanently stuck on web or slow networks
+    const safetyTimeout = setTimeout(() => {
+      setIsLoading(false);
+    }, 2500);
+
     const timeInterval = setInterval(() => {
       if (player) {
+        if (player.currentTime > 0) {
+          setIsLoading(false);
+        }
         setCurrentTimeSeconds(Math.floor(player.currentTime));
       }
     }, 250);
 
     return () => {
-      subscription.remove();
+      statusSubscription.remove();
+      playingSubscription.remove();
+      clearTimeout(safetyTimeout);
       clearInterval(timeInterval);
     };
   }, [player]);

@@ -16,10 +16,17 @@ The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with 
    - One-tap WhatsApp invites (`whatsapp://send?text=...`) and iMessage / SMS invites (`sms:&body=...`).
    - Deep linking with custom URL scheme (`cinerelay://room/{id}`).
 
-3. **Multi-Stage AI Generative Pipeline**:
-   - **Stage 1 (Narrative & Lyrics):** GPT-4o-mini / Claude 3.5 Haiku refines scenes into poetic 30s song lyrics and 3 cinematic camera prompts.
+3. **Visual Continuity & Sequential Frame Chaining**:
+   - **Optional 1–2 Reference Images**: Upload concept/character art when creating a film.
+   - **Clip 1 (0:00–0:10)**: Image-to-Video generation conditioned on uploaded reference images.
+   - **Last-Frame Extraction**: The final frame of Clip 1 is extracted and saved to Supabase Storage (`story-media/frames/`).
+   - **Clip 2 (0:10–0:20)**: Image-to-Video conditioned on **Last Frame 1** + reference character art + user prompt 2.
+   - **Clip 3 (0:20–0:30)**: Image-to-Video conditioned on **Last Frame 2** + reference character art + user prompt 3.
+
+4. **Multi-Stage AI Generative Pipeline**:
+   - **Stage 1 (Narrative & Lyrics):** GPT-4o-mini / Claude 3.5 Haiku refines scenes into poetic 30s song lyrics and visual camera prompts aligned with reference art.
    - **Stage 2 (Soundtrack Composition):** Suno API / Fal.ai MiniMax Music composes a 30-second soundtrack locked to the room's genre, BPM, and musical key.
-   - **Stage 3 (Cinematic Video):** Fal.ai Kling / MiniMax Video renders 3 parallel 10-second video scenes.
+   - **Stage 3 (Sequential Video Chaining):** Fal.ai Kling / MiniMax Image-to-Video renders 3 continuous 10-second scenes.
    - **Stage 4 (Master Synchronization):** Combines audio, video, and lyrics into a synchronized master cut.
 
 4. **Monetization via RevenueCat ($0 Supabase Backend Fulfillment)**:

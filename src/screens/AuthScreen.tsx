@@ -30,7 +30,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     signUpWithEmail,
     signInWithGoogle,
     signInWithApple,
-    signInAsGuest,
     isLoading,
     error,
   } = useAuthStore();
@@ -56,11 +55,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     if (ok) onAuthenticated();
   };
 
-  const handleGuest = async () => {
-    await signInAsGuest();
-    onAuthenticated();
-  };
-
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -76,7 +70,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <Text style={styles.brandSubtitle}>Collaborative AI Short Films With Friends</Text>
           <View style={styles.creditGiftBadge}>
             <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-            <Text style={styles.creditGiftText}>New Directors Get 2 Free Film Cuts</Text>
+            <Text style={styles.creditGiftText}>2 Free Film Cuts (1x per device)</Text>
           </View>
         </View>
 
@@ -175,17 +169,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           </TouchableOpacity>
         </View>
 
-        {/* Instant Guest / Demo Mode Button */}
+        {/* Continue as Guest Button */}
         <TouchableOpacity
           style={styles.guestBtn}
-          onPress={handleGuest}
+          onPress={async () => {
+            await useAuthStore.getState().signInAsGuest();
+            onAuthenticated();
+          }}
           activeOpacity={0.8}
         >
           <View style={styles.guestContent}>
             <Sparkles size={16} color="#F59E0B" />
-            <Text style={styles.guestBtnText}>Instant Demo Access (Skip Login)</Text>
+            <Text style={styles.guestBtnText}>Continue as Guest Director</Text>
           </View>
-          <ChevronRight size={16} color={THEME.colors.textDim} />
+          <ChevronRight size={16} color={THEME.colors.textMuted} />
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>

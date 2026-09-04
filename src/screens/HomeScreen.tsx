@@ -14,6 +14,7 @@ import { Plus, Play, Users, Sparkles, Film, ArrowRight, Music, Clock } from 'luc
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
+import { DirectorProfileModal } from '../components/DirectorProfileModal';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
 
@@ -34,6 +35,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
+  const [profileModalVisible, setProfileModalVisible] = useState(false);
 
   useEffect(() => {
     fetchUserRooms();
@@ -57,19 +59,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <View style={styles.container}>
       {/* Top Navigation Bar */}
       <View style={styles.topBar}>
-        <View style={styles.userProfile}>
+        <TouchableOpacity
+          style={styles.userProfile}
+          onPress={() => setProfileModalVisible(true)}
+          activeOpacity={0.7}
+        >
           <Image
             source={{ uri: user?.avatar_url || 'https://api.dicebear.com/7.x/bottts/png?seed=user' }}
             style={styles.avatar}
           />
           <View>
-            <Text style={styles.greeting}>Director</Text>
+            <Text style={styles.greeting}>Director ⚙️</Text>
             <Text style={styles.username}>@{user?.username || 'Guest'}</Text>
           </View>
-        </View>
+        </TouchableOpacity>
 
         <CreditBadge />
       </View>
+
+      <DirectorProfileModal
+        visible={profileModalVisible}
+        onClose={() => setProfileModalVisible(false)}
+        onSwitchAccount={() => {
+          setProfileModalVisible(false);
+        }}
+      />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -204,10 +218,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </TouchableOpacity>
         ))}
 
-        {/* Sign out link */}
-        <TouchableOpacity style={styles.signOutBtn} onPress={signOut}>
-          <Text style={styles.signOutText}>Switch Director Account</Text>
-        </TouchableOpacity>
       </ScrollView>
     </View>
   );

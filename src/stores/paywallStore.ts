@@ -38,8 +38,7 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
       const result = await purchaseCreditPackage(pkg);
 
       if (result.success) {
-        // Update credits locally
-        useAuthStore.getState().updateCreditsLocally(result.credits);
+        // Refresh authenticated profile from Supabase
         await useAuthStore.getState().refreshProfile();
 
         set({

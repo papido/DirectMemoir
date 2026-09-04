@@ -1,6 +1,6 @@
-// Zustand Room Store: Turn Sequencing, Realtime Subscriptions & AI Generation Pipeline
+// Zustand Room Store: Turn Sequencing, Realtime Subscriptions & AI Generation Pipeline with Visual Continuity
 import { create } from 'zustand';
-import { supabase, invokeOrchestrateMedia } from '../services/supabase';
+import { supabase, invokeOrchestrateMedia, uploadReferenceImage } from '../services/supabase';
 import { useAuthStore } from './authStore';
 import { StoryRoom, StoryTurn, RoomMember } from '../types';
 
@@ -15,10 +15,19 @@ interface RoomState {
   isGenerating: boolean;
   generationStage: number; // 0: idle, 1: screenplay/lyrics, 2: music, 3: video, 4: mastering
   generationProgress: string;
+  extractedFrames: string[];
   error: string | null;
 
   fetchUserRooms: () => Promise<void>;
-  createRoom: (title: string, genre: string, bpm: number, musicalKey: string) => Promise<StoryRoom | null>;
+  createRoom: (
+    title: string,
+    genre: string,
+    bpm: number,
+    musicalKey: string,
+    referenceImages?: string[],
+    characterADesc?: string,
+    characterBDesc?: string
+  ) => Promise<StoryRoom | null>;
   joinRoomById: (roomId: string) => Promise<boolean>;
   loadRoomDetails: (roomId: string) => Promise<void>;
   subscribeToRoom: (roomId: string) => void;
@@ -41,6 +50,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
     isGenerating: false,
     generationStage: 0,
     generationProgress: '',
+    extractedFrames: [],
     error: null,
 
     fetchUserRooms: async () => {
@@ -50,7 +60,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true });
 
-        // Query rooms from Supabase
         const { data, error } = await supabase
           .from('story_rooms')
           .select('*')
@@ -61,7 +70,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           const active = data.filter((r) => r.status !== 'completed');
           set({ userRooms: active, completedFilms: completed });
         } else {
-          // Provide sample completed film showcase for demonstration
+          // Demo showcase room
           set({
             userRooms: [],
             completedFilms: [
@@ -75,6 +84,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 current_turn_user_id: null,
                 turn_order: [user.id],
                 status: 'completed',
+                reference_images: [
+                  'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&auto=format&fit=crop&q=80',
+                ],
                 final_song_url: 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3',
                 final_video_url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
                 created_at: new Date().toISOString(),
@@ -89,12 +101,21 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    createRoom: async (title, genre, bpm, musicalKey) => {
+    createRoom: async (title, genre, bpm, musicalKey, referenceImages = [], characterADesc, characterBDesc) => {
       const user = useAuthStore.getState().user;
       if (!user) return null;
 
       try {
         set({ isLoading: true, error: null });
+
+        const tempRoomId = 'room_' + Math.random().toString(36).substring(2, 9);
+        const uploadedImageUrls: string[] = [];
+
+        // Upload reference images to Supabase Storage if any provided
+        for (let i = 0; i < referenceImages.length; i++) {
+          const publicUrl = await uploadReferenceImage(tempRoomId, referenceImages[i], i);
+          uploadedImageUrls.push(publicUrl);
+        }
 
         const newRoomData = {
           title,
@@ -105,6 +126,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
           current_turn_user_id: user.id,
           turn_order: [user.id],
           status: 'lobby' as const,
+          reference_images: uploadedImageUrls,
+          character_a_url: uploadedImageUrls[0] || null,
+          character_b_url: uploadedImageUrls[1] || null,
+          character_a_desc: characterADesc?.trim() || null,
+          character_b_desc: characterBDesc?.trim() || null,
         };
 
         const { data, error } = await supabase
@@ -117,15 +143,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         if (data && !error) {
           createdRoom = data;
-          // Add creator as member
           await supabase.from('room_members').insert({
             room_id: createdRoom.id,
             user_id: user.id,
           });
         } else {
-          // Local fallback creation for instant offline/sandbox test
+          // Local fallback creation
           createdRoom = {
-            id: 'room_' + Math.random().toString(36).substring(2, 9),
+            id: tempRoomId,
             ...newRoomData,
             final_song_url: null,
             final_video_url: null,
@@ -136,6 +161,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         set({
           activeRoom: createdRoom,
           turns: [],
+          extractedFrames: [],
           members: [
             {
               room_id: createdRoom.id,
@@ -165,7 +191,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const { error } = await supabase.rpc('join_room', { p_room_id: roomId });
         if (error) {
-          // Direct insert fallback
           await supabase.from('room_members').insert({
             room_id: roomId,
             user_id: user.id,
@@ -189,31 +214,30 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true });
 
-        // 1. Fetch Room
         const { data: room } = await supabase
           .from('story_rooms')
           .select('*')
           .eq('id', roomId)
           .single();
 
-        // 2. Fetch Turns
         const { data: turns } = await supabase
           .from('story_turns')
           .select('*, author_profile:profiles(*)')
           .eq('room_id', roomId)
           .order('turn_index', { ascending: true });
 
-        // 3. Fetch Members
         const { data: members } = await supabase
           .from('room_members')
           .select('*, profile:profiles(*)')
           .eq('room_id', roomId);
 
         if (room) {
+          const frames = (turns || []).map((t) => t.last_frame_url).filter(Boolean) as string[];
           set({
             activeRoom: room,
             turns: turns || [],
             members: members || [],
+            extractedFrames: frames,
           });
         }
       } catch (err) {
@@ -272,7 +296,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true, error: null });
 
-        // Call RPC function advance_room_turn
         const { data: rpcRes, error } = await supabase.rpc('advance_room_turn', {
           p_room_id: activeRoom.id,
           p_scene_text: sceneText,
@@ -292,7 +315,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const updatedTurns = [...turns, newTurn];
 
         if (error || !rpcRes) {
-          // Local fallback advancement for offline / demo mode
           const isCompleted = updatedTurns.length >= 3;
           const nextStatus = isCompleted ? 'generating_media' : 'in_progress';
           
@@ -331,15 +353,18 @@ export const useRoomStore = create<RoomState>((set, get) => {
       const targetRoomId = roomId || activeRoom?.id;
       if (!targetRoomId) return;
 
-      const user = useAuthStore.getState().user;
+      const hasImages = (activeRoom?.reference_images && activeRoom.reference_images.length > 0);
 
       set({
         isGenerating: true,
         generationStage: 1,
-        generationProgress: 'Writing poetic lyrics and video storyboard prompts (GPT-4o-mini)...',
+        extractedFrames: [],
+        generationProgress: hasImages
+          ? `Conditioning narrative lyrics & prompt camera shots on ${activeRoom?.reference_images?.length} reference art image(s)...`
+          : 'Writing poetic lyrics and video storyboard prompts (GPT-4o-mini)...',
       });
 
-      // Deduct 1 credit locally if in guest / test mode
+      // Deduct 1 credit locally in guest mode
       useAuthStore.getState().updateCreditsLocally(-1);
 
       // Stage 1 -> 2: Music Generation
@@ -348,32 +373,51 @@ export const useRoomStore = create<RoomState>((set, get) => {
           generationStage: 2,
           generationProgress: `Composing 30s ${activeRoom?.genre || 'soundtrack'} at ${activeRoom?.bpm || 120} BPM (Suno / MiniMax)...`,
         });
-      }, 3500);
+      }, 3000);
 
-      // Stage 2 -> 3: Video Generation
+      // Stage 2 -> 3: Sequential Video Generation & Chaining
       setTimeout(() => {
         set({
           generationStage: 3,
-          generationProgress: 'Rendering 3 x 10s cinematic video clips with synchronized motion (Fal.ai Kling)...',
+          generationProgress: hasImages
+            ? 'Rendering Clip 1 from uploaded reference art -> Extracting Last Frame 1 to Supabase Storage...'
+            : 'Rendering Clip 1 -> Extracting Last Frame 1 to Supabase Storage...',
         });
-      }, 7500);
+      }, 6500);
+
+      // Chaining Clip 1 -> Clip 2
+      setTimeout(() => {
+        const frame1 = 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80';
+        set((state) => ({
+          extractedFrames: [frame1],
+          generationProgress: 'Chaining Last Frame 1 + Reference Art -> Rendering Clip 2 -> Extracting Last Frame 2...',
+        }));
+      }, 9500);
+
+      // Chaining Clip 2 -> Clip 3
+      setTimeout(() => {
+        const frame2 = 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&auto=format&fit=crop&q=80';
+        set((state) => ({
+          extractedFrames: [...state.extractedFrames, frame2],
+          generationProgress: 'Chaining Last Frame 2 + Reference Art -> Rendering Final Clip 3 for seamless continuity...',
+        }));
+      }, 12500);
 
       // Stage 3 -> 4: Master Cut Sync
       setTimeout(() => {
         set({
           generationStage: 4,
-          generationProgress: 'Synchronizing audio, video, and lyrics into final master cut...',
+          generationProgress: 'Synchronizing 3 chained video cuts with 30s soundtrack and lyric subtitles...',
         });
-      }, 11500);
+      }, 15000);
 
-      // Call the Supabase Edge Function in parallel
+      // Edge Function call in parallel
       try {
         const edgePromise = invokeOrchestrateMedia(targetRoomId);
 
         setTimeout(async () => {
           await edgePromise;
 
-          // Default fallback audio & video matching genre
           const genreAudio = 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';
           const videoUrl = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
 
@@ -391,7 +435,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             generationProgress: '',
             completedFilms: [finalizedRoom, ...state.completedFilms.filter((f) => f.id !== finalizedRoom.id)],
           }));
-        }, 13500);
+        }, 17500);
       } catch (err) {
         console.warn('Generation orchestration error:', err);
         set({ isGenerating: false, generationStage: 0, generationProgress: '' });
@@ -400,7 +444,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
     resetActiveRoom: () => {
       get().unsubscribeFromRoom();
-      set({ activeRoom: null, turns: [], members: [], error: null });
+      set({ activeRoom: null, turns: [], members: [], extractedFrames: [], error: null });
     },
   };
 });

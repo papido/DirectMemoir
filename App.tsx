@@ -13,11 +13,12 @@ import { LobbyScreen } from './src/screens/LobbyScreen';
 import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
 import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
+import { MusicGenerationScreen } from './src/screens/MusicGenerationScreen';
 import { PaywallModal } from './src/components/PaywallModal';
 import { StoryRoom } from './src/types';
 import { THEME } from './src/constants/theme';
 
-type CurrentScreen = 'auth' | 'home' | 'lobby' | 'story_room' | 'generating' | 'premiere';
+type CurrentScreen = 'auth' | 'home' | 'lobby' | 'story_room' | 'generating' | 'premiere' | 'music_generation';
 
 export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
@@ -64,8 +65,8 @@ export default function App() {
     );
   }
 
-  // If user is not logged in and not guest
-  if (!user && screen === 'auth') {
+  // If user is not logged in, gate strictly on AuthScreen
+  if (!user) {
     return (
       <>
         <StatusBar style="light" />
@@ -143,6 +144,17 @@ export default function App() {
           />
         ) : null;
 
+      case 'music_generation':
+        return (
+          <MusicGenerationScreen
+            onBack={() => setScreen('home')}
+            onTrackReady={(_trackId, _audioUrl) => {
+              setScreen('home');
+              setCreateModalVisible(true);
+            }}
+          />
+        );
+
       case 'home':
       default:
         return (
@@ -168,6 +180,7 @@ export default function App() {
         visible={createModalVisible}
         onClose={() => setCreateModalVisible(false)}
         onRoomCreated={handleRoomCreated}
+        onOpenMusicStudio={() => setScreen('music_generation')}
       />
 
       {/* Global RevenueCat Paywall Modal */}

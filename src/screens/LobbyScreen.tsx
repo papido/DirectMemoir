@@ -28,12 +28,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartS
   const members = useRoomStore((s) => s.members);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
 
-  // Turn slots (3 turns for a 30s film)
-  const turnSlots = [
-    { index: 1, title: 'Scene 1 (0:00 - 0:10)', desc: 'The Hook & Exposition' },
-    { index: 2, title: 'Scene 2 (0:10 - 0:20)', desc: 'The Rising Conflict / Twist' },
-    { index: 3, title: 'Scene 3 (0:20 - 0:30)', desc: 'The Climax & Resolution' },
-  ];
+  // Dynamic turn slots: If more than 2 friends joined (>3 total), expand slots for ensemble directing
+  const isEnsemble = members.length > 3;
+  const totalSlotsCount = isEnsemble ? Math.min(12, Math.max(members.length, 4)) : 3;
+
+  const turnSlots = Array.from({ length: totalSlotsCount }).map((_, i) => ({
+    index: i + 1,
+    title: `Scene ${i + 1} (${i * 10}s - ${(i + 1) * 10}s)`,
+    desc: i === 0 ? 'The Hook & Exposition' : i === totalSlotsCount - 1 ? 'The Climax & Resolution' : `Scene ${i + 1} Progression`,
+  }));
 
   return (
     <View style={styles.container}>
@@ -59,8 +62,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartS
           </View>
           <Text style={styles.billboardTitle}>"{room.title}"</Text>
           <Text style={styles.billboardSub}>
-            Turn-Based Writers Room (3 Scenes = 30s Short Film)
+            {isEnsemble
+              ? `Ensemble Directing Room (${members.length} Directors • 2-Minute Cut)`
+              : 'Turn-Based Writers Room (3 Scenes = 30s Short Film)'}
           </Text>
+
+          {isEnsemble && (
+            <View style={styles.ensembleBadgeWrap}>
+              <Users size={12} color="#F59E0B" />
+              <Text style={styles.ensembleBadgeText}>
+                {members.length} Directors • 30s Suno Blocked (2m Mode Active)
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Dedicated WhatsApp & iMessage Invite Bar */}
@@ -230,6 +244,24 @@ const styles = StyleSheet.create({
   billboardSub: {
     color: THEME.colors.textMuted,
     fontSize: 12,
+  },
+  ensembleBadgeWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    borderRadius: THEME.radius.sm,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+  },
+  ensembleBadgeText: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '700',
+    marginLeft: 5,
   },
   inviteCard: {
     backgroundColor: THEME.colors.surfaceSubtle,

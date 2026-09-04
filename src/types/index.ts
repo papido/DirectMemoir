@@ -2,13 +2,72 @@
 
 export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'completed';
 
+export type TrackStatus = 'generating' | 'selection_pending' | 'separating' | 'ready' | 'failed';
+
+export type VocalistType = 'male' | 'female' | 'duet';
+
+export type DurationMode = '30s' | '2m';
+
 export interface UserProfile {
   id: string;
   username: string;
   avatar_url?: string;
   credits_balance: number;
   rc_customer_id?: string;
+  device_id?: string;
   created_at?: string;
+}
+
+export interface CandidateTrack {
+  index: number;
+  id: string;
+  title: string;
+  audio_url: string;
+  image_url?: string;
+  duration?: number;
+  tags?: string[];
+}
+
+export interface AudioSegment {
+  id: string;
+  track_id: string;
+  room_id?: string | null;
+  segment_number: number;
+  start_time: number;
+  end_time: number;
+  audio_segment_url: string;
+  vocal_segment_url?: string | null;
+  instrumental_segment_url?: string | null;
+  is_chorus?: boolean;
+  segment_type?: string;
+  status: string;
+  created_at?: string;
+}
+
+export interface AudioTrack {
+  id: string;
+  user_id: string;
+  task_id?: string | null;
+  title?: string | null;
+  prompt: string;
+  tags?: string[];
+  vocalist_type?: VocalistType;
+  duration_mode?: DurationMode;
+  candidate_tracks?: CandidateTrack[];
+  selected_track_index?: number;
+  status: TrackStatus;
+  full_audio_path?: string | null;
+  vocals_path?: string | null;
+  instrumental_path?: string | null;
+  chorus_audio_path?: string | null;
+  chorus_start_time?: number;
+  chorus_end_time?: number;
+  duration_seconds?: number;
+  audio_metadata?: Record<string, any>;
+  metadata?: Record<string, any>;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface StoryRoom {
@@ -23,6 +82,14 @@ export interface StoryRoom {
   status: RoomStatus;
   final_song_url: string | null;
   final_video_url: string | null;
+  master_video_url?: string | null;
+  reference_images?: string[]; // 1 to 2 uploaded reference / character images
+  character_a_url?: string | null;
+  character_b_url?: string | null;
+  character_a_desc?: string | null;
+  character_b_desc?: string | null;
+  audio_track_id?: string | null; // Associated custom Suno v5.5 + Demucs stems track
+  duration_mode?: DurationMode;
   created_at: string;
   members_count?: number;
 }
@@ -35,6 +102,9 @@ export interface StoryTurn {
   scene_text: string;
   generated_lyrics?: string | null;
   clip_video_url?: string | null;
+  last_frame_url?: string | null; // Extracted last frame of this clip
+  reference_image_urls?: string[]; // Reference images used for this turn
+  audio_segment_url?: string | null; // 10s audio segment for this turn
   created_at: string;
   author_profile?: UserProfile;
 }

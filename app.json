@@ -20,7 +20,8 @@
           "audio"
         ],
         "NSMicrophoneUsageDescription": "CineRelay needs microphone access for voice-assisted turn recording.",
-        "NSPhotoLibraryUsageDescription": "CineRelay saves your generated 30-second movies to your camera roll."
+        "NSPhotoLibraryUsageDescription": "CineRelay allows you to upload reference art and save your generated 30-second movies to your camera roll.",
+        "NSCameraUsageDescription": "CineRelay allows you to capture reference photos for AI video generation."
       }
     },
     "android": {
@@ -32,7 +33,9 @@
       "permissions": [
         "RECORD_AUDIO",
         "INTERNET",
-        "WRITE_EXTERNAL_STORAGE"
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "CAMERA"
       ]
     },
     "web": {
@@ -43,6 +46,12 @@
         "expo-av",
         {
           "microphonePermission": "Allow CineRelay to access your microphone for recording voice turns."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "The app accesses your photos to let you select visual reference art for AI video generation."
         }
       ]
     ]
