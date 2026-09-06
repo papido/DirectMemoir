@@ -4,7 +4,9 @@ export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'complet
 
 export type TrackStatus = 'generating' | 'selection_pending' | 'separating' | 'ready' | 'failed';
 
-export type VocalistType = 'male' | 'female' | 'duet';
+export type VocalistType = 'male' | 'female';
+
+export type ProjectType = 'normal_scene' | 'music_video';
 
 export type DurationMode = '30s' | '2m';
 
@@ -90,6 +92,9 @@ export interface StoryRoom {
   character_b_desc?: string | null;
   audio_track_id?: string | null; // Associated custom Suno v5.5 + Demucs stems track
   duration_mode?: DurationMode;
+  project_type?: ProjectType;
+  video_expires_at?: string | null;
+  video_expired?: boolean;
   created_at: string;
   members_count?: number;
 }
@@ -105,6 +110,18 @@ export interface StoryTurn {
   last_frame_url?: string | null; // Extracted last frame of this clip
   reference_image_urls?: string[]; // Reference images used for this turn
   audio_segment_url?: string | null; // 10s audio segment for this turn
+  shot_1_subject?: string | null;
+  shot_1_camera?: string | null;
+  shot_1_action?: string | null;
+  shot_1_dialogue?: string | null;
+  shot_1_sound?: string | null;
+  shot_1_audio_url?: string | null;
+  shot_2_subject?: string | null;
+  shot_2_camera?: string | null;
+  shot_2_action?: string | null;
+  shot_2_dialogue?: string | null;
+  shot_2_sound?: string | null;
+  shot_2_audio_url?: string | null;
   created_at: string;
   author_profile?: UserProfile;
 }

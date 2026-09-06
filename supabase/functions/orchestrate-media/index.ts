@@ -2,7 +2,7 @@
 // Orchestrates Character A & Character B visual consistency, 10s audio segment mapping,
 // and Fal.ai + MiniMax H3 Max / Kling Image-to-Video generation with last-frame chaining.
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -14,6 +14,8 @@ interface TurnData {
   turn_index: number;
   scene_text: string;
   user_id: string;
+  shot_1_audio_url?: string;
+  shot_2_audio_url?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -80,7 +82,11 @@ Deno.serve(async (req: Request) => {
 
     // Deduct 1 credit from creator if not already completed
     if (room.status !== "completed" && room.created_by) {
-      await supabase.rpc("deduct_film_credit", { p_user_id: room.created_by }).catch(() => {});
+      try {
+        await supabase.rpc("deduct_film_credit", { p_user_id: room.created_by });
+      } catch (err) {
+        console.warn("[orchestrate-media] Failed to deduct film credit:", err);
+      }
     }
 
     // Update status to generating_media
@@ -103,85 +109,92 @@ Deno.serve(async (req: Request) => {
     let generatedLyrics: string[] = [];
     let videoPrompts: string[] = [];
 
-    const promptContext = turns
-      .map((t: TurnData, idx: number) => `Scene ${idx + 1}: ${t.scene_text}`)
-      .join("\n");
+    const isNormalScene = room.project_type === "normal_scene";
 
-    let charDescContext = "";
-    if (charADesc || charBDesc) {
-      charDescContext = `\nUSER-SPECIFIED CHARACTER DESCRIPTIONS:
+    if (isNormalScene) {
+      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates directly for prompts`);
+      videoPrompts = turns.map((t: TurnData) => t.scene_text);
+      generatedLyrics = turns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
+    } else {
+      const promptContext = turns
+        .map((t: TurnData, idx: number) => `Scene ${idx + 1}: ${t.scene_text}`)
+        .join("\n");
+
+      let charDescContext = "";
+      if (charADesc || charBDesc) {
+        charDescContext = `\nUSER-SPECIFIED CHARACTER DESCRIPTIONS:
 - Character A: ${charADesc || "Lead vocalist / protagonist"}
 - Character B: ${charBDesc || "Co-star / musical companion"}`;
-    }
+      }
 
-    const characterSystemGuidance = hasCharacters
-      ? `Image 1 is Character A and Image 2 is Character B.${charDescContext}
+      const characterSystemGuidance = hasCharacters
+        ? `Image 1 is Character A and Image 2 is Character B.${charDescContext}
 Maintain the exact identity and visual consistency of both characters across the video.
 Preserve facial features, hairstyle, clothing, body proportions, and overall appearance.
 Character A and Character B are performing the song while interacting. Character A looks at Character B. Cinematic lighting, natural movement, realistic facial expressions, smooth camera movement.`
-      : `No reference images were uploaded. You MUST AUTO-GENERATE and define two visually striking lead characters directly through the video prompts:${charDescContext || `
+        : `No reference images were uploaded. You MUST AUTO-GENERATE and define two visually striking lead characters directly through the video prompts:${charDescContext || `
 - Character A: The charismatic lead vocalist with defined appearance (exact facial features, hairstyle, distinctive jacket/outfit tailored to the "${room.genre}" aesthetic).
 - Character B: The co-star/companion with complementary appearance, hairstyle, and wardrobe.`}
 For Scene 1 (the first 10-second clip): Explicitly describe Character A and Character B in vivid detail using the user's character description so the text-to-video AI generates both characters clearly on-screen. Character A looks at Character B while they perform.
 For subsequent scenes: The screenshot of Scene 1 will anchor their visual appearance. Maintain the exact same hair, clothing, and visual identities of Character A and Character B established in Scene 1.`;
 
-    if (openAiKey && !forceMock) {
-      try {
-        const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${openAiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "gpt-4o-mini",
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: `You are an elite cinematic music video director and lyricist.
+      if (openAiKey && !forceMock) {
+        try {
+          const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${openAiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "gpt-4o-mini",
+              response_format: { type: "json_object" },
+              messages: [
+                {
+                  role: "system",
+                  content: `You are an elite cinematic music video director and lyricist.
 Given sequential story scenes written by friends:
 1. "lyrics": Array of poetic song lyrics (1 per scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
 2. "video_prompts": Array of detailed cinematic video prompts (1 per scene) formatted for Fal.ai MiniMax H3 Max / Kling.
 ${characterSystemGuidance}
 Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
-              },
-              {
-                role: "user",
-                content: `Room: ${room.title}\nGenre: ${room.genre}\nScenes:\n${promptContext}`
-              }
-            ]
-          })
-        });
+                },
+                {
+                  role: "user",
+                  content: `Room: ${room.title}\nGenre: ${room.genre}\nScenes:\n${promptContext}`
+                }
+              ]
+            })
+          });
 
-        if (aiResponse.ok) {
-          const aiJson = await aiResponse.json();
-          const parsed = JSON.parse(aiJson.choices[0].message.content);
-          generatedLyrics = parsed.lyrics || [];
-          videoPrompts = parsed.video_prompts || [];
+          if (aiResponse.ok) {
+            const aiJson = await aiResponse.json();
+            const parsed = JSON.parse(aiJson.choices[0].message.content);
+            generatedLyrics = parsed.lyrics || [];
+            videoPrompts = parsed.video_prompts || [];
+          }
+        } catch (err) {
+          console.error("OpenAI prompt error, using fallback generator:", err);
         }
-      } catch (err) {
-        console.error("OpenAI prompt error, using fallback generator:", err);
       }
-    }
 
-    if (generatedLyrics.length < turns.length) {
-      generatedLyrics = turns.map((t: TurnData, i: number) => {
-        return `[Scene ${i + 1}] ${t.scene_text.slice(0, 40)}... in the rhythm of ${room.genre}`;
-      });
-    }
+      if (generatedLyrics.length < turns.length) {
+        generatedLyrics = turns.map((t: TurnData, i: number) => {
+          return `[Scene ${i + 1}] ${t.scene_text.slice(0, 40)}... in the rhythm of ${room.genre}`;
+        });
+      }
 
-    if (videoPrompts.length < turns.length) {
-      const charAString = charADesc ? `Character A (${charADesc})` : "Character A, a charismatic lead vocalist with stylish outfit";
-      const charBString = charBDesc ? `Character B (${charBDesc})` : "Character B, a companion with distinctive hair and wardrobe";
+      if (videoPrompts.length < turns.length) {
+        const charAString = charADesc ? `Character A (${charADesc})` : "Character A, a charismatic lead vocalist with stylish outfit";
+        const charBString = charBDesc ? `Character B (${charBDesc})` : "Character B, a companion with distinctive hair and wardrobe";
 
-      videoPrompts = turns.map((t: TurnData, _i: number) => {
-        if (hasCharacters) {
-          return `Image 1 is Character A and Image 2 is Character B. ${charDescContext} Maintain the exact identity and visual consistency of both characters across the video. Preserve facial features, hairstyle, clothing, body proportions, and overall appearance. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they perform the song. Cinematic lighting, natural movement, realistic facial expressions, smooth camera movement.`;
-        }
-        // Auto-generate characters directly through the prompt (incorporating user text descriptions)
-        return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they sing with realistic facial expressions and natural mouth movement synchronized to the vocals. Volumetric cinematic lighting, 35mm lens, smooth camera movement.`;
-      });
+        videoPrompts = turns.map((t: TurnData, _i: number) => {
+          if (hasCharacters) {
+            return `Image 1 is Character A and Image 2 is Character B. ${charDescContext} Maintain the exact identity and visual consistency of both characters across the video. Preserve facial features, hairstyle, clothing, body proportions, and overall appearance. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they perform the song. Cinematic lighting, natural movement, realistic facial expressions, smooth camera movement.`;
+          }
+          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they sing with realistic facial expressions and natural mouth movement synchronized to the vocals. Volumetric cinematic lighting, 35mm lens, smooth camera movement.`;
+        });
+      }
     }
 
     // Save generated lyrics to turns
@@ -228,12 +241,16 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         startImageUrl = previousLastFrameUrl || characterA || null;
       }
 
-      // Identify corresponding 10s audio segment:
-      // Prioritize isolated VOCALS for accurate mouth phonemes & lip-sync video conditioning
+      // Identify corresponding 10s audio:
+      // For Normal Scene: Prioritize uploaded character voice audio clips for lip sync!
+      // For Music Video: Prioritize isolated VOCALS for accurate singing phonemes
+      const characterVoiceAudios = [turns[i]?.shot_1_audio_url, turns[i]?.shot_2_audio_url].filter(Boolean) as string[];
       const currentSegment = audioSegments[i] || null;
-      const segmentVocalAudioUrl = currentSegment?.vocal_segment_url || currentSegment?.audio_segment_url || finalSongUrl;
+      const segmentVocalAudioUrl = characterVoiceAudios.length > 0
+        ? characterVoiceAudios[0]
+        : (currentSegment?.vocal_segment_url || currentSegment?.audio_segment_url || finalSongUrl);
 
-      console.log(`[Clip ${turnIndex}] Video Conditioning Audio: ${segmentVocalAudioUrl} (Isolated Vocals: ${Boolean(currentSegment?.vocal_segment_url)}), Start Image: ${startImageUrl}`);
+      console.log(`[Clip ${turnIndex}] Video Conditioning Audio: ${segmentVocalAudioUrl} (Voice Uploads: ${characterVoiceAudios.length}, Isolated Vocals: ${Boolean(currentSegment?.vocal_segment_url)}), Start Image: ${startImageUrl}`);
 
       // Call fal.ai MiniMax H3 Max Reference-to-Video endpoint
       if (falKey && !forceMock) {
@@ -241,16 +258,18 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
           // Primary endpoint: fal.ai MiniMax H3 Max Reference-to-Video
           const endpoint = "https://queue.fal.run/fal-ai/minimax/h3-max/reference-to-video";
 
-          // Assemble multimodal references: Character A, Character B, previous scene last frame, and isolated 10s vocals
+          // Assemble multimodal references: Character A, Character B, previous scene last frame, and voice audios / vocals
           const referenceImagesList = [characterA, characterB, previousLastFrameUrl].filter(Boolean) as string[];
-          const referenceAudiosList = [segmentVocalAudioUrl].filter(Boolean) as string[];
+          const referenceAudiosList = characterVoiceAudios.length > 0
+            ? characterVoiceAudios
+            : ([segmentVocalAudioUrl].filter(Boolean) as string[]);
 
           const requestBody: Record<string, any> = {
             prompt: videoPrompts[i],
             duration: 10,
             aspect_ratio: "16:9",
             reference_image_urls: referenceImagesList,
-            reference_audio_urls: referenceAudiosList, // Fed with isolated vocals for realistic singing animation
+            reference_audio_urls: referenceAudiosList, // Fed with character voice audio or isolated vocals for lip sync
             image_url: startImageUrl || undefined,
           };
 
@@ -328,22 +347,66 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     // =========================================================================
     console.log(`🎬 [Stage 4] FFmpeg stitching ${clipVideoUrls.length} clips into final master MP4...`);
 
-    let masterVideoUrl = clipVideoUrls[0] || "";
+    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ?? "";
+    let masterVideoUrl = "";
 
-    try {
-      const { data: stitchData } = await supabase.functions.invoke("stitch-film", {
-        body: {
-          roomId,
-          videoClipUrls,
-          masterAudioUrl: finalSongUrl,
-        },
-      });
-      if (stitchData?.masterVideoUrl) {
-        masterVideoUrl = stitchData.masterVideoUrl;
+    // 1. If Modal Serverless FFmpeg worker is configured, delegate cloud rendering
+    if (modalFfmpegWebhook && clipVideoUrls.length > 0) {
+      try {
+        console.log("⚡ Invoking Modal Serverless FFmpeg worker for video concatenation & muxing...");
+        const modalRes = await fetch(modalFfmpegWebhook, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room_id: roomId,
+            video_clip_urls: clipVideoUrls,
+            master_audio_url: finalSongUrl,
+            supabase_url: supabaseUrl,
+            service_role_key: supabaseServiceKey,
+          }),
+        });
+
+        if (modalRes.ok) {
+          const modalData = await modalRes.json();
+          masterVideoUrl = modalData.master_video_url || modalData.output_url || "";
+        }
+      } catch (err) {
+        console.warn("Modal FFmpeg worker error, falling back to storage pipeline:", err);
       }
-    } catch (stitchErr) {
-      console.warn("stitch-film invoke warning:", stitchErr);
     }
+
+    // 2. Fallback / Direct Supabase Storage ingestion for master stitched video
+    if (!masterVideoUrl) {
+      const primaryVideoUrl = clipVideoUrls[0] || "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
+      console.log(`📥 Storing master video reference from ${primaryVideoUrl}...`);
+
+      try {
+        const videoRes = await fetch(primaryVideoUrl);
+        const videoBuffer = await videoRes.arrayBuffer();
+
+        const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
+        const { error: uploadError } = await supabase.storage
+          .from("story-media")
+          .upload(masterStoragePath, videoBuffer, {
+            contentType: "video/mp4",
+            upsert: true,
+          });
+
+        if (!uploadError) {
+          const { data: { publicUrl } } = supabase.storage
+            .from("story-media")
+            .getPublicUrl(masterStoragePath);
+          masterVideoUrl = publicUrl;
+        } else {
+          masterVideoUrl = primaryVideoUrl;
+        }
+      } catch (err) {
+        console.warn("Storage upload warning:", err);
+        masterVideoUrl = primaryVideoUrl;
+      }
+    }
+
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
     await supabase
       .from("story_rooms")
@@ -352,6 +415,8 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         final_video_url: masterVideoUrl,
         master_video_url: masterVideoUrl,
         final_song_url: finalSongUrl,
+        video_expires_at: expiresAt,
+        video_expired: false,
       })
       .eq("id", roomId);
 

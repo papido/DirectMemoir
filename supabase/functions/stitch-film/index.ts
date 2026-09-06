@@ -92,13 +92,17 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 3. Update story_rooms with master_video_url and completed status
+    // 3. Update story_rooms with master_video_url, 30-day expiration, and completed status
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
     const { error: updateError } = await supabase
       .from("story_rooms")
       .update({
         final_video_url: finalMasterMp4Url,
         master_video_url: finalMasterMp4Url,
         final_song_url: masterAudioUrl || null,
+        video_expires_at: expiresAt,
+        video_expired: false,
         status: "completed",
       })
       .eq("id", roomId);

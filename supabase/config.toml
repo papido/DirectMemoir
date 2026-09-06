@@ -17,5 +17,19 @@ file_size_limit = "52428800" # 50MiB
 [functions.orchestrate-media]
 verify_jwt = false
 
+
 [functions.revenuecat-webhook]
 verify_jwt = false
+
+[functions.generate-music]
+verify_jwt = false
+
+[functions.process-song-segments]
+verify_jwt = false
+
+[functions.apiframe-suno-webhook]
+verify_jwt = false
+
+[functions.cleanup-expired-videos]
+verify_jwt = false
+

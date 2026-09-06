@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { supabase, invokeOrchestrateMedia, uploadReferenceImage } from '../services/supabase';
 import { useAuthStore } from './authStore';
-import { StoryRoom, StoryTurn, RoomMember } from '../types';
+import { StoryRoom, StoryTurn, RoomMember, ProjectType, DurationMode } from '../types';
 
 interface RoomState {
   activeRoom: StoryRoom | null;
@@ -26,13 +26,15 @@ interface RoomState {
     musicalKey: string,
     referenceImages?: string[],
     characterADesc?: string,
-    characterBDesc?: string
+    characterBDesc?: string,
+    projectType?: ProjectType,
+    audioTrackId?: string | null
   ) => Promise<StoryRoom | null>;
   joinRoomById: (roomId: string) => Promise<boolean>;
   loadRoomDetails: (roomId: string) => Promise<void>;
   subscribeToRoom: (roomId: string) => void;
   unsubscribeFromRoom: () => void;
-  submitTurn: (sceneText: string) => Promise<boolean>;
+  submitTurn: (sceneText: string, shotData?: Partial<StoryTurn>) => Promise<boolean>;
   startMediaGeneration: (roomId?: string) => Promise<void>;
   resetActiveRoom: () => void;
 }
@@ -101,7 +103,17 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    createRoom: async (title, genre, bpm, musicalKey, referenceImages = [], characterADesc, characterBDesc) => {
+    createRoom: async (
+      title,
+      genre,
+      bpm,
+      musicalKey,
+      referenceImages = [],
+      characterADesc,
+      characterBDesc,
+      projectType = 'normal_scene',
+      audioTrackId = null
+    ) => {
       const user = useAuthStore.getState().user;
       if (!user) return null;
 
@@ -117,6 +129,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
           uploadedImageUrls.push(publicUrl);
         }
 
+        const isMusicVideo = projectType === 'music_video';
+        const durationMode: DurationMode = isMusicVideo ? '2m' : '30s';
+
         const newRoomData = {
           title,
           genre,
@@ -131,6 +146,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
           character_b_url: uploadedImageUrls[1] || null,
           character_a_desc: characterADesc?.trim() || null,
           character_b_desc: characterBDesc?.trim() || null,
+          project_type: projectType,
+          duration_mode: durationMode,
+          audio_track_id: audioTrackId,
         };
 
         const { data, error } = await supabase
@@ -288,7 +306,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    submitTurn: async (sceneText: string) => {
+    submitTurn: async (sceneText: string, shotData?: Partial<StoryTurn>) => {
       const { activeRoom, turns } = get();
       const user = useAuthStore.getState().user;
       if (!activeRoom || !user) return false;
@@ -296,9 +314,23 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true, error: null });
 
+        const maxTurns = (activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m') ? 12 : 3;
+
         const { data: rpcRes, error } = await supabase.rpc('advance_room_turn', {
           p_room_id: activeRoom.id,
           p_scene_text: sceneText,
+          p_shot_1_subject: shotData?.shot_1_subject || null,
+          p_shot_1_camera: shotData?.shot_1_camera || null,
+          p_shot_1_action: shotData?.shot_1_action || null,
+          p_shot_1_dialogue: shotData?.shot_1_dialogue || null,
+          p_shot_1_sound: shotData?.shot_1_sound || null,
+          p_shot_1_audio_url: shotData?.shot_1_audio_url || null,
+          p_shot_2_subject: shotData?.shot_2_subject || null,
+          p_shot_2_camera: shotData?.shot_2_camera || null,
+          p_shot_2_action: shotData?.shot_2_action || null,
+          p_shot_2_dialogue: shotData?.shot_2_dialogue || null,
+          p_shot_2_sound: shotData?.shot_2_sound || null,
+          p_shot_2_audio_url: shotData?.shot_2_audio_url || null,
         });
 
         const turnIndex = turns.length + 1;
@@ -310,12 +342,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
           scene_text: sceneText,
           created_at: new Date().toISOString(),
           author_profile: user,
+          ...shotData,
         };
 
         const updatedTurns = [...turns, newTurn];
 
         if (error || !rpcRes) {
-          const isCompleted = updatedTurns.length >= 3;
+          const isCompleted = updatedTurns.length >= maxTurns;
           const nextStatus = isCompleted ? 'generating_media' : 'in_progress';
           
           const updatedRoom: StoryRoom = {

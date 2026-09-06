@@ -82,3 +82,41 @@ export async function invokeOrchestrateMedia(roomId: string, forceMock = false) 
     };
   }
 }
+
+/**
+ * Upload local voice audio recording to Supabase Storage bucket 'story-media'
+ */
+export async function uploadVoiceAudio(
+  roomId: string,
+  audioUri: string,
+  shotNumber: number
+): Promise<string> {
+  try {
+    const filename = `voice_shot_${shotNumber}_${Date.now()}.m4a`;
+    const filePath = `voice-audio/${roomId}/${filename}`;
+
+    const response = await fetch(audioUri);
+    const blob = await response.blob();
+
+    const { error: uploadError } = await supabase.storage
+      .from('story-media')
+      .upload(filePath, blob, {
+        contentType: 'audio/m4a',
+        upsert: true,
+      });
+
+    if (uploadError) {
+      console.warn('Voice audio upload warning (using local URI fallback):', uploadError);
+      return audioUri;
+    }
+
+    const { data: { publicUrl } } = supabase.storage
+      .from('story-media')
+      .getPublicUrl(filePath);
+
+    return publicUrl || audioUri;
+  } catch (err) {
+    console.warn('Error uploading voice audio, using local audio URI:', err);
+    return audioUri;
+  }
+}

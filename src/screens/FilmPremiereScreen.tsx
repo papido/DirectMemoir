@@ -1,5 +1,5 @@
 // FilmPremiereScreen: Screening Room for Completed 30-second Short Film with Continuity Frames & Credits
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -7,11 +7,13 @@ import {
   StyleSheet,
   ScrollView,
   Image,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
-import { ArrowLeft, Share2, Sparkles, Film, Music, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download } from 'lucide-react-native';
+import { ArrowLeft, Share2, Sparkles, Film, Music, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock } from 'lucide-react-native';
 import { MediaSyncPlayer } from '../components/MediaSyncPlayer';
 import { CreditBadge } from '../components/CreditBadge';
-import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage } from '../services/sharing';
+import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDevice } from '../services/sharing';
 import { useRoomStore } from '../stores/roomStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
@@ -28,6 +30,8 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   onNewFilm,
 }) => {
   const turns = useRoomStore((s) => s.turns);
+  const [isSaving, setIsSaving] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState(false);
 
   const videoSource =
     room.final_video_url ||
@@ -37,6 +41,34 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
     'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';
 
   const referenceImages = room.reference_images || [];
+
+  const handleSaveToDevice = async () => {
+    if (!room.final_video_url && !room.master_video_url) {
+      Alert.alert('Video Unavailable', 'The video is still rendering. Please try again in a moment.');
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+      const urlToSave = room.master_video_url || room.final_video_url || videoSource;
+      const result = await saveVideoToDevice(urlToSave, room.title);
+
+      if (result.success) {
+        setSavedSuccess(true);
+        Alert.alert(
+          '🎬 Saved to Camera Roll!',
+          `"${room.title}" has been saved directly to your device's photo gallery in high definition.\n\nNote: Cloud storage copies automatically expire after 30 days to free up server space, so your local camera roll copy is safely yours forever!`,
+          [{ text: 'Great!' }]
+        );
+      } else {
+        Alert.alert('Could Not Save Video', result.error || 'Failed to save video to camera roll.');
+      }
+    } catch (err: any) {
+      Alert.alert('Save Error', err?.message || 'Unexpected error while saving video.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -153,13 +185,34 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.generalShareBtn, { backgroundColor: '#10B981' }]}
+              style={[
+                styles.generalShareBtn,
+                { backgroundColor: savedSuccess ? '#059669' : '#10B981' }
+              ]}
               activeOpacity={0.8}
-              onPress={() => shareCompletedFilm(room)}
+              onPress={handleSaveToDevice}
+              disabled={isSaving}
             >
-              <Download size={16} color="#FFF" />
-              <Text style={styles.shareBtnText}>Master MP4</Text>
+              {isSaving ? (
+                <ActivityIndicator size="small" color="#FFF" />
+              ) : savedSuccess ? (
+                <CheckCircle2 size={16} color="#FFF" />
+              ) : (
+                <Download size={16} color="#FFF" />
+              )}
+              <Text style={styles.shareBtnText}>
+                {isSaving ? 'Saving...' : savedSuccess ? 'Saved to Photos' : 'Save to Photos'}
+              </Text>
             </TouchableOpacity>
+          </View>
+
+          {/* 30-Day Storage Expiration Notice */}
+          <View style={styles.storageNoticeCard}>
+            <Clock size={13} color="#F59E0B" />
+            <Text style={styles.storageNoticeText}>
+              <Text style={{ fontWeight: '700', color: '#F59E0B' }}>30-Day Storage Policy: </Text>
+              Cloud copies automatically expire after 30 days. Save the video to your camera roll above so you never lose it!
+            </Text>
           </View>
         </View>
 
@@ -394,6 +447,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     marginLeft: 6,
+  },
+  storageNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.25)',
+  },
+  storageNoticeText: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+    marginLeft: 8,
+    flex: 1,
   },
   creditsSection: {
     backgroundColor: THEME.colors.surfaceSubtle,

@@ -15,7 +15,7 @@ import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
 import { MusicGenerationScreen } from './src/screens/MusicGenerationScreen';
 import { PaywallModal } from './src/components/PaywallModal';
-import { StoryRoom } from './src/types';
+import { StoryRoom, ProjectType } from './src/types';
 import { THEME } from './src/constants/theme';
 
 type CurrentScreen = 'auth' | 'home' | 'lobby' | 'story_room' | 'generating' | 'premiere' | 'music_generation';
@@ -26,6 +26,7 @@ export default function App() {
 
   const [screen, setScreen] = useState<CurrentScreen>('home');
   const [createModalVisible, setCreateModalVisible] = useState(false);
+  const [createProjectType, setCreateProjectType] = useState<ProjectType>('normal_scene');
   const [targetRoom, setTargetRoom] = useState<StoryRoom | null>(null);
 
   // Initialize Auth and Deep Linking
@@ -159,7 +160,10 @@ export default function App() {
       default:
         return (
           <HomeScreen
-            onOpenCreate={() => setCreateModalVisible(true)}
+            onOpenCreate={(mode) => {
+              setCreateProjectType(mode || 'normal_scene');
+              setCreateModalVisible(true);
+            }}
             onOpenRoom={handleOpenRoom}
             onOpenPremiere={(room) => {
               setTargetRoom(room);
@@ -178,6 +182,7 @@ export default function App() {
       {/* Creation Modal */}
       <CreateRoomModal
         visible={createModalVisible}
+        initialProjectType={createProjectType}
         onClose={() => setCreateModalVisible(false)}
         onRoomCreated={handleRoomCreated}
         onOpenMusicStudio={() => setScreen('music_generation')}

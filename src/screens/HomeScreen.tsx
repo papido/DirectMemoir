@@ -15,11 +15,11 @@ import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
 import { DirectorProfileModal } from '../components/DirectorProfileModal';
-import { StoryRoom } from '../types';
+import { StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 
 interface HomeScreenProps {
-  onOpenCreate: () => void;
+  onOpenCreate: (initialMode?: ProjectType) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
 }
@@ -33,6 +33,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const signOut = useAuthStore((s) => s.signOut);
   const { userRooms, completedFilms, fetchUserRooms, isLoading, joinRoomById } = useRoomStore();
 
+  const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
@@ -102,18 +103,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Sparkles size={14} color="#F59E0B" />
             <Text style={styles.heroBadgeText}>AI CINEMA STUDIO</Text>
           </View>
-          <Text style={styles.heroTitle}>Direct a 30-Second Movie With Friends</Text>
+
+          {/* Mode Switcher: Normal Scene (30s) vs Music Video (2m) */}
+          <View style={styles.modeToggleRow}>
+            <TouchableOpacity
+              style={[styles.modeToggleTab, selectedMode === 'normal_scene' && styles.modeToggleTabActive]}
+              onPress={() => setSelectedMode('normal_scene')}
+              activeOpacity={0.8}
+            >
+              <Film size={14} color={selectedMode === 'normal_scene' ? '#FFF' : THEME.colors.textMuted} />
+              <Text style={[styles.modeToggleTabText, selectedMode === 'normal_scene' && styles.modeToggleTabTextActive]}>
+                Normal Scene (30s)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.modeToggleTab, selectedMode === 'music_video' && styles.modeToggleTabActive]}
+              onPress={() => setSelectedMode('music_video')}
+              activeOpacity={0.8}
+            >
+              <Music size={14} color={selectedMode === 'music_video' ? '#FFF' : THEME.colors.textMuted} />
+              <Text style={[styles.modeToggleTabText, selectedMode === 'music_video' && styles.modeToggleTabTextActive]}>
+                Music Video (2m)
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.heroTitle}>
+            {selectedMode === 'normal_scene'
+              ? 'Direct a 30-Second Scene With Friends'
+              : 'Direct a 2-Minute Music Video With Friends'}
+          </Text>
           <Text style={styles.heroDesc}>
-            Lock in a musical genre, invite friends via WhatsApp or iMessage, take turns writing 3 scenes, and let AI generate the soundtrack and video clips!
+            {selectedMode === 'normal_scene'
+              ? 'Directed 2-shot scenes with voice recording and character dialogue lip-sync! 3 scenes, 30 seconds total.'
+              : 'Lock in a musical genre, generate an AI soundtrack, write 12 scenes, and let AI bring your song to life!'}
           </Text>
 
           <TouchableOpacity
             style={styles.createBtn}
-            onPress={onOpenCreate}
+            onPress={() => onOpenCreate(selectedMode)}
             activeOpacity={0.8}
           >
             <Plus size={18} color="#FFF" style={{ marginRight: 6 }} />
-            <Text style={styles.createBtnText}>Start New Film Relay</Text>
+            <Text style={styles.createBtnText}>
+              {selectedMode === 'normal_scene' ? 'Start Normal Scene (30s)' : 'Start Music Video (2m)'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -164,8 +199,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
             >
               <View style={styles.roomLeft}>
-                <View style={styles.genrePill}>
-                  <Text style={styles.genrePillText}>{room.genre}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <View style={styles.genrePill}>
+                    <Text style={styles.genrePillText}>{room.genre}</Text>
+                  </View>
+                  <View style={[styles.genrePill, room.project_type === 'music_video' ? { backgroundColor: 'rgba(236, 72, 153, 0.2)' } : { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
+                    <Text style={[styles.genrePillText, room.project_type === 'music_video' ? { color: '#F472B6' } : { color: '#22D3EE' }]}>
+                      {room.project_type === 'music_video' ? '🎵 2m MV' : '🎬 30s Scene'}
+                    </Text>
+                  </View>
                 </View>
                 <Text style={styles.roomTitle}>{room.title}</Text>
                 <View style={styles.roomMetaRow}>
@@ -295,6 +337,42 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginLeft: 4,
     letterSpacing: 1,
+  },
+  modeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    borderRadius: THEME.radius.md,
+    padding: 4,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  modeToggleTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: THEME.radius.sm,
+    gap: 6,
+  },
+  modeToggleTabActive: {
+    backgroundColor: THEME.colors.primary,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  modeToggleTabText: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modeToggleTabTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
   },
   heroTitle: {
     color: '#FFF',

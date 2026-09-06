@@ -54,7 +54,7 @@ export const MusicGenerationScreen: React.FC<MusicGenerationScreenProps> = ({
   const [lyrics, setLyrics] = useState('');
   const [makeInstrumental, setMakeInstrumental] = useState(false);
   const [durationMode, setDurationMode] = useState<DurationMode>(initialFriends > 2 ? '2m' : '30s');
-  const [vocalistType, setVocalistType] = useState<VocalistType>('duet');
+  const [vocalistType, setVocalistType] = useState<VocalistType>('male');
   const [selectedTags, setSelectedTags] = useState<string[]>(['80s Synthwave', 'Electronic']);
 
   const is30sBlocked = friendsCount > 2 || roomMembers.length > 3;
@@ -328,7 +328,7 @@ export const MusicGenerationScreen: React.FC<MusicGenerationScreenProps> = ({
             {/* Vocalist Type Selector */}
             <Text style={styles.inputLabel}>Vocalist Arrangement</Text>
             <View style={styles.toggleRow}>
-              {(['duet', 'male', 'female'] as VocalistType[]).map((vType) => (
+              {(['male', 'female'] as VocalistType[]).map((vType) => (
                 <TouchableOpacity
                   key={vType}
                   style={[styles.vocalistBtn, vocalistType === vType && styles.vocalistBtnActive]}
@@ -337,7 +337,7 @@ export const MusicGenerationScreen: React.FC<MusicGenerationScreenProps> = ({
                 >
                   <Mic size={13} color={vocalistType === vType ? '#FFF' : THEME.colors.textMuted} />
                   <Text style={[styles.vocalistBtnText, vocalistType === vType && styles.vocalistBtnTextActive]}>
-                    {vType === 'duet' ? 'Duet' : vType === 'male' ? 'Male Solo' : 'Female Solo'}
+                    {vType === 'male' ? 'Male Solo' : 'Female Solo'}
                   </Text>
                 </TouchableOpacity>
               ))}

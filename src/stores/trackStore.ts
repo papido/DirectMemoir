@@ -71,7 +71,7 @@ export const useTrackStore = create<TrackState>((set, get) => ({
     lyrics = '',
     makeInstrumental = false,
     durationMode = '30s',
-    vocalistType = 'duet',
+    vocalistType = 'male',
     friendsCount = 1,
     roomId
   ) => {
@@ -158,7 +158,7 @@ export const useTrackStore = create<TrackState>((set, get) => ({
               audio_url: 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3',
               image_url: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
               duration: durationMode === '2m' ? 120.0 : 30.0,
-              tags: [...tags, vocalistType === 'duet' ? 'Duet' : `${vocalistType} Solo`],
+              tags: [...tags, `${vocalistType} Solo`],
             },
             {
               index: 1,

@@ -2,7 +2,7 @@
 // Generates Suno v5.5 songs via Apiframe with duration (30s vs 2m) and vocalist type (male, female, duet),
 // supports asynchronous Apiframe webhook ingestion and candidate track preview/selection.
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,7 +31,7 @@ Deno.serve(async (req: Request) => {
       makeInstrumental = false,
       lyrics = "",
       durationMode = "30s", // '30s' or '2m'
-      vocalistType = "duet", // 'male', 'female', 'duet'
+      vocalistType = "male", // 'male', 'female'
       friendsCount = 1,
       roomId = null,
       forceMock = false,
@@ -224,7 +224,7 @@ Deno.serve(async (req: Request) => {
                     audio_url: falAudioUrl,
                     image_url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80",
                     duration: durationSeconds,
-                    tags: [...tags, "MiniMax M3", vocalistType === "duet" ? "Duet" : `${vocalistType} Solo`],
+                    tags: [...tags, "MiniMax M3", `${vocalistType} Solo`],
                   },
                   {
                     index: 1,
@@ -276,7 +276,7 @@ Deno.serve(async (req: Request) => {
             audio_url: "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3",
             image_url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80",
             duration: durationSeconds,
-            tags: [...tags, vocalistType === "duet" ? "Duet Vocals" : `${vocalistType} Vocals`],
+            tags: [...tags, `${vocalistType} Vocals`],
           },
           {
             index: 1,

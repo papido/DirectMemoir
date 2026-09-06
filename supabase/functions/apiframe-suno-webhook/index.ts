@@ -3,7 +3,7 @@
 // extracts multiple candidate tracks (from payload.songs), saves metadata,
 // and prompts user track selection.
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",

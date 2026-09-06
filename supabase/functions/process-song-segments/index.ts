@@ -2,7 +2,7 @@
 // Downloads the user-selected Suno track into Supabase Storage,
 // probes audio metadata, and slices into 10-second segments for public.audio_segments.
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
