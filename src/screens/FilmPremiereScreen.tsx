@@ -258,7 +258,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           <View style={styles.aiAttributionBox}>
             <Sparkles size={14} color="#8B5CF6" />
             <Text style={styles.aiAttributionText}>
-              Chained Image-to-Video generation via Fal.ai Kling / MiniMax Video API. Soundtrack by Suno / MiniMax Music API.
+              Chained Image-to-Video generation via Fal.ai MiniMax Video API. Soundtrack by Suno / MiniMax Music API.
             </Text>
           </View>
         </View>

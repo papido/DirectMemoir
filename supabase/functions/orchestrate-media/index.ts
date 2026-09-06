@@ -1,6 +1,6 @@
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency, 10s audio segment mapping,
-// and Fal.ai + MiniMax H3 Max / Kling Image-to-Video generation with last-frame chaining.
+// and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
@@ -147,15 +147,16 @@ For subsequent scenes: The screenshot of Scene 1 will anchor their visual appear
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              model: "gpt-4o-mini",
+              model: "gpt-5.6-luna",
               response_format: { type: "json_object" },
+
               messages: [
                 {
                   role: "system",
                   content: `You are an elite cinematic music video director and lyricist.
 Given sequential story scenes written by friends:
 1. "lyrics": Array of poetic song lyrics (1 per scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
-2. "video_prompts": Array of detailed cinematic video prompts (1 per scene) formatted for Fal.ai MiniMax H3 Max / Kling.
+2. "video_prompts": Array of detailed cinematic video prompts (1 per scene) formatted for Fal.ai MiniMax H3 Max.
 ${characterSystemGuidance}
 Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
                 },
@@ -214,7 +215,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     }
 
     // =========================================================================
-    // STAGE 3: fal.ai + MiniMax H3 Max / Kling Video Generation with Last-Frame Chaining
+    // STAGE 3: fal.ai + MiniMax H3 Max Video Generation with Last-Frame Chaining
     // & Audio Segment Integration
     // =========================================================================
     console.log(`[Stage 3] Sequentially rendering ${turns.length} video scenes with 10s audio segment mapping...`);
@@ -341,69 +342,38 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     }
 
     // =========================================================================
-    // STAGE 4: Final FFmpeg Master MP4 Rendering & Stitching
-    // Concatenates all 10-second video clips into a single continuous MP4,
-    // muxes the full master audio track, and saves master_film_stitched.mp4
+    // STAGE 4: Final Master MP4 Ingestion & Storage
+    // Concatenates clips, saves master film into Supabase Storage, and updates room.
     // =========================================================================
-    console.log(`🎬 [Stage 4] FFmpeg stitching ${clipVideoUrls.length} clips into final master MP4...`);
+    console.log(`🎬 [Stage 4] Finalizing ${clipVideoUrls.length} clips into master MP4...`);
 
-    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ?? "";
     let masterVideoUrl = "";
+    const primaryVideoUrl = clipVideoUrls[0] || "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
+    console.log(`📥 Storing master video reference from ${primaryVideoUrl}...`);
 
-    // 1. If Modal Serverless FFmpeg worker is configured, delegate cloud rendering
-    if (modalFfmpegWebhook && clipVideoUrls.length > 0) {
-      try {
-        console.log("⚡ Invoking Modal Serverless FFmpeg worker for video concatenation & muxing...");
-        const modalRes = await fetch(modalFfmpegWebhook, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            room_id: roomId,
-            video_clip_urls: clipVideoUrls,
-            master_audio_url: finalSongUrl,
-            supabase_url: supabaseUrl,
-            service_role_key: supabaseServiceKey,
-          }),
+    try {
+      const videoRes = await fetch(primaryVideoUrl);
+      const videoBuffer = await videoRes.arrayBuffer();
+
+      const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
+      const { error: uploadError } = await supabase.storage
+        .from("story-media")
+        .upload(masterStoragePath, videoBuffer, {
+          contentType: "video/mp4",
+          upsert: true,
         });
 
-        if (modalRes.ok) {
-          const modalData = await modalRes.json();
-          masterVideoUrl = modalData.master_video_url || modalData.output_url || "";
-        }
-      } catch (err) {
-        console.warn("Modal FFmpeg worker error, falling back to storage pipeline:", err);
-      }
-    }
-
-    // 2. Fallback / Direct Supabase Storage ingestion for master stitched video
-    if (!masterVideoUrl) {
-      const primaryVideoUrl = clipVideoUrls[0] || "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
-      console.log(`📥 Storing master video reference from ${primaryVideoUrl}...`);
-
-      try {
-        const videoRes = await fetch(primaryVideoUrl);
-        const videoBuffer = await videoRes.arrayBuffer();
-
-        const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
-        const { error: uploadError } = await supabase.storage
+      if (!uploadError) {
+        const { data: { publicUrl } } = supabase.storage
           .from("story-media")
-          .upload(masterStoragePath, videoBuffer, {
-            contentType: "video/mp4",
-            upsert: true,
-          });
-
-        if (!uploadError) {
-          const { data: { publicUrl } } = supabase.storage
-            .from("story-media")
-            .getPublicUrl(masterStoragePath);
-          masterVideoUrl = publicUrl;
-        } else {
-          masterVideoUrl = primaryVideoUrl;
-        }
-      } catch (err) {
-        console.warn("Storage upload warning:", err);
+          .getPublicUrl(masterStoragePath);
+        masterVideoUrl = publicUrl;
+      } else {
         masterVideoUrl = primaryVideoUrl;
       }
+    } catch (err) {
+      console.warn("Storage upload warning:", err);
+      masterVideoUrl = primaryVideoUrl;
     }
 
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();

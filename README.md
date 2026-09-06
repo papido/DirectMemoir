@@ -1,58 +1,85 @@
 # CineRelay 🎬🍿
 
-**CineRelay** is a collaborative turn-based mobile application where friends take turns writing a story, lock in a shared musical genre, tempo, and key, generate a full soundtrack (via Suno / MiniMax Music), and produce a synchronized 30-second short film (via Fal.ai / Kling API). Friends can be directly invited to the writers' room via **WhatsApp** or **iMessage / SMS**.
+**CineRelay** is a collaborative turn-based mobile application where friends
+take turns writing a story, lock in a shared musical genre, tempo, and key,
+generate a full soundtrack (via Suno / MiniMax Music), and produce a
+synchronized 30-second short film (via Fal.ai MiniMax API). Friends can be
+directly invited to the writers' room via **WhatsApp** or **iMessage / SMS**.
 
-The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with RLS, Storage, Realtime, and Deno Edge Functions). Monetization and in-app credit purchases are managed via **RevenueCat** with server-side webhook validation.
+The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
+RLS, Storage, Realtime, and Deno Edge Functions). Monetization and in-app credit
+purchases are managed via **RevenueCat** with server-side webhook validation.
 
 ---
 
 ## 🌟 Key Features
 
 1. **Collaborative Turn-Based Writers Room**:
-   - Turn sequencer: Friends take turns writing 3 consecutive scenes (10 seconds each) that combine into a 30-second short film.
-   - Real-time turn notifications & lock: Live updates on who is writing, scene progression, and genre-curated prompt inspirations.
+   - Turn sequencer: Friends take turns writing 3 consecutive scenes (10 seconds
+     each) that combine into a 30-second short film.
+   - Real-time turn notifications & lock: Live updates on who is writing, scene
+     progression, and genre-curated prompt inspirations.
 
 2. **Direct WhatsApp & iMessage Invites**:
-   - One-tap WhatsApp invites (`whatsapp://send?text=...`) and iMessage / SMS invites (`sms:&body=...`).
+   - One-tap WhatsApp invites (`whatsapp://send?text=...`) and iMessage / SMS
+     invites (`sms:&body=...`).
    - Deep linking with custom URL scheme (`cinerelay://room/{id}`).
 
 3. **Visual Continuity & Sequential Frame Chaining**:
-   - **Optional 1–2 Reference Images**: Upload concept/character art when creating a film.
-   - **Clip 1 (0:00–0:10)**: Image-to-Video generation conditioned on uploaded reference images.
-   - **Last-Frame Extraction**: The final frame of Clip 1 is extracted and saved to Supabase Storage (`story-media/frames/`).
-   - **Clip 2 (0:10–0:20)**: Image-to-Video conditioned on **Last Frame 1** + reference character art + user prompt 2.
-   - **Clip 3 (0:20–0:30)**: Image-to-Video conditioned on **Last Frame 2** + reference character art + user prompt 3.
+   - **Optional 1–2 Reference Images**: Upload concept/character art when
+     creating a film.
+   - **Clip 1 (0:00–0:10)**: Image-to-Video generation conditioned on uploaded
+     reference images.
+   - **Last-Frame Extraction**: The final frame of Clip 1 is extracted and saved
+     to Supabase Storage (`story-media/frames/`).
+   - **Clip 2 (0:10–0:20)**: Image-to-Video conditioned on **Last Frame 1** +
+     reference character art + user prompt 2.
+   - **Clip 3 (0:20–0:30)**: Image-to-Video conditioned on **Last Frame 2** +
+     reference character art + user prompt 3.
 
 4. **Multi-Stage AI Generative Pipeline**:
-   - **Stage 1 (Narrative & Lyrics):** GPT-4o-mini / Claude 3.5 Haiku refines scenes into poetic 30s song lyrics and visual camera prompts aligned with reference art.
-   - **Stage 2 (Soundtrack Composition):** Suno API / Fal.ai MiniMax Music composes a 30-second soundtrack locked to the room's genre, BPM, and musical key.
-   - **Stage 3 (Sequential Video Chaining):** Fal.ai Kling / MiniMax Image-to-Video renders 3 continuous 10-second scenes.
-   - **Stage 4 (Master Synchronization):** Combines audio, video, and lyrics into a synchronized master cut.
+   - **Stage 1 (Narrative & Lyrics):** GPT-5.6-Luna refines scenes into poetic
+     30s song lyrics and visual camera prompts aligned with reference art.
+   - **Stage 2 (Soundtrack Composition):** Suno API / Fal.ai MiniMax Music
+     composes a 30-second soundtrack locked to the room's genre, BPM, and
+     musical key.
+   - **Stage 3 (Sequential Video Chaining):** Fal.ai MiniMax Image-to-Video
+     renders 3 continuous 10-second scenes.
+   - **Stage 4 (Master Synchronization):** Combines audio, video, and lyrics
+     into a synchronized master cut.
 
-4. **Monetization via RevenueCat ($0 Supabase Backend Fulfillment)**:
+5. **Monetization via RevenueCat ($0 Supabase Backend Fulfillment)**:
    - In-app credit packs:
      - 🎟️ **1 Film Pass**: $1.99 (1 Credit)
      - 🎬 **Director's Pack**: $6.99 (5 Credits - Most Popular)
      - 🏆 **Studio Executive Pass**: $14.99 (15 Credits - Best Value)
-   - Edge Function webhook (`revenuecat-webhook`) receives purchase receipts, validates signatures, and increments user credits atomically in Supabase PostgreSQL.
+   - Edge Function webhook (`revenuecat-webhook`) receives purchase receipts,
+     validates signatures, and increments user credits atomically in Supabase
+     PostgreSQL.
 
-5. **Supabase $0 Free Tier Invariants**:
+6. **Supabase $0 Free Tier Invariants**:
    - PostgreSQL with strict Row Level Security (RLS).
-   - Realtime Postgres Changes on `story_rooms`, `story_turns`, and `room_members`.
+   - Realtime Postgres Changes on `story_rooms`, `story_turns`, and
+     `room_members`.
    - Public Storage bucket `story-media` for audio/video assets.
    - Supabase Deno Edge Functions for AI orchestration and RevenueCat webhooks.
-   - Multi-provider Auth: Email + Password, Google, Apple ID, and Instant Guest Access (2 free credits upon signup).
+   - Multi-provider Auth: Email + Password, Google, Apple ID, and Instant Guest
+     Access (2 free credits upon signup).
 
 ---
 
 ## 🛠️ Architecture & Tech Stack
 
-- **Mobile Client:** Expo React Native (TypeScript), Zustand, `react-native-purchases` (RevenueCat), `@supabase/supabase-js`, `expo-av`, `expo-linking`, `expo-sharing`.
-- **Database & Storage:** Supabase PostgreSQL with RLS, Supabase Storage (`story-media`), Supabase Realtime channels.
+- **Mobile Client:** Expo React Native (TypeScript), Zustand,
+  `react-native-purchases` (RevenueCat), `@supabase/supabase-js`, `expo-av`,
+  `expo-linking`, `expo-sharing`.
+- **Database & Storage:** Supabase PostgreSQL with RLS, Supabase Storage
+  (`story-media`), Supabase Realtime channels.
 - **Backend Compute:** Supabase Deno Edge Functions:
   - `orchestrate-media`: multi-engine AI generation & fallback simulation.
   - `revenuecat-webhook`: server-side webhook validation & credit ledger.
-- **AI Integrations:** OpenAI / Anthropic (script & lyrics), Suno / MiniMax Music (soundtrack), Fal.ai Kling / MiniMax Video (10s video clips).
+- **AI Integrations:** OpenAI / Anthropic (script & lyrics), Suno / MiniMax
+  Music (soundtrack), Fal.ai MiniMax Video (10s video clips).
 
 ---
 
@@ -65,7 +92,7 @@ CineRelay/
 │   ├── migrations/
 │   │   └── 20260826000000_cinerelay_init.sql  # DDL, RLS, Storage, Triggers, RPCs
 │   ├── functions/
-│   │   ├── orchestrate-media/index.ts         # AI generation pipeline (GPT-4o, Suno, Fal Kling)
+│   │   ├── orchestrate-media/index.ts         # AI generation pipeline (GPT-5.6-Luna, ApiFrame Suno v5.5, Fal.ai MiniMax H3 Max)
 │   │   ├── revenuecat-webhook/index.ts        # RevenueCat purchase validation
 │   │   └── deno.json                          # Deno imports & config
 │   └── seed.sql                               # Demo showcase rooms and films
@@ -108,17 +135,21 @@ CineRelay/
 ## 🚀 Getting Started
 
 ### 1. Prerequisites
+
 - Node.js 18+
 - Expo CLI (`npx expo`)
 - Supabase CLI (`npm install -g supabase` or via npx)
 
 ### 2. Install Dependencies
+
 ```bash
 npm install
 ```
 
 ### 3. Environment Configuration
+
 Create a `.env` file based on `.env.example`:
+
 ```env
 # Supabase
 EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
@@ -136,10 +167,14 @@ FAL_KEY=fal_...
 SUNO_API_KEY=suno_...
 ```
 
-*(Note: CineRelay includes built-in offline simulation for immediate testing without API keys!)*
+_(Note: CineRelay includes built-in offline simulation for immediate testing
+without API keys!)_
 
 ### 4. Deploy Supabase Backend
-To apply the database schema, RLS policies, triggers, and functions to your Supabase project:
+
+To apply the database schema, RLS policies, triggers, and functions to your
+Supabase project:
+
 ```bash
 # Push database migrations
 supabase db push
@@ -150,6 +185,7 @@ supabase functions deploy revenuecat-webhook --no-verify-jwt
 ```
 
 ### 5. Launch the Mobile App
+
 ```bash
 # Start Expo development server
 npm start
@@ -168,21 +204,28 @@ npm run web
 
 ## 💳 RevenueCat Webhook Setup
 
-1. In your **RevenueCat Dashboard**, navigate to **Project Settings > Integrations > Webhooks**.
+1. In your **RevenueCat Dashboard**, navigate to **Project Settings >
+   Integrations > Webhooks**.
 2. Add a new webhook endpoint:
-   - **URL**: `https://<your-project>.supabase.co/functions/v1/revenuecat-webhook`
+   - **URL**:
+     `https://<your-project>.supabase.co/functions/v1/revenuecat-webhook`
    - **Authorization Header**: `Bearer <your_webhook_secret>`
 3. Set the product identifiers to match:
    - `cinerelay_1_film` -> 1 credit
    - `cinerelay_5_films` -> 5 credits
    - `cinerelay_15_films` -> 15 credits
 
-When a customer completes a purchase in the app, RevenueCat pings this endpoint, which automatically increments the user's `credits_balance` in the `profiles` table.
+When a customer completes a purchase in the app, RevenueCat pings this endpoint,
+which automatically increments the user's `credits_balance` in the `profiles`
+table.
 
 ---
 
 ## 📱 Testing WhatsApp & iMessage Invites
 
-- Tapping **"Invite via WhatsApp"** opens WhatsApp with pre-formatted text containing the movie title, genre, tempo, musical key, and a one-tap deep link (`cinerelay://room/<roomId>`).
-- Tapping **"Invite via iMessage / SMS"** opens the native Messages app pre-populated with the same invite message.
+- Tapping **"Invite via WhatsApp"** opens WhatsApp with pre-formatted text
+  containing the movie title, genre, tempo, musical key, and a one-tap deep link
+  (`cinerelay://room/<roomId>`).
+- Tapping **"Invite via iMessage / SMS"** opens the native Messages app
+  pre-populated with the same invite message.
 - Clicking the deep link opens CineRelay directly to that room's lobby.

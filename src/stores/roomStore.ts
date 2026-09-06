@@ -394,7 +394,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         extractedFrames: [],
         generationProgress: hasImages
           ? `Conditioning narrative lyrics & prompt camera shots on ${activeRoom?.reference_images?.length} reference art image(s)...`
-          : 'Writing poetic lyrics and video storyboard prompts (GPT-4o-mini)...',
+          : 'Writing poetic lyrics and video storyboard prompts (GPT-5.6-Luna)...',
       });
 
       // Deduct 1 credit locally in guest mode

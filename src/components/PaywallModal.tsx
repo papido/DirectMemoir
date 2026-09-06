@@ -133,11 +133,11 @@ export const PaywallModal: React.FC = () => {
             <View style={styles.featuresList}>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>Full 30-second synchronized soundtrack (Suno / MiniMax)</Text>
+                <Text style={styles.featureText}>Full 30-second synchronized soundtrack (Suno)</Text>
               </View>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>3 x 10s photorealistic video scenes (Fal.ai Kling)</Text>
+                <Text style={styles.featureText}>3 x 10s photorealistic video scenes (Fal.ai MiniMax H3 Max)</Text>
               </View>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />

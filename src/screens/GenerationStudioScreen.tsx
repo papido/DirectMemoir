@@ -29,7 +29,7 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
     {
       id: 1,
       title: 'Narrative & Lyrics Generation',
-      engine: 'GPT-4o-mini / Claude 3.5 Haiku',
+      engine: 'GPT-5.6-Luna',
       desc: referenceImages.length > 0
         ? `Refining 3 story turns into lyrics and visual prompts aligned with ${referenceImages.length} reference art image(s).`
         : 'Refining 3 story turns into synchronized song lyrics and visual camera prompts.',
@@ -47,7 +47,7 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
     {
       id: 3,
       title: 'Sequential Video Chaining (3 x 10s)',
-      engine: 'fal.ai Kling / MiniMax Image-to-Video',
+      engine: 'fal.ai MiniMax Image-to-Video',
       desc: 'Clip 1 (Ref Art) → Extract Last Frame 1 → Clip 2 → Extract Last Frame 2 → Clip 3.',
       icon: Film,
       color: '#06B6D4',
