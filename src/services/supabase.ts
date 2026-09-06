@@ -63,10 +63,10 @@ export async function uploadReferenceImage(
 /**
  * Invoke the orchestrate-media Supabase Edge Function
  */
-export async function invokeOrchestrateMedia(roomId: string, forceMock = false) {
+export async function invokeOrchestrateMedia(roomId: string, blockIndex = 1, forceMock = false) {
   try {
     const { data, error } = await supabase.functions.invoke('orchestrate-media', {
-      body: { roomId, forceMock },
+      body: { roomId, blockIndex, forceMock },
     });
 
     if (error) throw error;

@@ -93,6 +93,9 @@ export interface StoryRoom {
   audio_track_id?: string | null; // Associated custom Suno v5.5 + Demucs stems track
   duration_mode?: DurationMode;
   project_type?: ProjectType;
+  block_video_urls?: string[]; // Array of 30s milestone video URLs (up to 4 for 2m cut)
+  current_block_index?: number; // 1 to 4
+  last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
   created_at: string;

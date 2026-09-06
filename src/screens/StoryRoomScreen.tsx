@@ -348,7 +348,7 @@ Sound: ${s2Sound}`;
             {room.title}
           </Text>
           <Text style={styles.headerSub}>
-            Scene {Math.min(3, currentTurnIndex)} of 3 • {room.genre}
+            Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns} • {room.genre}
           </Text>
         </View>
         <CreditBadge />
@@ -361,9 +361,11 @@ Sound: ${s2Sound}`;
       >
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
-          {[1, 2, 3].map((step) => {
+          {Array.from({ length: Math.min(12, maxTurns) }).map((_, idx) => {
+            const step = idx + 1;
             const isFinished = turns.length >= step;
             const isCurrent = currentTurnIndex === step;
+            const isMilestone = step % 3 === 0;
 
             return (
               <View key={step} style={styles.trackerStep}>
@@ -372,6 +374,7 @@ Sound: ${s2Sound}`;
                     styles.trackerDot,
                     isFinished && styles.trackerDotFinished,
                     isCurrent && styles.trackerDotCurrent,
+                    isMilestone && !isFinished && !isCurrent && { borderColor: '#EC4899', borderWidth: 1.5 },
                   ]}
                 >
                   {isFinished ? (
@@ -381,7 +384,9 @@ Sound: ${s2Sound}`;
                   )}
                 </View>
                 <Text style={styles.trackerStepLabel}>
-                  {step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut'}
+                  {maxTurns > 3
+                    ? (isMilestone ? `30s Cut ${step / 3}` : `S${step}`)
+                    : (step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut')}
                 </Text>
               </View>
             );

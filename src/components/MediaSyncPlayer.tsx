@@ -111,8 +111,9 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
     setIsPlaying(true);
   };
 
-  // Determine active lyric based on timestamp (0-10s = scene 1, 10-20s = scene 2, 20-30s = scene 3)
-  const currentSceneIndex = Math.min(2, Math.floor(currentTimeSeconds / 10));
+  // Determine active lyric based on timestamp (10s intervals per scene)
+  const maxSceneIdx = Math.max(0, turns.length - 1);
+  const currentSceneIndex = Math.min(maxSceneIdx, Math.floor(currentTimeSeconds / 10));
   const activeLyric = turns[currentSceneIndex]?.generated_lyrics || turns[currentSceneIndex]?.scene_text || '';
 
   const progressPercent = durationSeconds > 0 ? (currentTimeSeconds / durationSeconds) * 100 : 0;

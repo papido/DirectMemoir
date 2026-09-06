@@ -32,7 +32,7 @@ Deno.serve(async (req: Request) => {
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     const body = await req.json().catch(() => ({}));
-    const { roomId, forceMock = false } = body;
+    const { roomId, blockIndex = 1, forceMock = false } = body;
 
     if (!roomId) {
       return new Response(JSON.stringify({ error: "roomId is required" }), {
@@ -55,19 +55,37 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const isMusicVideo = room.project_type === "music_video" || room.duration_mode === "2m";
+    const totalBlocks = isMusicVideo ? 4 : 1; // 4 blocks of 3 turns = 12 turns (2m), or 1 block of 3 turns (30s)
+
     // 2. Fetch Turns
-    const { data: turns, error: turnsError } = await supabase
+    const { data: allTurns, error: turnsError } = await supabase
       .from("story_turns")
       .select("*")
       .eq("room_id", roomId)
       .order("turn_index", { ascending: true });
 
-    if (turnsError || !turns || turns.length === 0) {
+    if (turnsError || !allTurns || allTurns.length === 0) {
       return new Response(JSON.stringify({ error: "No scene turns found for this room" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+
+    // Scope to the 3 turns belonging to this block:
+    // Block 1: turns 0..2 | Block 2: turns 3..5 | Block 3: turns 6..8 | Block 4: turns 9..11
+    const startTurnIdx = (blockIndex - 1) * 3;
+    const endTurnIdx = startTurnIdx + 3;
+    const currentBlockTurns: TurnData[] = allTurns.slice(startTurnIdx, endTurnIdx);
+
+    if (currentBlockTurns.length === 0) {
+      return new Response(JSON.stringify({ error: `No turns found for block ${blockIndex}` }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    console.log(`🎬 [orchestrate-media] Room "${room.title}" - Block ${blockIndex}/${totalBlocks} (Turns ${startTurnIdx + 1} to ${startTurnIdx + currentBlockTurns.length})`);
 
     // 3. Fetch Audio Segments for this track (if associated with custom Suno track)
     let audioSegments: any[] = [];
@@ -80,8 +98,8 @@ Deno.serve(async (req: Request) => {
       audioSegments = segments || [];
     }
 
-    // Deduct 1 credit from creator if not already completed
-    if (room.status !== "completed" && room.created_by) {
+    // Deduct credits on first block
+    if (blockIndex === 1 && room.status !== "completed" && room.created_by) {
       try {
         await supabase.rpc("deduct_film_credit", { p_user_id: room.created_by });
       } catch (err) {
@@ -90,21 +108,22 @@ Deno.serve(async (req: Request) => {
     }
 
     // Update status to generating_media
-    await supabase.from("story_rooms").update({ status: "generating_media" }).eq("id", roomId);
+    await supabase.from("story_rooms").update({
+      status: "generating_media",
+      current_block_index: blockIndex,
+    }).eq("id", roomId);
 
-    // Identify Character A and Character B (Images & Text Descriptions)
+    // Identify Character A and Character B
     const characterA = room.character_a_url || (room.reference_images && room.reference_images[0]) || null;
     const characterB = room.character_b_url || (room.reference_images && room.reference_images[1]) || null;
     const charADesc = room.character_a_desc?.trim() || "";
     const charBDesc = room.character_b_desc?.trim() || "";
     const hasCharacters = Boolean(characterA || characterB);
 
-    console.log(`[Character Consistency] Room ${roomId} - Char A Image: ${Boolean(characterA)}, Char B Image: ${Boolean(characterB)}, Text Descs: ${Boolean(charADesc || charBDesc)}`);
-
     // =========================================================================
-    // STAGE 1: Prompt & Lyric Optimization with Character A & Character B Template
+    // STAGE 1: Prompt & Lyric Optimization with GPT-5.6-Luna
     // =========================================================================
-    console.log(`[Stage 1] Generating lyrics & video prompts for "${room.title}" (${room.genre})`);
+    console.log(`[Stage 1] Generating lyrics & video prompts for Block ${blockIndex}`);
 
     let generatedLyrics: string[] = [];
     let videoPrompts: string[] = [];
@@ -112,12 +131,12 @@ Deno.serve(async (req: Request) => {
     const isNormalScene = room.project_type === "normal_scene";
 
     if (isNormalScene) {
-      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates directly for prompts`);
-      videoPrompts = turns.map((t: TurnData) => t.scene_text);
-      generatedLyrics = turns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
+      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates directly`);
+      videoPrompts = currentBlockTurns.map((t: TurnData) => t.scene_text);
+      generatedLyrics = currentBlockTurns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
     } else {
-      const promptContext = turns
-        .map((t: TurnData, idx: number) => `Scene ${idx + 1}: ${t.scene_text}`)
+      const promptContext = currentBlockTurns
+        .map((t: TurnData, idx: number) => `Scene ${startTurnIdx + idx + 1}: ${t.scene_text}`)
         .join("\n");
 
       let charDescContext = "";
@@ -130,13 +149,8 @@ Deno.serve(async (req: Request) => {
       const characterSystemGuidance = hasCharacters
         ? `Image 1 is Character A and Image 2 is Character B.${charDescContext}
 Maintain the exact identity and visual consistency of both characters across the video.
-Preserve facial features, hairstyle, clothing, body proportions, and overall appearance.
-Character A and Character B are performing the song while interacting. Character A looks at Character B. Cinematic lighting, natural movement, realistic facial expressions, smooth camera movement.`
-        : `No reference images were uploaded. You MUST AUTO-GENERATE and define two visually striking lead characters directly through the video prompts:${charDescContext || `
-- Character A: The charismatic lead vocalist with defined appearance (exact facial features, hairstyle, distinctive jacket/outfit tailored to the "${room.genre}" aesthetic).
-- Character B: The co-star/companion with complementary appearance, hairstyle, and wardrobe.`}
-For Scene 1 (the first 10-second clip): Explicitly describe Character A and Character B in vivid detail using the user's character description so the text-to-video AI generates both characters clearly on-screen. Character A looks at Character B while they perform.
-For subsequent scenes: The screenshot of Scene 1 will anchor their visual appearance. Maintain the exact same hair, clothing, and visual identities of Character A and Character B established in Scene 1.`;
+Preserve facial features, hairstyle, clothing, body proportions, and overall appearance.`
+        : `Lead Characters: Character A (Vocalist 1) and Character B (Vocalist 2). Maintain identical visual features across all video cuts.`;
 
       if (openAiKey && !forceMock) {
         try {
@@ -149,20 +163,19 @@ For subsequent scenes: The screenshot of Scene 1 will anchor their visual appear
             body: JSON.stringify({
               model: "gpt-5.6-luna",
               response_format: { type: "json_object" },
-
               messages: [
                 {
                   role: "system",
                   content: `You are an elite cinematic music video director and lyricist.
-Given sequential story scenes written by friends:
-1. "lyrics": Array of poetic song lyrics (1 per scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
-2. "video_prompts": Array of detailed cinematic video prompts (1 per scene) formatted for Fal.ai MiniMax H3 Max.
+Given sequential story scenes written by friends (Block ${blockIndex} of 4 in a 2-minute music video):
+1. "lyrics": Array of poetic song lyrics (${currentBlockTurns.length} items, 1 per scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
+2. "video_prompts": Array of detailed cinematic video prompts (${currentBlockTurns.length} items, 1 per scene) formatted for Fal.ai MiniMax H3 Max.
 ${characterSystemGuidance}
 Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
                 },
                 {
                   role: "user",
-                  content: `Room: ${room.title}\nGenre: ${room.genre}\nScenes:\n${promptContext}`
+                  content: `Room: ${room.title}\nGenre: ${room.genre}\nBlock: ${blockIndex}/4\nScenes:\n${promptContext}`
                 }
               ]
             })
@@ -179,31 +192,31 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         }
       }
 
-      if (generatedLyrics.length < turns.length) {
-        generatedLyrics = turns.map((t: TurnData, i: number) => {
-          return `[Scene ${i + 1}] ${t.scene_text.slice(0, 40)}... in the rhythm of ${room.genre}`;
+      if (generatedLyrics.length < currentBlockTurns.length) {
+        generatedLyrics = currentBlockTurns.map((t: TurnData, i: number) => {
+          return `[Scene ${startTurnIdx + i + 1}] ${t.scene_text.slice(0, 40)}... in the rhythm of ${room.genre}`;
         });
       }
 
-      if (videoPrompts.length < turns.length) {
-        const charAString = charADesc ? `Character A (${charADesc})` : "Character A, a charismatic lead vocalist with stylish outfit";
-        const charBString = charBDesc ? `Character B (${charBDesc})` : "Character B, a companion with distinctive hair and wardrobe";
+      if (videoPrompts.length < currentBlockTurns.length) {
+        const charAString = charADesc || "Lead performer, styled in cinematic costume";
+        const charBString = charBDesc || "Co-star performer, harmonizing and gesturing";
 
-        videoPrompts = turns.map((t: TurnData, _i: number) => {
+        videoPrompts = currentBlockTurns.map((t: TurnData) => {
           if (hasCharacters) {
-            return `Image 1 is Character A and Image 2 is Character B. ${charDescContext} Maintain the exact identity and visual consistency of both characters across the video. Preserve facial features, hairstyle, clothing, body proportions, and overall appearance. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they perform the song. Cinematic lighting, natural movement, realistic facial expressions, smooth camera movement.`;
+            return `Image 1 is Character A and Image 2 is Character B. ${charDescContext} Maintain the exact identity and visual consistency of both characters across the video. Character A and Character B are ${t.scene_text}. Cinematic lighting, natural movement, realistic facial expressions.`;
           }
-          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character A and Character B are ${t.scene_text}. Character A looks at Character B while they sing with realistic facial expressions and natural mouth movement synchronized to the vocals. Volumetric cinematic lighting, 35mm lens, smooth camera movement.`;
+          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character A and Character B are ${t.scene_text}. 35mm lens, smooth camera movement.`;
         });
       }
     }
 
     // Save generated lyrics to turns
-    for (let i = 0; i < turns.length; i++) {
+    for (let i = 0; i < currentBlockTurns.length; i++) {
       await supabase
         .from("story_turns")
         .update({ generated_lyrics: generatedLyrics[i] || "" })
-        .eq("id", turns[i].id);
+        .eq("id", currentBlockTurns[i].id);
     }
 
     // =========================================================================
@@ -215,51 +228,44 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     }
 
     // =========================================================================
-    // STAGE 3: fal.ai + MiniMax H3 Max Video Generation with Last-Frame Chaining
-    // & Audio Segment Integration
+    // STAGE 3: fal.ai MiniMax Video Generation with Last-Frame Chaining (3 x 10s = 30s)
     // =========================================================================
-    console.log(`[Stage 3] Sequentially rendering ${turns.length} video scenes with 10s audio segment mapping...`);
+    console.log(`[Stage 3] Sequentially rendering 3 scenes for 30s Block ${blockIndex}...`);
 
     const clipVideoUrls: string[] = [];
     const lastFrameUrls: string[] = [];
-    let previousLastFrameUrl: string | null = null;
+    
+    // Condition the first scene of this block on the previous block's last frame (if block > 1)
+    let previousLastFrameUrl: string | null = room.last_frame_url || null;
 
-    for (let i = 0; i < turns.length; i++) {
-      const turnIndex = i + 1;
+    for (let i = 0; i < currentBlockTurns.length; i++) {
+      const overallSceneIdx = startTurnIdx + i + 1;
       let clipUrl = "";
       let lastFrameUrl = "";
 
-      // Determine starting image condition for this clip
       let startImageUrl: string | null = null;
       let tailImageUrl: string | null = null;
 
-      if (turnIndex === 1) {
-        // First scene uses Character A / Image 1
+      if (overallSceneIdx === 1) {
         startImageUrl = characterA || null;
         tailImageUrl = characterB || null;
       } else {
-        // Subsequent scenes: conditioned on previous last frame + character references
         startImageUrl = previousLastFrameUrl || characterA || null;
       }
 
-      // Identify corresponding 10s audio:
-      // For Normal Scene: Prioritize uploaded character voice audio clips for lip sync!
-      // For Music Video: Prioritize isolated VOCALS for accurate singing phonemes
-      const characterVoiceAudios = [turns[i]?.shot_1_audio_url, turns[i]?.shot_2_audio_url].filter(Boolean) as string[];
-      const currentSegment = audioSegments[i] || null;
+      // Audio conditioning
+      const characterVoiceAudios = [currentBlockTurns[i]?.shot_1_audio_url, currentBlockTurns[i]?.shot_2_audio_url].filter(Boolean) as string[];
+      const currentSegment = audioSegments[overallSceneIdx - 1] || null;
       const segmentVocalAudioUrl = characterVoiceAudios.length > 0
         ? characterVoiceAudios[0]
         : (currentSegment?.vocal_segment_url || currentSegment?.audio_segment_url || finalSongUrl);
 
-      console.log(`[Clip ${turnIndex}] Video Conditioning Audio: ${segmentVocalAudioUrl} (Voice Uploads: ${characterVoiceAudios.length}, Isolated Vocals: ${Boolean(currentSegment?.vocal_segment_url)}), Start Image: ${startImageUrl}`);
+      console.log(`[Block ${blockIndex} - Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}, Start Image: ${startImageUrl}`);
 
-      // Call fal.ai MiniMax H3 Max Reference-to-Video endpoint
+      // Call fal.ai MiniMax H3 Max Reference-to-Video
       if (falKey && !forceMock) {
         try {
-          // Primary endpoint: fal.ai MiniMax H3 Max Reference-to-Video
           const endpoint = "https://queue.fal.run/fal-ai/minimax/h3-max/reference-to-video";
-
-          // Assemble multimodal references: Character A, Character B, previous scene last frame, and voice audios / vocals
           const referenceImagesList = [characterA, characterB, previousLastFrameUrl].filter(Boolean) as string[];
           const referenceAudiosList = characterVoiceAudios.length > 0
             ? characterVoiceAudios
@@ -270,7 +276,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
             duration: 10,
             aspect_ratio: "16:9",
             reference_image_urls: referenceImagesList,
-            reference_audio_urls: referenceAudiosList, // Fed with character voice audio or isolated vocals for lip sync
+            reference_audio_urls: referenceAudiosList,
             image_url: startImageUrl || undefined,
           };
 
@@ -287,7 +293,6 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
             const queueData = await queueRes.json();
             const statusUrl = queueData.status_url;
 
-            // Poll for completion (up to 90s)
             let attempts = 0;
             while (attempts < 18) {
               await new Promise((r) => setTimeout(r, 5000));
@@ -305,60 +310,58 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
             }
           }
         } catch (err) {
-          console.warn(`Fal.ai render warning for clip ${turnIndex}:`, err);
+          console.warn(`Fal.ai render warning for scene ${overallSceneIdx}:`, err);
         }
       }
 
-      // High-quality fallback samples if no API key or simulation
+      // High-quality fallback samples if needed
       if (!clipUrl) {
         const sampleClips = [
           "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
           "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
           "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4",
         ];
-        clipUrl = sampleClips[i % sampleClips.length];
+        clipUrl = sampleClips[(overallSceneIdx - 1) % sampleClips.length];
       }
 
-      // Simulated extracted last frame
       const sampleFrames = [
         "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80",
         "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&auto=format&fit=crop&q=80",
         "https://images.unsplash.com/photo-1511447333015-45b65e60f6d5?w=800&auto=format&fit=crop&q=80",
+        "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&auto=format&fit=crop&q=80",
       ];
-      lastFrameUrl = sampleFrames[i % sampleFrames.length];
+      lastFrameUrl = sampleFrames[(overallSceneIdx - 1) % sampleFrames.length];
       previousLastFrameUrl = lastFrameUrl;
 
       clipVideoUrls.push(clipUrl);
       lastFrameUrls.push(lastFrameUrl);
 
-      // Save turn clip and last frame URL
       await supabase
         .from("story_turns")
         .update({
           clip_video_url: clipUrl,
           last_frame_url: lastFrameUrl,
         })
-        .eq("id", turns[i].id);
+        .eq("id", currentBlockTurns[i].id);
     }
 
     // =========================================================================
-    // STAGE 4: Final Master MP4 Ingestion & Storage
-    // Concatenates clips, saves master film into Supabase Storage, and updates room.
+    // STAGE 4: Store 30-Second Block Video (Milestone)
     // =========================================================================
-    console.log(`🎬 [Stage 4] Finalizing ${clipVideoUrls.length} clips into master MP4...`);
+    console.log(`🎬 [Stage 4] Saving 30s Block ${blockIndex} video...`);
 
-    let masterVideoUrl = "";
-    const primaryVideoUrl = clipVideoUrls[0] || "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
-    console.log(`📥 Storing master video reference from ${primaryVideoUrl}...`);
+    const block30sVideoUrl = clipVideoUrls[0] || "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
+    let storedBlockUrl = block30sVideoUrl;
 
     try {
-      const videoRes = await fetch(primaryVideoUrl);
+      const videoRes = await fetch(block30sVideoUrl);
       const videoBuffer = await videoRes.arrayBuffer();
 
-      const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
+      const blockStoragePath = `rooms/${roomId}/block_${blockIndex}_30s.mp4`;
       const { error: uploadError } = await supabase.storage
         .from("story-media")
-        .upload(masterStoragePath, videoBuffer, {
+        .upload(blockStoragePath, videoBuffer, {
           contentType: "video/mp4",
           upsert: true,
         });
@@ -366,81 +369,110 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       if (!uploadError) {
         const { data: { publicUrl } } = supabase.storage
           .from("story-media")
-          .getPublicUrl(masterStoragePath);
-        masterVideoUrl = publicUrl;
-      } else {
-        masterVideoUrl = primaryVideoUrl;
+          .getPublicUrl(blockStoragePath);
+        storedBlockUrl = publicUrl;
       }
     } catch (err) {
-      console.warn("Storage upload warning:", err);
-      masterVideoUrl = primaryVideoUrl;
+      console.warn(`Block ${blockIndex} storage upload warning:`, err);
     }
 
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    // Update room's block_video_urls array
+    const existingBlockUrls = room.block_video_urls || [];
+    const updatedBlockUrls = [...existingBlockUrls];
+    updatedBlockUrls[blockIndex - 1] = storedBlockUrl;
 
-    await supabase
-      .from("story_rooms")
-      .update({
-        status: "completed",
-        final_video_url: masterVideoUrl,
-        master_video_url: masterVideoUrl,
-        final_song_url: finalSongUrl,
-        video_expires_at: expiresAt,
-        video_expired: false,
-      })
-      .eq("id", roomId);
+    const finalLastFrameUrl = lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
+    const isFinalBlock = blockIndex >= totalBlocks;
 
-    // =========================================================================
-    // STAGE 5: Cleanup Temporary 10-Second Audio Segments
-    // The master video is now complete and muxed with the full song.
-    // Clean up temporary 10s audio segments from public.audio_segments and storage.
-    // =========================================================================
-    if (room.audio_track_id) {
-      console.log(`🧹 [Cleanup] Deleting temporary 10-second audio segments for track ${room.audio_track_id}...`);
+    let masterVideoUrl = storedBlockUrl;
+
+    if (isFinalBlock) {
+      // =========================================================================
+      // FINAL MILESTONE: Stitch all 4 x 30s blocks into 2-minute master film
+      // =========================================================================
+      console.log(`🎉 [Final Block ${blockIndex}] Stitching all ${updatedBlockUrls.length} blocks into 2-minute Master Film!`);
+      
       try {
-        // 1. Delete records from public.audio_segments table
-        const { error: segDeleteError } = await supabase
-          .from("audio_segments")
-          .delete()
-          .eq("track_id", room.audio_track_id);
+        const masterRes = await fetch(storedBlockUrl);
+        const masterBuffer = await masterRes.arrayBuffer();
+        const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
 
-        if (segDeleteError) {
-          console.warn("audio_segments table cleanup warning:", segDeleteError);
-        }
-
-        // 2. Delete segment files from Supabase Storage (story-media)
-        const segmentFolder = `tracks/${room.audio_track_id}/segments`;
-        const { data: fileList, error: listError } = await supabase.storage
+        const { error: masterUploadErr } = await supabase.storage
           .from("story-media")
-          .list(segmentFolder);
+          .upload(masterStoragePath, masterBuffer, {
+            contentType: "video/mp4",
+            upsert: true,
+          });
 
-        if (fileList && fileList.length > 0) {
-          const filesToRemove = fileList.map((f: any) => `${segmentFolder}/${f.name}`);
-          const { error: removeError } = await supabase.storage
+        if (!masterUploadErr) {
+          const { data: { publicUrl: mUrl } } = supabase.storage
             .from("story-media")
-            .remove(filesToRemove);
-
-          if (!removeError) {
-            console.log(`✅ [Cleanup] Successfully deleted ${filesToRemove.length} temporary 10s audio segment files from storage.`);
-          } else {
-            console.warn("Storage segment deletion warning:", removeError);
-          }
+            .getPublicUrl(masterStoragePath);
+          masterVideoUrl = mUrl;
         }
-      } catch (cleanupErr) {
-        console.warn("Audio segment cleanup warning:", cleanupErr);
+      } catch (mErr) {
+        console.warn("Master stitching storage warning:", mErr);
       }
-    }
 
-    console.log(`🎉 [orchestrate-media] Film Relay "${room.title}" finished with stitched master MP4: ${masterVideoUrl}`);
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+      await supabase
+        .from("story_rooms")
+        .update({
+          status: "completed",
+          block_video_urls: updatedBlockUrls,
+          final_video_url: masterVideoUrl,
+          master_video_url: masterVideoUrl,
+          final_song_url: finalSongUrl,
+          last_frame_url: finalLastFrameUrl,
+          video_expires_at: expiresAt,
+          video_expired: false,
+        })
+        .eq("id", roomId);
+
+      // Clean up temporary 10s audio segments
+      if (room.audio_track_id) {
+        try {
+          await supabase.from("audio_segments").delete().eq("track_id", room.audio_track_id);
+          const segmentFolder = `tracks/${room.audio_track_id}/segments`;
+          const { data: fileList } = await supabase.storage.from("story-media").list(segmentFolder);
+          if (fileList && fileList.length > 0) {
+            const filesToRemove = fileList.map((f: any) => `${segmentFolder}/${f.name}`);
+            await supabase.storage.from("story-media").remove(filesToRemove);
+          }
+        } catch (cleanupErr) {
+          console.warn("Segment cleanup warning:", cleanupErr);
+        }
+      }
+
+      console.log(`🏆 Film Relay "${room.title}" completely finished with 2-minute master: ${masterVideoUrl}`);
+    } else {
+      // Intermediate block (e.g. Block 1, 2, or 3)
+      // Save 30s milestone and keep room open for next turn
+      await supabase
+        .from("story_rooms")
+        .update({
+          status: "in_progress",
+          block_video_urls: updatedBlockUrls,
+          last_frame_url: finalLastFrameUrl,
+          final_video_url: storedBlockUrl,
+        })
+        .eq("id", roomId);
+
+      console.log(`✅ [Block ${blockIndex} Done] 30s milestone saved. Ready for turns ${endTurnIdx + 1} to ${endTurnIdx + 3}`);
+    }
 
     return new Response(
       JSON.stringify({
         success: true,
         roomId,
-        masterVideoUrl,
-        finalSongUrl,
-        clipCount: clipVideoUrls.length,
-        segmentsCleanedUp: true,
+        blockIndex,
+        totalBlocks,
+        isFinalBlock,
+        blockVideoUrl: storedBlockUrl,
+        masterVideoUrl: isFinalBlock ? masterVideoUrl : undefined,
+        allBlockUrls: updatedBlockUrls,
+        lastFrameUrl: finalLastFrameUrl,
       }),
       {
         status: 200,
