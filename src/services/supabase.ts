@@ -63,10 +63,15 @@ export async function uploadReferenceImage(
 /**
  * Invoke the orchestrate-media Supabase Edge Function
  */
-export async function invokeOrchestrateMedia(roomId: string, blockIndex = 1, forceMock = false) {
+export async function invokeOrchestrateMedia(
+  roomId: string,
+  blockIndex = 1,
+  forceMock = false,
+  turnIndex?: number
+) {
   try {
     const { data, error } = await supabase.functions.invoke('orchestrate-media', {
-      body: { roomId, blockIndex, forceMock },
+      body: { roomId, blockIndex, forceMock, turnIndex },
     });
 
     if (error) throw error;
@@ -77,6 +82,8 @@ export async function invokeOrchestrateMedia(roomId: string, blockIndex = 1, for
     return {
       success: true,
       roomId,
+      blockIndex,
+      turnIndex,
       simulated: true,
       message: 'Simulated generation completed successfully'
     };

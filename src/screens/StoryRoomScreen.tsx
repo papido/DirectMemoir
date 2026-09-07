@@ -89,6 +89,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
 
   const maxTurns = (room.project_type === 'music_video' || room.duration_mode === '2m') ? 12 : 3;
@@ -391,7 +392,7 @@ Sound: ${s2Sound}`;
                 </View>
                 <Text style={styles.trackerStepLabel}>
                   {maxTurns > 3
-                    ? (isMilestone ? `30s Cut ${step / 3}` : `S${step}`)
+                    ? (step === 12 ? 'Final (2m)' : `S${step} (10s)`)
                     : (step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut')}
                 </Text>
               </View>
@@ -563,7 +564,9 @@ Sound: ${s2Sound}`;
                         style={styles.playSceneBtn}
                         activeOpacity={0.8}
                         onPress={() => {
+                          const sceneAudio = turn.audio_segment_url || turn.shot_1_audio_url || room.final_song_url || null;
                           setPreviewVideoUrl(turn.clip_video_url || null);
+                          setPreviewAudioUrl(sceneAudio);
                           setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
                         }}
                       >
@@ -582,7 +585,9 @@ Sound: ${s2Sound}`;
                       activeOpacity={0.9}
                       onPress={() => {
                         if (turn.clip_video_url) {
+                          const sceneAudio = turn.audio_segment_url || turn.shot_1_audio_url || room.final_song_url || null;
                           setPreviewVideoUrl(turn.clip_video_url);
+                          setPreviewAudioUrl(sceneAudio);
                           setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
                         }
                       }}
@@ -930,8 +935,12 @@ Sound: ${s2Sound}`;
       {previewVideoUrl && (
         <ScenePreviewModal
           videoUrl={previewVideoUrl}
+          audioUrl={previewAudioUrl}
           title={previewSceneTitle}
-          onClose={() => setPreviewVideoUrl(null)}
+          onClose={() => {
+            setPreviewVideoUrl(null);
+            setPreviewAudioUrl(null);
+          }}
         />
       )}
     </KeyboardAvoidingView>
@@ -939,17 +948,52 @@ Sound: ${s2Sound}`;
 };
 
 // ==============================================================================
-// 10-Second Scene Video Player Modal Component
+// 10-Second Scene Video Player Modal Component (With Synchronized Audio)
 // ==============================================================================
 const ScenePreviewModal: React.FC<{
   videoUrl: string;
+  audioUrl?: string | null;
   title: string;
   onClose: () => void;
-}> = ({ videoUrl, title, onClose }) => {
+}> = ({ videoUrl, audioUrl, title, onClose }) => {
+  const [soundInstance, setSoundInstance] = useState<Audio.Sound | null>(null);
+
   const player = useVideoPlayer(videoUrl, (p) => {
     p.loop = true;
+    p.muted = false;
     p.play();
   });
+
+  // Load and play synchronized 10s soundtrack segment
+  React.useEffect(() => {
+    let sound: Audio.Sound | null = null;
+
+    const playAudioSegment = async () => {
+      if (!audioUrl) return;
+      try {
+        await Audio.setAudioModeAsync({
+          playsInSilentModeIOS: true,
+        });
+        const { sound: s } = await Audio.Sound.createAsync(
+          { uri: audioUrl },
+          { shouldPlay: true, isLooping: true, volume: 1.0 }
+        );
+        sound = s;
+        setSoundInstance(s);
+      } catch (err) {
+        console.warn('Preview audio segment load error:', err);
+      }
+    };
+
+    playAudioSegment();
+
+    return () => {
+      if (sound) {
+        sound.stopAsync().catch(() => {});
+        sound.unloadAsync().catch(() => {});
+      }
+    };
+  }, [audioUrl]);
 
   return (
     <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
@@ -960,7 +1004,17 @@ const ScenePreviewModal: React.FC<{
               <Play size={12} color="#8B5CF6" fill="#8B5CF6" />
               <Text style={previewStyles.badgeText}>10-SECOND SCENE CUT</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={previewStyles.closeBtn} activeOpacity={0.8}>
+            <TouchableOpacity
+              onPress={() => {
+                if (soundInstance) {
+                  soundInstance.stopAsync().catch(() => {});
+                  soundInstance.unloadAsync().catch(() => {});
+                }
+                onClose();
+              }}
+              style={previewStyles.closeBtn}
+              activeOpacity={0.8}
+            >
               <X size={20} color="#FFF" />
             </TouchableOpacity>
           </View>
@@ -976,7 +1030,17 @@ const ScenePreviewModal: React.FC<{
             />
           </View>
 
-          <TouchableOpacity style={previewStyles.dismissBtn} onPress={onClose} activeOpacity={0.8}>
+          <TouchableOpacity
+            style={previewStyles.dismissBtn}
+            onPress={() => {
+              if (soundInstance) {
+                soundInstance.stopAsync().catch(() => {});
+                soundInstance.unloadAsync().catch(() => {});
+              }
+              onClose();
+            }}
+            activeOpacity={0.8}
+          >
             <Text style={previewStyles.dismissBtnText}>Close Preview</Text>
           </TouchableOpacity>
         </View>
