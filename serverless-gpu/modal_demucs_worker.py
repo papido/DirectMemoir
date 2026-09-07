@@ -20,6 +20,9 @@ try:
         modal.Image.debian_slim(python_version="3.10")
         .apt_install("ffmpeg", "git", "curl")
         .pip_install(
+            "fastapi[standard]",
+            "numpy",
+            "soundfile",
             "torch>=2.2.0",
             "torchaudio>=2.2.0",
             "demucs>=4.0.1",
@@ -175,8 +178,8 @@ if app is not None:
     @app.function(
         gpu="T4",               # Fast, cost-effective serverless GPU (or A10G)
         timeout=300,
-        container_idle_timeout=60,
-        keep_warm=1
+        scaledown_window=60,
+        min_containers=0        # Set to 0 to avoid idle costs, or 1 to keep a warm replica
     )
     def separate_audio_task(
         track_id: str,
@@ -193,37 +196,49 @@ if app is not None:
             callback_url
         )
 
-    @app.web_endpoint(method="POST")
+    @app.function()
+    @modal.fastapi_endpoint(method="POST")
     def webhook_separate(data: dict):
         """
         HTTP Webhook trigger for Supabase Edge Functions.
         Payload: {
             "track_id": str,
-            "full_audio_url": str,
+            "audio_url" / "full_audio_url": str,
             "supabase_url": str,
             "service_role_key": str,
-            "callback_url": Optional[str]
+            "callback_url": Optional[str],
+            "sync": Optional[bool]
         }
         """
         track_id = data.get("track_id")
-        full_audio_url = data.get("full_audio_url")
+        full_audio_url = data.get("audio_url") or data.get("full_audio_url")
         supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL")
         service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
         callback_url = data.get("callback_url")
+        run_sync = data.get("sync", True)
 
         if not track_id or not full_audio_url:
-            return {"error": "Missing track_id or full_audio_url"}, 400
+            return {"error": "Missing track_id or audio_url"}, 400
 
-        # Run asynchronously on GPU worker
-        separate_audio_task.spawn(
-            track_id,
-            full_audio_url,
-            supabase_url,
-            service_role_key,
-            callback_url
-        )
-
-        return {"status": "processing", "track_id": track_id, "model": "htdemucs"}
+        if run_sync:
+            # Run synchronously and return stem URLs directly
+            return separate_audio_task.remote(
+                track_id,
+                full_audio_url,
+                supabase_url,
+                service_role_key,
+                callback_url
+            )
+        else:
+            # Run asynchronously on GPU worker in background
+            separate_audio_task.spawn(
+                track_id,
+                full_audio_url,
+                supabase_url,
+                service_role_key,
+                callback_url
+            )
+            return {"status": "processing", "track_id": track_id, "model": "htdemucs"}
 
 
 # Standalone / RunPod Serverless Entrypoint

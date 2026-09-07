@@ -10,4 +10,5 @@ npm-debug.*
 *.orig.*
 .env
 .env.local
+*.local
 web-build/

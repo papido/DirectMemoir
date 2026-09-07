@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
   Image,
   Alert,
+  Modal,
 } from 'react-native';
 import {
   ArrowLeft,
@@ -31,9 +32,12 @@ import {
   Volume2,
   Eye,
   EyeOff,
+  Play,
+  X,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Audio } from 'expo-av';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
@@ -84,6 +88,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [recordingInstance, setRecordingInstance] = useState<Audio.Recording | null>(null);
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
 
   const maxTurns = (room.project_type === 'music_video' || room.duration_mode === '2m') ? 12 : 3;
   const currentTurnIndex = turns.length + 1; // 1 to maxTurns
@@ -538,17 +544,61 @@ Sound: ${s2Sound}`;
         {turns.length > 0 && (
           <View style={styles.scriptHistorySection}>
             <Text style={styles.historyHeading}>SCREENPLAY SO FAR</Text>
-            {turns.map((turn, index) => (
-              <View key={turn.id} style={styles.scriptCard}>
-                <View style={styles.scriptHeader}>
-                  <Text style={styles.scriptSceneNumber}>SCENE {index + 1} (10s)</Text>
-                  <Text style={styles.scriptAuthor}>
-                    By @{turn.author_profile?.username || 'Writer'}
-                  </Text>
+            {turns.map((turn, index) => {
+              const hasVideo = Boolean(turn.clip_video_url);
+              const previewThumb = turn.last_frame_url;
+
+              return (
+                <View key={turn.id} style={styles.scriptCard}>
+                  <View style={styles.scriptHeader}>
+                    <View style={styles.scriptHeaderLeft}>
+                      <Text style={styles.scriptSceneNumber}>SCENE {index + 1} (10s)</Text>
+                      <Text style={styles.scriptAuthor}>
+                        By @{turn.author_profile?.username || 'Writer'}
+                      </Text>
+                    </View>
+
+                    {hasVideo && (
+                      <TouchableOpacity
+                        style={styles.playSceneBtn}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setPreviewVideoUrl(turn.clip_video_url || null);
+                          setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                        }}
+                      >
+                        <Play size={11} color="#FFF" fill="#FFF" />
+                        <Text style={styles.playSceneBtnText}>Play (10s)</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  <Text style={styles.scriptBody}>{turn.scene_text}</Text>
+
+                  {/* Optional thumbnail strip if last frame was rendered */}
+                  {previewThumb && (
+                    <TouchableOpacity
+                      style={styles.sceneThumbWrap}
+                      activeOpacity={0.9}
+                      onPress={() => {
+                        if (turn.clip_video_url) {
+                          setPreviewVideoUrl(turn.clip_video_url);
+                          setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                        }
+                      }}
+                    >
+                      <Image source={{ uri: previewThumb }} style={styles.sceneThumbImg} />
+                      <View style={styles.sceneThumbOverlay}>
+                        <View style={styles.thumbPlayIconCircle}>
+                          <Play size={14} color="#FFF" fill="#FFF" />
+                        </View>
+                        <Text style={styles.sceneThumbText}>Watch Scene {index + 1} (10s)</Text>
+                      </View>
+                    </TouchableOpacity>
+                  )}
                 </View>
-                <Text style={styles.scriptBody}>{turn.scene_text}</Text>
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 
@@ -875,9 +925,137 @@ Sound: ${s2Sound}`;
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* 10-Second Scene Video Preview Modal */}
+      {previewVideoUrl && (
+        <ScenePreviewModal
+          videoUrl={previewVideoUrl}
+          title={previewSceneTitle}
+          onClose={() => setPreviewVideoUrl(null)}
+        />
+      )}
     </KeyboardAvoidingView>
   );
 };
+
+// ==============================================================================
+// 10-Second Scene Video Player Modal Component
+// ==============================================================================
+const ScenePreviewModal: React.FC<{
+  videoUrl: string;
+  title: string;
+  onClose: () => void;
+}> = ({ videoUrl, title, onClose }) => {
+  const player = useVideoPlayer(videoUrl, (p) => {
+    p.loop = true;
+    p.play();
+  });
+
+  return (
+    <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={previewStyles.overlay}>
+        <View style={previewStyles.modalCard}>
+          <View style={previewStyles.modalHeader}>
+            <View style={previewStyles.badgePill}>
+              <Play size={12} color="#8B5CF6" fill="#8B5CF6" />
+              <Text style={previewStyles.badgeText}>10-SECOND SCENE CUT</Text>
+            </View>
+            <TouchableOpacity onPress={onClose} style={previewStyles.closeBtn} activeOpacity={0.8}>
+              <X size={20} color="#FFF" />
+            </TouchableOpacity>
+          </View>
+
+          <Text style={previewStyles.modalTitle}>{title}</Text>
+
+          <View style={previewStyles.videoContainer}>
+            <VideoView
+              player={player}
+              style={previewStyles.video}
+              contentFit="cover"
+              nativeControls={true}
+            />
+          </View>
+
+          <TouchableOpacity style={previewStyles.dismissBtn} onPress={onClose} activeOpacity={0.8}>
+            <Text style={previewStyles.dismissBtnText}>Close Preview</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const previewStyles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  badgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    gap: 6,
+  },
+  badgeText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  closeBtn: {
+    padding: 6,
+  },
+  modalTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  videoContainer: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: THEME.radius.lg,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+    marginBottom: 14,
+  },
+  video: {
+    width: '100%',
+    height: '100%',
+  },
+  dismissBtn: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    paddingVertical: 12,
+    borderRadius: THEME.radius.md,
+    alignItems: 'center',
+  },
+  dismissBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -1373,5 +1551,56 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: 11,
     fontWeight: '700',
+  },
+  scriptHeaderLeft: {
+    flex: 1,
+  },
+  playSceneBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#8B5CF6',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+  },
+  playSceneBtnText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sceneThumbWrap: {
+    marginTop: 8,
+    borderRadius: 8,
+    overflow: 'hidden',
+    height: 120,
+    backgroundColor: '#000',
+    position: 'relative',
+  },
+  sceneThumbImg: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  sceneThumbOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  thumbPlayIconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(139, 92, 246, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sceneThumbText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

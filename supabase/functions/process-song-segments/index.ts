@@ -159,10 +159,23 @@ Deno.serve(async (req: Request) => {
       const endSec = Math.min((i + 1) * segmentDuration, durationSeconds);
 
       // Slice vocal stem for video generation conditioning
+      // If Demucs returned a real vocal stem, use it; otherwise fallback to master audioBuffer
+      let vocalBufferToSlice = audioBuffer;
+      if (vocalsPublicUrl && vocalsPublicUrl !== masterPublicUrl) {
+        try {
+          const vRes = await fetch(vocalsPublicUrl);
+          if (vRes.ok) {
+            vocalBufferToSlice = await vRes.arrayBuffer();
+          }
+        } catch (e) {
+          console.warn("Could not fetch separated vocal buffer, falling back to master:", e);
+        }
+      }
+
       const vocalSegStoragePath = `tracks/${trackId}/segments/vocal_segment_${segNum}.mp3`;
       await supabase.storage
         .from("story-media")
-        .upload(vocalSegStoragePath, audioBuffer, {
+        .upload(vocalSegStoragePath, vocalBufferToSlice, {
           contentType: "audio/mpeg",
           upsert: true,
         });
