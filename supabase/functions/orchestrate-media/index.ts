@@ -271,11 +271,9 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       let lastFrameUrl = "";
 
       let startImageUrl: string | null = null;
-      let tailImageUrl: string | null = null;
 
       if (overallSceneIdx === 1) {
         startImageUrl = characterA || null;
-        tailImageUrl = characterB || null;
       } else {
         startImageUrl = previousLastFrameUrl || characterA || null;
       }
