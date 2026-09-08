@@ -19,7 +19,7 @@ try:
     image = (
         modal.Image.debian_slim(python_version="3.10")
         .apt_install("ffmpeg", "curl")
-        .pip_install("requests>=2.31.0", "supabase>=2.3.0", "pydantic>=2.0.0")
+        .pip_install("fastapi[standard]", "requests>=2.31.0", "supabase>=2.3.0", "pydantic>=2.0.0")
     )
 
     app = modal.App(name="cinerelay-ffmpeg-worker", image=image)
@@ -248,7 +248,8 @@ if app is not None:
     def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str):
         return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key)
 
-    @app.web_endpoint(method="POST")
+    @app.function(cpu=2.0, memory=4096, timeout=900)
+    @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
         room_id = data.get("room_id")
         video_clip_urls = data.get("video_clip_urls", [])

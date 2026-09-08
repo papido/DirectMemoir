@@ -28,6 +28,7 @@ Deno.serve(async (req: Request) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const openAiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
     const falKey = Deno.env.get("FAL_KEY") ?? "";
+    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ?? "";
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -420,30 +421,91 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
     if (isFinalCompletion) {
       // =========================================================================
-      // FINAL MILESTONE: Stitch all clips into master film
+      // FINAL MILESTONE: Stitch all clips into master film with Modal FFmpeg
       // =========================================================================
       console.log(`🎉 [Final Completion] Stitching into Master Film!`);
-      
-      try {
-        const masterRes = await fetch(storedVideoUrl);
-        const masterBuffer = await masterRes.arrayBuffer();
-        const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
 
-        const { error: masterUploadErr } = await supabase.storage
-          .from("story-media")
-          .upload(masterStoragePath, masterBuffer, {
-            contentType: "video/mp4",
-            upsert: true,
+      // 1. Collect all video clips across all scenes
+      let allClipUrls: string[] = [];
+      if (isMusicVideo) {
+        // Collect from all turns in order
+        const { data: refreshedTurns } = await supabase
+          .from("story_turns")
+          .select("clip_video_url, turn_index")
+          .eq("room_id", roomId)
+          .order("turn_index", { ascending: true });
+
+        allClipUrls = (refreshedTurns || [])
+          .map((t: any) => t.clip_video_url)
+          .filter(Boolean);
+
+        // Ensure current clip is included if latest turn wasn't in refreshedTurns yet
+        if (allClipUrls.length === 0 || allClipUrls[allClipUrls.length - 1] !== storedVideoUrl) {
+          allClipUrls.push(storedVideoUrl);
+        }
+      } else {
+        // Normal 30s scene: clipVideoUrls has all rendered clips from currentBlockTurns
+        allClipUrls = clipVideoUrls.length > 0 ? clipVideoUrls : [storedVideoUrl];
+      }
+
+      console.log(`🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher...`);
+
+      // 2. Delegate to Modal FFmpeg Worker if configured
+      let stitchedSuccess = false;
+      if (modalFfmpegWebhook && allClipUrls.length > 0) {
+        try {
+          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook}`);
+          const modalRes = await fetch(modalFfmpegWebhook, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              room_id: roomId,
+              video_clip_urls: allClipUrls,
+              master_audio_url: finalSongUrl,
+              supabase_url: supabaseUrl,
+              service_role_key: supabaseServiceKey,
+            }),
           });
 
-        if (!masterUploadErr) {
-          const { data: { publicUrl: mUrl } } = supabase.storage
-            .from("story-media")
-            .getPublicUrl(masterStoragePath);
-          masterVideoUrl = mUrl;
+          if (modalRes.ok) {
+            const modalData = await modalRes.json();
+            const stitchedUrl = modalData.master_video_url || modalData.output_url;
+            if (stitchedUrl) {
+              masterVideoUrl = stitchedUrl;
+              stitchedSuccess = true;
+              console.log(`✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`);
+            }
+          } else {
+            console.warn(`Modal stitch worker returned HTTP ${modalRes.status}:`, await modalRes.text());
+          }
+        } catch (modalErr) {
+          console.warn("Modal FFmpeg worker error, using fallback:", modalErr);
         }
-      } catch (mErr) {
-        console.warn("Master stitching storage warning:", mErr);
+      }
+
+      // 3. Fallback: upload primary clip as master copy if Modal worker was not available
+      if (!stitchedSuccess) {
+        try {
+          const masterRes = await fetch(storedVideoUrl);
+          const masterBuffer = await masterRes.arrayBuffer();
+          const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
+
+          const { error: masterUploadErr } = await supabase.storage
+            .from("story-media")
+            .upload(masterStoragePath, masterBuffer, {
+              contentType: "video/mp4",
+              upsert: true,
+            });
+
+          if (!masterUploadErr) {
+            const { data: { publicUrl: mUrl } } = supabase.storage
+              .from("story-media")
+              .getPublicUrl(masterStoragePath);
+            masterVideoUrl = mUrl;
+          }
+        } catch (mErr) {
+          console.warn("Master stitching storage warning:", mErr);
+        }
       }
 
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
