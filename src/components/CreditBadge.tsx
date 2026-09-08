@@ -1,25 +1,16 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Zap, Plus } from 'lucide-react-native';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuthStore } from '../stores/authStore';
 import { usePaywallStore } from '../stores/paywallStore';
-import { RootStackParamList } from '../../App';
 import { THEME } from '../constants/theme';
 
 export const CreditBadge: React.FC = () => {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const credits = useAuthStore((s) => s.user?.credits_balance ?? 0);
   const openPaywall = usePaywallStore((s) => s.openPaywall);
 
   const handlePress = () => {
     openPaywall();
-    try {
-      navigation.navigate('Paywall');
-    } catch (e) {
-      // Handled via effect sync if not mounted in navigation context yet
-    }
   };
 
   return (

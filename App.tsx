@@ -30,8 +30,6 @@ export type RootStackParamList = {
   GenerationStudio: { room: StoryRoom };
   FilmPremiere: { room: StoryRoom };
   MusicGeneration: undefined;
-  Paywall: undefined;
-  DirectorProfile: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -39,16 +37,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
   const { joinRoomById, resetActiveRoom } = useRoomStore();
-  const isPaywallOpen = usePaywallStore((s) => s.isOpen);
-  const closePaywall = usePaywallStore((s) => s.closePaywall);
+  const [isProfileOpen, setIsProfileOpen] = React.useState(false);
   const navigationRef = React.useRef<NavigationContainerRef<RootStackParamList>>(null);
-
-  // Sync openPaywall calls to navigation stack
-  useEffect(() => {
-    if (isPaywallOpen && navigationRef.current) {
-      navigationRef.current.navigate('Paywall');
-    }
-  }, [isPaywallOpen]);
 
   // Initialize Auth and Deep Linking
   useEffect(() => {
@@ -131,7 +121,7 @@ export default function App() {
                   navigation.navigate('FilmPremiere', { room });
                 }}
                 onOpenProfile={() => {
-                  navigation.navigate('DirectorProfile');
+                  setIsProfileOpen(true);
                 }}
               />
             )}
@@ -216,57 +206,17 @@ export default function App() {
               />
             )}
           </Stack.Screen>
-
-          {/* Native Stack Modal: Form sheet on iOS, native bottom slide on Android, zero dark backdrop */}
-          <Stack.Screen
-            name="Paywall"
-            options={{
-              presentation: 'formSheet',
-              sheetAllowedDetents: [0.94],
-              sheetGrabberVisible: true,
-              sheetCornerRadius: 24,
-              gestureEnabled: true,
-              animation: 'slide_from_bottom',
-              contentStyle: { backgroundColor: THEME.colors.surface },
-            }}
-            listeners={{
-              beforeRemove: () => {
-                closePaywall();
-              },
-            }}
-          >
-            {({ navigation }) => (
-              <PaywallModal
-                onDismiss={() => {
-                  closePaywall();
-                  navigation.goBack();
-                }}
-              />
-            )}
-          </Stack.Screen>
-
-          {/* Director Profile Native Stack Modal: Swipe down to close, 70% height (30% reduced) */}
-          <Stack.Screen
-            name="DirectorProfile"
-            options={{
-              presentation: 'formSheet',
-              sheetAllowedDetents: [0.78],
-              sheetGrabberVisible: true,
-              sheetCornerRadius: 24,
-              gestureEnabled: true,
-              animation: 'slide_from_bottom',
-              contentStyle: { backgroundColor: THEME.colors.background },
-            }}
-          >
-            {({ navigation }) => (
-              <DirectorProfileModal
-                onClose={() => navigation.goBack()}
-                onSwitchAccount={() => navigation.goBack()}
-              />
-            )}
-          </Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
+
+      {/* Global React Native Modals */}
+      <PaywallModal />
+
+      <DirectorProfileModal
+        visible={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
+        onSwitchAccount={() => setIsProfileOpen(false)}
+      />
     </View>
   );
 }

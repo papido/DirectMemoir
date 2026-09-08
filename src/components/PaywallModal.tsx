@@ -1,5 +1,4 @@
-// PaywallModal Component: RevenueCat In-App Purchases Credit Store
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -7,6 +6,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Animated,
+  PanResponder,
+  Dimensions,
 } from 'react-native';
 import { X, Zap, Sparkles, Check, Film, ShieldCheck } from 'lucide-react-native';
 import { usePaywallStore } from '../stores/paywallStore';
@@ -14,12 +16,16 @@ import { useAuthStore } from '../stores/authStore';
 import { CreditPackage } from '../types';
 import { THEME } from '../constants/theme';
 
+const SCREEN_HEIGHT = Dimensions.get('window').height;
+
 interface PaywallModalProps {
+  visible?: boolean;
   onDismiss?: () => void;
 }
 
-export const PaywallModal: React.FC<PaywallModalProps> = ({ onDismiss }) => {
+export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }) => {
   const {
+    isOpen: storeIsOpen,
     packages,
     selectedPackage,
     selectPackage,
@@ -31,14 +37,88 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ onDismiss }) => {
     closePaywall,
   } = usePaywallStore();
 
+  const isVisible = visible !== undefined ? visible : storeIsOpen;
+
   const credits = useAuthStore((s) => s.user?.credits_balance ?? 0);
 
-  const handleClose = () => {
-    closePaywall();
-    if (onDismiss) {
-      onDismiss();
+  // Animation values: backdrop fades in, sheet slides up from bottom
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
+
+  useEffect(() => {
+    if (isVisible) {
+      translateY.setValue(SCREEN_HEIGHT);
+      backdropOpacity.setValue(0);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 250,
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 25,
+          stiffness: 220,
+          useNativeDriver: true,
+        }),
+      ]).start();
     }
+  }, [isVisible]);
+
+  const animateDismiss = (callback?: () => void) => {
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: SCREEN_HEIGHT,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      closePaywall();
+      if (onDismiss) {
+        onDismiss();
+      }
+      if (callback) callback();
+    });
   };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponder: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponderCapture: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onPanResponderMove: (_, gestureState) => {
+        if (gestureState.dy > 0) {
+          translateY.setValue(gestureState.dy);
+        }
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (gestureState.dy > 80 || gestureState.vy > 0.5) {
+          animateDismiss();
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 22,
+            stiffness: 220,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 22,
+          stiffness: 220,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
 
   const handlePurchase = () => {
     if (selectedPackage) {
@@ -47,19 +127,38 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ onDismiss }) => {
   };
 
   return (
-    <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <View style={styles.badgeRow}>
-          <View style={styles.creditChip}>
-            <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-            <Text style={styles.creditChipText}>{credits} Credits Left</Text>
+    <Modal
+      visible={isVisible}
+      animationType="none"
+      transparent
+      onRequestClose={() => animateDismiss()}
+    >
+      <View style={styles.modalOverlay}>
+        <Animated.View style={[styles.backdropBackground, { opacity: backdropOpacity }]}>
+          <TouchableOpacity
+            style={styles.dismissArea}
+            activeOpacity={1}
+            onPress={() => animateDismiss()}
+          />
+        </Animated.View>
+        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+          {/* Swipe Grabber Handle */}
+          <View {...panResponder.panHandlers} style={styles.grabberHandleContainer}>
+            <View style={styles.grabberBar} />
           </View>
-        </View>
-        <TouchableOpacity onPress={handleClose} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-          <X size={20} color={THEME.colors.textMuted} />
-        </TouchableOpacity>
-      </View>
+
+          {/* Top Header */}
+          <View style={styles.header}>
+            <View style={styles.badgeRow}>
+              <View style={styles.creditChip}>
+                <Zap size={14} color="#F59E0B" fill="#F59E0B" />
+                <Text style={styles.creditChipText}>{credits} Credits Left</Text>
+              </View>
+            </View>
+            <TouchableOpacity onPress={() => animateDismiss()} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+              <X size={20} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
+          </View>
 
       <View style={styles.scrollContent}>
             {/* Title & Pitch */}
@@ -180,23 +279,53 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ onDismiss }) => {
               </View>
             </View>
           </View>
-    </View>
+        </Animated.View>
+      </View>
+    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  modalOverlay: {
     flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdropBackground: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  dismissArea: {
+    flex: 1,
+  },
+  sheet: {
+    width: '100%',
     backgroundColor: THEME.colors.surface,
-    paddingTop: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: THEME.colors.border,
+    paddingTop: 8,
     paddingHorizontal: 20,
     paddingBottom: 32,
+  },
+  grabberHandleContainer: {
+    width: '100%',
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 4,
+    backgroundColor: 'transparent',
+  },
+  grabberBar: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.4)',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
   },
   badgeRow: {
     flexDirection: 'row',

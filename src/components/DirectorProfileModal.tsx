@@ -1,6 +1,6 @@
-// DirectorProfileModal: Manage Director Handle, Avatar, and Switch Account
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
+  Modal,
   View,
   Text,
   TextInput,
@@ -9,12 +9,18 @@ import {
   Image,
   ScrollView,
   Alert,
+  Animated,
+  PanResponder,
+  Dimensions,
 } from 'react-native';
 import { X, Check, LogOut, User } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { THEME } from '../constants/theme';
 
+const SCREEN_HEIGHT = Dimensions.get('window').height;
+
 interface DirectorProfileModalProps {
+  visible?: boolean;
   onClose: () => void;
   onSwitchAccount?: () => void;
 }
@@ -33,6 +39,7 @@ const AVATAR_SEEDS = [
 ];
 
 export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
+  visible = true,
   onClose,
   onSwitchAccount,
 }) => {
@@ -47,13 +54,89 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   );
   const [isSaving, setIsSaving] = useState(false);
 
+  // Animation values: backdrop fades in, sheet slides up from bottom
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
+
   // Sync state when mounted or user changes
-  React.useEffect(() => {
+  useEffect(() => {
     if (user) {
       setUsername(user.username);
       setSelectedAvatar(user.avatar_url || 'https://api.dicebear.com/7.x/bottts/png?seed=Nolan');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (visible) {
+      translateY.setValue(SCREEN_HEIGHT);
+      backdropOpacity.setValue(0);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 250,
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 25,
+          stiffness: 220,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+  }, [visible]);
+
+  const animateDismiss = (callback?: () => void) => {
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: SCREEN_HEIGHT,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      onClose();
+      if (callback) callback();
+    });
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponder: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponderCapture: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onPanResponderMove: (_, gestureState) => {
+        if (gestureState.dy > 0) {
+          translateY.setValue(gestureState.dy);
+        }
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (gestureState.dy > 80 || gestureState.vy > 0.5) {
+          animateDismiss();
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 22,
+            stiffness: 220,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 22,
+          stiffness: 220,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
 
   const handleSave = async () => {
     if (!username.trim()) {
@@ -66,31 +149,51 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
       avatar_url: selectedAvatar,
     });
     setIsSaving(false);
-    onClose();
+    animateDismiss();
   };
 
   const handleSignOut = async () => {
     await signOut();
-    onClose();
-    if (onSwitchAccount) {
-      onSwitchAccount();
-    }
+    animateDismiss(() => {
+      if (onSwitchAccount) {
+        onSwitchAccount();
+      }
+    });
   };
 
   return (
-    <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleWrap}>
-          <View style={styles.iconCircle}>
-            <User size={16} color={THEME.colors.primary} />
+    <Modal
+      visible={visible}
+      animationType="none"
+      transparent
+      onRequestClose={() => animateDismiss()}
+    >
+      <View style={styles.modalOverlay}>
+        <Animated.View style={[styles.backdropBackground, { opacity: backdropOpacity }]}>
+          <TouchableOpacity
+            style={styles.dismissArea}
+            activeOpacity={1}
+            onPress={() => animateDismiss()}
+          />
+        </Animated.View>
+        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+          {/* Swipe Grabber Handle */}
+          <View {...panResponder.panHandlers} style={styles.grabberHandleContainer}>
+            <View style={styles.grabberBar} />
           </View>
-          <Text style={styles.headerTitle}>Director Profile</Text>
-        </View>
-        <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-          <X size={20} color={THEME.colors.textMuted} />
-        </TouchableOpacity>
-      </View>
+
+          {/* Top Header */}
+          <View style={styles.header}>
+            <View style={styles.headerTitleWrap}>
+              <View style={styles.iconCircle}>
+                <User size={16} color={THEME.colors.primary} />
+              </View>
+              <Text style={styles.headerTitle}>Director Profile</Text>
+            </View>
+            <TouchableOpacity onPress={() => animateDismiss()} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+              <X size={20} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
+          </View>
 
       <View style={styles.scrollContent}>
         {/* Centered Avatar Preview */}
@@ -177,31 +280,62 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
           <Text style={styles.signOutText}>Switch Account / Sign Out</Text>
         </TouchableOpacity>
       </View>
-    </View>
+        </Animated.View>
+      </View>
+    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  modalOverlay: {
     flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdropBackground: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  dismissArea: {
+    flex: 1,
+  },
+  sheet: {
+    width: '100%',
     backgroundColor: THEME.colors.surface,
-    paddingTop: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: THEME.colors.border,
+    paddingTop: 8,
     paddingHorizontal: 20,
     paddingBottom: 28,
+  },
+  grabberHandleContainer: {
+    width: '100%',
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 6,
+    backgroundColor: 'transparent',
+  },
+  grabberBar: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.4)',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 14,
+    paddingTop: 4,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   headerTitleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
   },
   iconCircle: {
     width: 28,
