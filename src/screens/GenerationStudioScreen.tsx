@@ -72,9 +72,15 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
             <Text style={styles.logoPillText}>AI PRODUCTION STAGE</Text>
           </View>
           <Text style={styles.title}>"{room.title}"</Text>
-          <Text style={styles.genreTag}>
-            {room.genre} • {room.bpm} BPM • {room.musical_key}
-          </Text>
+          {room.project_type === 'music_video' ? (
+            <Text style={styles.genreTag}>
+              {room.genre} • {room.bpm} BPM • {room.musical_key}
+            </Text>
+          ) : (
+            <Text style={[styles.genreTag, { color: '#22D3EE' }]}>
+              🎬 30s Short Film (Dialogue Lip-Sync & Video Assembly)
+            </Text>
+          )}
         </View>
 
         {/* Visual Continuity Strip (Reference Art + Extracted Frames) */}

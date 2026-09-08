@@ -7,7 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
-import { Audio } from 'expo-av';
+import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import {
   Play,
   Pause,
@@ -48,8 +48,8 @@ export const MultiTrackMixer: React.FC<MultiTrackMixerProps> = ({ track, onProce
     setIsPlaying,
   } = useTrackStore();
 
-  const vocalsSoundRef = useRef<Audio.Sound | null>(null);
-  const instrumentalSoundRef = useRef<Audio.Sound | null>(null);
+  const vocalsPlayerRef = useRef<AudioPlayer | null>(null);
+  const instrumentalPlayerRef = useRef<AudioPlayer | null>(null);
 
   const [playbackPosition, setPlaybackPosition] = useState(0);
   const [playbackDuration, setPlaybackDuration] = useState(30000);
@@ -63,40 +63,45 @@ export const MultiTrackMixer: React.FC<MultiTrackMixerProps> = ({ track, onProce
       if (track.status !== 'ready' && !track.full_audio_path) return;
 
       try {
-        await Audio.setAudioModeAsync({
-          playsInSilentModeIOS: true,
-          staysActiveInBackground: false,
-          shouldDuckAndroid: true,
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
         });
 
-        // Unload any previous sounds
-        if (vocalsSoundRef.current) await vocalsSoundRef.current.unloadAsync().catch(() => {});
-        if (instrumentalSoundRef.current) await instrumentalSoundRef.current.unloadAsync().catch(() => {});
+        // Unload any previous players
+        if (vocalsPlayerRef.current) {
+          vocalsPlayerRef.current.pause();
+          vocalsPlayerRef.current.remove();
+          vocalsPlayerRef.current = null;
+        }
+        if (instrumentalPlayerRef.current) {
+          instrumentalPlayerRef.current.pause();
+          instrumentalPlayerRef.current.remove();
+          instrumentalPlayerRef.current = null;
+        }
 
         const vocalsUri = track.vocals_path || track.full_audio_path;
         const instrumentalUri = track.instrumental_path || track.full_audio_path;
 
         if (!vocalsUri || !instrumentalUri) return;
 
-        // Load Vocals Sound
-        const { sound: vSound } = await Audio.Sound.createAsync(
-          { uri: vocalsUri },
-          { shouldPlay: false, isLooping: true, volume: isVocalsMuted ? 0 : vocalsVolume },
-          (status) => {
-            if (status.isLoaded && isMounted) {
-              setPlaybackPosition(status.positionMillis || 0);
-              if (status.durationMillis) setPlaybackDuration(status.durationMillis);
-            }
+        // Load Vocals Player
+        const vPlayer = createAudioPlayer({ uri: vocalsUri }, { updateInterval: 250 });
+        vPlayer.loop = true;
+        vPlayer.volume = isVocalsMuted ? 0 : vocalsVolume;
+        (vPlayer as any).addListener('playbackStatusUpdate', (status: any) => {
+          if (status.isLoaded && isMounted) {
+            setPlaybackPosition((status.currentTime || 0) * 1000);
+            if (status.duration) setPlaybackDuration(status.duration * 1000);
           }
-        );
-        vocalsSoundRef.current = vSound;
+        });
+        vocalsPlayerRef.current = vPlayer;
 
-        // Load Instrumental Sound
-        const { sound: iSound } = await Audio.Sound.createAsync(
-          { uri: instrumentalUri },
-          { shouldPlay: false, isLooping: true, volume: isInstrumentalMuted ? 0 : instrumentalVolume }
-        );
-        instrumentalSoundRef.current = iSound;
+        // Load Instrumental Player
+        const iPlayer = createAudioPlayer({ uri: instrumentalUri }, { updateInterval: 250 });
+        iPlayer.loop = true;
+        iPlayer.volume = isInstrumentalMuted ? 0 : instrumentalVolume;
+        instrumentalPlayerRef.current = iPlayer;
 
         if (isMounted) setAudioLoaded(true);
       } catch (err) {
@@ -108,8 +113,16 @@ export const MultiTrackMixer: React.FC<MultiTrackMixerProps> = ({ track, onProce
 
     return () => {
       isMounted = false;
-      vocalsSoundRef.current?.unloadAsync().catch(() => {});
-      instrumentalSoundRef.current?.unloadAsync().catch(() => {});
+      if (vocalsPlayerRef.current) {
+        vocalsPlayerRef.current.pause();
+        vocalsPlayerRef.current.remove();
+        vocalsPlayerRef.current = null;
+      }
+      if (instrumentalPlayerRef.current) {
+        instrumentalPlayerRef.current.pause();
+        instrumentalPlayerRef.current.remove();
+        instrumentalPlayerRef.current = null;
+      }
     };
   }, [track.status, track.vocals_path, track.instrumental_path, track.full_audio_path]);
 
@@ -118,39 +131,33 @@ export const MultiTrackMixer: React.FC<MultiTrackMixerProps> = ({ track, onProce
     const effectiveVocalsVol = isVocalsMuted ? 0 : isVocalsSolo ? 1.0 : vocalsVolume;
     const effectiveInstVol = isInstrumentalMuted ? 0 : isInstrumentalSolo ? 1.0 : instrumentalVolume;
 
-    vocalsSoundRef.current?.setVolumeAsync(effectiveVocalsVol).catch(() => {});
-    instrumentalSoundRef.current?.setVolumeAsync(effectiveInstVol).catch(() => {});
+    if (vocalsPlayerRef.current) vocalsPlayerRef.current.volume = effectiveVocalsVol;
+    if (instrumentalPlayerRef.current) instrumentalPlayerRef.current.volume = effectiveInstVol;
   }, [vocalsVolume, instrumentalVolume, isVocalsMuted, isInstrumentalMuted, isVocalsSolo, isInstrumentalSolo]);
 
   const toggleMasterPlayback = async () => {
-    if (!audioLoaded || !vocalsSoundRef.current || !instrumentalSoundRef.current) return;
+    if (!audioLoaded || !vocalsPlayerRef.current || !instrumentalPlayerRef.current) return;
 
     if (isPlaying) {
-      await Promise.all([
-        vocalsSoundRef.current.pauseAsync(),
-        instrumentalSoundRef.current.pauseAsync(),
-      ]);
+      vocalsPlayerRef.current.pause();
+      instrumentalPlayerRef.current.pause();
       setIsPlaying(false);
     } else {
-      await Promise.all([
-        vocalsSoundRef.current.playAsync(),
-        instrumentalSoundRef.current.playAsync(),
-      ]);
+      vocalsPlayerRef.current.play();
+      instrumentalPlayerRef.current.play();
       setIsPlaying(true);
     }
   };
 
   const restartPlayback = async () => {
-    if (!vocalsSoundRef.current || !instrumentalSoundRef.current) return;
+    if (!vocalsPlayerRef.current || !instrumentalPlayerRef.current) return;
     await Promise.all([
-      vocalsSoundRef.current.setPositionAsync(0),
-      instrumentalSoundRef.current.setPositionAsync(0),
+      vocalsPlayerRef.current.seekTo(0),
+      instrumentalPlayerRef.current.seekTo(0),
     ]);
     if (isPlaying) {
-      await Promise.all([
-        vocalsSoundRef.current.playAsync(),
-        instrumentalSoundRef.current.playAsync(),
-      ]);
+      vocalsPlayerRef.current.play();
+      instrumentalPlayerRef.current.play();
     }
   };
 

@@ -9,7 +9,12 @@ export function getRoomInviteLink(roomId: string): string {
 }
 
 export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): string {
-  return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a 30-second short film together!\n\n🎞️ Film: "${room.title}"\n🎵 Genre: ${room.genre} (${room.bpm} BPM in ${room.musical_key})\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
+  const isMusicVideo = room.project_type === 'music_video';
+  const modeDetails = isMusicVideo
+    ? `\n🎵 Genre: ${room.genre} (${room.bpm} BPM in ${room.musical_key})`
+    : `\n🎬 Format: 30-Second Normal Scene (Voice & Lip-Sync)`;
+
+  return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a ${isMusicVideo ? '2-minute music video' : '30-second short film'} together!\n\n🎞️ Film: "${room.title}"${modeDetails}\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
 }
 
 /**
@@ -94,7 +99,9 @@ export async function copyInviteLink(room: StoryRoom): Promise<boolean> {
  * Share completed film cut to social apps
  */
 export async function shareCompletedFilm(room: StoryRoom): Promise<boolean> {
-  const shareText = `🍿 Just premiered our collaborative 30-second AI movie "${room.title}" on CineRelay!\n\n🎵 Music: ${room.genre} @ ${room.bpm} BPM\n🎬 Watch now: ${room.final_video_url || 'https://cinerelay.app'}`;
+  const isMusicVideo = room.project_type === 'music_video';
+  const musicLine = isMusicVideo ? `\n🎵 Music: ${room.genre} @ ${room.bpm} BPM` : '';
+  const shareText = `🍿 Just premiered our collaborative ${isMusicVideo ? '2-minute music video' : '30-second AI movie'} "${room.title}" on CineRelay!${musicLine}\n🎬 Watch now: ${room.final_video_url || 'https://cinerelay.app'}`;
 
   try {
     await Share.share({

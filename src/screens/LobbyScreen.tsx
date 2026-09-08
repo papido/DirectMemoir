@@ -54,12 +54,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartS
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* Movie Billboard Card */}
         <View style={styles.billboardCard}>
-          <View style={styles.genreBadge}>
-            <Music size={12} color="#A78BFA" />
-            <Text style={styles.genreBadgeText}>
-              {room.genre} • {room.bpm} BPM • {room.musical_key}
-            </Text>
-          </View>
+          {room.project_type === 'music_video' ? (
+            <View style={styles.genreBadge}>
+              <Music size={12} color="#A78BFA" />
+              <Text style={styles.genreBadgeText}>
+                {room.genre} • {room.bpm} BPM • {room.musical_key}
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.genreBadge, { backgroundColor: 'rgba(6, 182, 212, 0.15)', borderColor: 'rgba(6, 182, 212, 0.3)' }]}>
+              <Text style={[styles.genreBadgeText, { color: '#22D3EE' }]}>
+                🎬 30s Normal Scene (3 Scenes • 2 Shots/Scene)
+              </Text>
+            </View>
+          )}
           <Text style={styles.billboardTitle}>"{room.title}"</Text>
           <Text style={styles.billboardSub}>
             {isEnsemble

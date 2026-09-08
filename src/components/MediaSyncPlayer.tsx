@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   loaderOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(5, 7, 10, 0.8)',
     justifyContent: 'center',
     alignItems: 'center',
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   touchableOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
   },

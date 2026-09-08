@@ -13,6 +13,7 @@ import {
   Image,
   Alert,
   Modal,
+  Keyboard,
 } from 'react-native';
 import {
   ArrowLeft,
@@ -36,7 +37,13 @@ import {
   X,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { Audio } from 'expo-av';
+import {
+  useAudioRecorder,
+  createAudioPlayer,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
@@ -85,7 +92,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   // Voice recording state
   const [recordingShot, setRecordingShot] = useState<1 | 2 | null>(null);
-  const [recordingInstance, setRecordingInstance] = useState<Audio.Recording | null>(null);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
@@ -100,30 +107,27 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   // Clean up audio recording if component unmounts
   React.useEffect(() => {
     return () => {
-      if (recordingInstance) {
-        recordingInstance.stopAndUnloadAsync().catch(() => {});
+      if (audioRecorder.isRecording) {
+        audioRecorder.stop().catch(() => {});
       }
     };
-  }, [recordingInstance]);
+  }, []);
 
   const startVoiceRecording = async (shotNum: 1 | 2) => {
     try {
-      const permission = await Audio.requestPermissionsAsync();
+      const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('Microphone Access Needed', 'Please allow microphone access to record character dialogue.');
         return;
       }
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-
-      setRecordingInstance(recording);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       setRecordingShot(shotNum);
     } catch (err: any) {
       console.warn('Voice recording start error:', err);
@@ -132,12 +136,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   };
 
   const stopVoiceRecording = async (shotNum: 1 | 2) => {
-    if (!recordingInstance) return;
     try {
       setIsUploadingVoice(true);
-      await recordingInstance.stopAndUnloadAsync();
-      const localUri = recordingInstance.getURI();
-      setRecordingInstance(null);
+      await audioRecorder.stop();
+      const localUri = audioRecorder.uri;
       setRecordingShot(null);
 
       if (localUri) {
@@ -355,7 +357,8 @@ Sound: ${s2Sound}`;
             {room.title}
           </Text>
           <Text style={styles.headerSub}>
-            Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns} • {room.genre}
+            Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns}
+            {room.project_type === 'music_video' ? ` • ${room.genre}` : ''}
           </Text>
         </View>
         <CreditBadge />
@@ -364,6 +367,8 @@ Sound: ${s2Sound}`;
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
       >
         {/* Turn Progress Tracker */}
@@ -497,13 +502,15 @@ Sound: ${s2Sound}`;
           )}
         </View>
 
-        {/* 10-Second Audio Segment Context Banner */}
-        <View style={styles.segmentBanner}>
-          <Scissors size={14} color="#06B6D4" />
-          <Text style={styles.segmentBannerText}>
-            Scored to 10s Segment {Math.min(maxTurns, currentTurnIndex)} ({(Math.min(maxTurns, currentTurnIndex) - 1) * 10}s - {Math.min(maxTurns, currentTurnIndex) * 10}s)
-          </Text>
-        </View>
+        {/* 10-Second Audio Segment Context Banner (Music Video Only) */}
+        {room.project_type === 'music_video' && (
+          <View style={styles.segmentBanner}>
+            <Scissors size={14} color="#06B6D4" />
+            <Text style={styles.segmentBannerText}>
+              Scored to 10s Segment {Math.min(maxTurns, currentTurnIndex)} ({(Math.min(maxTurns, currentTurnIndex) - 1) * 10}s - {Math.min(maxTurns, currentTurnIndex) * 10}s)
+            </Text>
+          </View>
+        )}
 
         {/* Status Callout Banner */}
         <View
@@ -956,7 +963,7 @@ const ScenePreviewModal: React.FC<{
   title: string;
   onClose: () => void;
 }> = ({ videoUrl, audioUrl, title, onClose }) => {
-  const [soundInstance, setSoundInstance] = useState<Audio.Sound | null>(null);
+  const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
 
   const player = useVideoPlayer(videoUrl, (p) => {
     p.loop = true;
@@ -966,20 +973,18 @@ const ScenePreviewModal: React.FC<{
 
   // Load and play synchronized 10s soundtrack segment
   React.useEffect(() => {
-    let sound: Audio.Sound | null = null;
+    let sPlayer: any = null;
 
     const playAudioSegment = async () => {
       if (!audioUrl) return;
       try {
-        await Audio.setAudioModeAsync({
-          playsInSilentModeIOS: true,
+        await setAudioModeAsync({
+          playsInSilentMode: true,
         });
-        const { sound: s } = await Audio.Sound.createAsync(
-          { uri: audioUrl },
-          { shouldPlay: true, isLooping: true, volume: 1.0 }
-        );
-        sound = s;
-        setSoundInstance(s);
+        sPlayer = createAudioPlayer({ uri: audioUrl });
+        sPlayer.loop = true;
+        sPlayer.play();
+        setAudioPlayer(sPlayer);
       } catch (err) {
         console.warn('Preview audio segment load error:', err);
       }
@@ -988,9 +993,9 @@ const ScenePreviewModal: React.FC<{
     playAudioSegment();
 
     return () => {
-      if (sound) {
-        sound.stopAsync().catch(() => {});
-        sound.unloadAsync().catch(() => {});
+      if (sPlayer) {
+        sPlayer.pause();
+        sPlayer.remove();
       }
     };
   }, [audioUrl]);
@@ -1006,9 +1011,9 @@ const ScenePreviewModal: React.FC<{
             </View>
             <TouchableOpacity
               onPress={() => {
-                if (soundInstance) {
-                  soundInstance.stopAsync().catch(() => {});
-                  soundInstance.unloadAsync().catch(() => {});
+                if (audioPlayer) {
+                  audioPlayer.pause();
+                  audioPlayer.remove();
                 }
                 onClose();
               }}
@@ -1033,9 +1038,9 @@ const ScenePreviewModal: React.FC<{
           <TouchableOpacity
             style={previewStyles.dismissBtn}
             onPress={() => {
-              if (soundInstance) {
-                soundInstance.stopAsync().catch(() => {});
-                soundInstance.unloadAsync().catch(() => {});
+              if (audioPlayer) {
+                audioPlayer.pause();
+                audioPlayer.remove();
               }
               onClose();
             }}
@@ -1647,7 +1652,7 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   sceneThumbOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.35)',
     flexDirection: 'row',
     alignItems: 'center',

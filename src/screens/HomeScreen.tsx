@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  RefreshControl,
   Image,
   TextInput,
 } from 'react-native';
@@ -14,7 +13,6 @@ import { Plus, Play, Users, Sparkles, Film, ArrowRight, Music, Clock } from 'luc
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
-import { DirectorProfileModal } from '../components/DirectorProfileModal';
 import { StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 
@@ -22,12 +20,14 @@ interface HomeScreenProps {
   onOpenCreate: (initialMode?: ProjectType) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
+  onOpenProfile?: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCreate,
   onOpenRoom,
   onOpenPremiere,
+  onOpenProfile,
 }) => {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
@@ -36,7 +36,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
-  const [profileModalVisible, setProfileModalVisible] = useState(false);
 
   useEffect(() => {
     fetchUserRooms();
@@ -62,7 +61,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <View style={styles.topBar}>
         <TouchableOpacity
           style={styles.userProfile}
-          onPress={() => setProfileModalVisible(true)}
+          onPress={() => onOpenProfile?.()}
           activeOpacity={0.7}
         >
           <Image
@@ -78,24 +77,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <CreditBadge />
       </View>
 
-      <DirectorProfileModal
-        visible={profileModalVisible}
-        onClose={() => setProfileModalVisible(false)}
-        onSwitchAccount={() => {
-          setProfileModalVisible(false);
-        }}
-      />
-
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isLoading}
-            onRefresh={fetchUserRooms}
-            tintColor={THEME.colors.primary}
-          />
-        }
+        bounces={false}
+        overScrollMode="never"
       >
         {/* Create Room Hero Banner */}
         <View style={styles.heroCard}>
@@ -118,7 +104,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.modeToggleTab, selectedMode === 'music_video' && styles.modeToggleTabActive]}
+              style={[styles.modeToggleTab, selectedMode === 'music_video' && styles.modeToggleTabActivePink]}
               onPress={() => setSelectedMode('music_video')}
               activeOpacity={0.8}
             >
@@ -141,7 +127,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </Text>
 
           <TouchableOpacity
-            style={styles.createBtn}
+            style={[styles.createBtn, selectedMode === 'music_video' && styles.createBtnPink]}
             onPress={() => onOpenCreate(selectedMode)}
             activeOpacity={0.8}
           >
@@ -200,9 +186,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <View style={styles.roomLeft}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                  <View style={styles.genrePill}>
-                    <Text style={styles.genrePillText}>{room.genre}</Text>
-                  </View>
+                  {room.project_type === 'music_video' && (
+                    <View style={styles.genrePill}>
+                      <Text style={styles.genrePillText}>{room.genre}</Text>
+                    </View>
+                  )}
                   <View style={[styles.genrePill, room.project_type === 'music_video' ? { backgroundColor: 'rgba(236, 72, 153, 0.2)' } : { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
                     <Text style={[styles.genrePillText, room.project_type === 'music_video' ? { color: '#F472B6' } : { color: '#22D3EE' }]}>
                       {room.project_type === 'music_video' ? '🎵 2m MV' : '🎬 30s Scene'}
@@ -211,10 +199,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </View>
                 <Text style={styles.roomTitle}>{room.title}</Text>
                 <View style={styles.roomMetaRow}>
-                  <Music size={12} color={THEME.colors.textMuted} />
-                  <Text style={styles.roomMetaText}>
-                    {room.bpm} BPM • {room.musical_key}
-                  </Text>
+                  {room.project_type === 'music_video' ? (
+                    <>
+                      <Music size={12} color={THEME.colors.textMuted} />
+                      <Text style={styles.roomMetaText}>
+                        {room.bpm} BPM • {room.musical_key}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Film size={12} color={THEME.colors.textMuted} />
+                      <Text style={styles.roomMetaText}>
+                        3 Scenes • Lip-Sync
+                      </Text>
+                    </>
+                  )}
                   <View style={styles.statusDot} />
                   <Text style={[styles.roomMetaText, { color: '#F59E0B' }]}>
                     {room.status === 'lobby' ? 'In Lobby' : 'In Progress'}
@@ -365,6 +364,14 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  modeToggleTabActivePink: {
+    backgroundColor: '#EC4899',
+    shadowColor: '#EC4899',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
+  },
   modeToggleTabText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
@@ -394,6 +401,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.md,
     paddingVertical: 14,
+  },
+  createBtnPink: {
+    backgroundColor: '#EC4899',
   },
   createBtnText: {
     color: '#FFF',

@@ -100,18 +100,24 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         <View style={styles.metaCard}>
           <Text style={styles.filmTitle}>"{room.title}"</Text>
           <View style={styles.genreRow}>
-            <View style={styles.tag}>
-              <Music size={12} color="#A78BFA" />
-              <Text style={styles.tagText}>{room.genre}</Text>
-            </View>
-            <View style={styles.tag}>
-              <Text style={styles.tagText}>{room.bpm} BPM</Text>
-            </View>
-            <View style={styles.tag}>
-              <Text style={styles.tagText}>{room.musical_key}</Text>
-            </View>
+            {room.project_type === 'music_video' && (
+              <>
+                <View style={styles.tag}>
+                  <Music size={12} color="#A78BFA" />
+                  <Text style={styles.tagText}>{room.genre}</Text>
+                </View>
+                <View style={styles.tag}>
+                  <Text style={styles.tagText}>{room.bpm} BPM</Text>
+                </View>
+                <View style={styles.tag}>
+                  <Text style={styles.tagText}>{room.musical_key}</Text>
+                </View>
+              </>
+            )}
             <View style={[styles.tag, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-              <Text style={[styles.tagText, { color: '#10B981' }]}>30s Short Film</Text>
+              <Text style={[styles.tagText, { color: '#10B981' }]}>
+                {room.project_type === 'music_video' ? '2m Music Video' : '30s Short Film'}
+              </Text>
             </View>
             <View style={[styles.tag, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
               <Film size={12} color="#06B6D4" />

@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import Purchases, {
   CustomerInfo,
   LOG_LEVEL,
@@ -9,6 +10,10 @@ import Purchases, {
 } from 'react-native-purchases';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
 import { CreditPackage } from '../types';
+
+// Detect if running inside Expo Go client where custom native modules (RevenueCat) are unavailable
+export const isExpoGo =
+  Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
 // ==============================================================================
 // RevenueCat Configuration & Constants
@@ -71,8 +76,8 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
  * Configure the RevenueCat Purchases SDK
  */
 export async function setupRevenueCat(appUserID?: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    console.log('[RevenueCat] Web platform detected - Native purchases are simulated.');
+  if (Platform.OS === 'web' || isExpoGo) {
+    console.log('[RevenueCat] Simulated mode (Web / Expo Go) - Native RevenueCat purchases are bypassed.');
     return;
   }
 
@@ -280,7 +285,7 @@ export async function restorePurchases(): Promise<PurchaseResult> {
  * Present the RevenueCat-hosted native Paywall UI
  */
 export async function presentPaywall(): Promise<PAYWALL_RESULT> {
-  if (Platform.OS === 'web') return PAYWALL_RESULT.NOT_PRESENTED;
+  if (Platform.OS === 'web' || isExpoGo) return PAYWALL_RESULT.NOT_PRESENTED;
 
   try {
     return await RevenueCatUI.presentPaywall();
@@ -294,7 +299,7 @@ export async function presentPaywall(): Promise<PAYWALL_RESULT> {
  * Present the RevenueCat Paywall UI ONLY if the user is not entitled to 'directmemoir_pro'
  */
 export async function presentPaywallIfNeeded(): Promise<PAYWALL_RESULT> {
-  if (Platform.OS === 'web') return PAYWALL_RESULT.NOT_PRESENTED;
+  if (Platform.OS === 'web' || isExpoGo) return PAYWALL_RESULT.NOT_PRESENTED;
 
   try {
     return await RevenueCatUI.presentPaywallIfNeeded({
@@ -310,7 +315,7 @@ export async function presentPaywallIfNeeded(): Promise<PAYWALL_RESULT> {
  * Present the RevenueCat Customer Center for self-service subscription management
  */
 export async function presentCustomerCenter(): Promise<void> {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web' || isExpoGo) return;
 
   try {
     await RevenueCatUI.presentCustomerCenter();

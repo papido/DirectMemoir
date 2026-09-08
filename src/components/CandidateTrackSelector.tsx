@@ -8,7 +8,7 @@ import {
   Image,
   ActivityIndicator,
 } from 'react-native';
-import { Audio } from 'expo-av';
+import { createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { Play, Pause, CheckCircle2, Music, Sparkles, Disc } from 'lucide-react-native';
 import { CandidateTrack } from '../types';
 import { THEME } from '../constants/theme';
@@ -25,37 +25,41 @@ export const CandidateTrackSelector: React.FC<CandidateTrackSelectorProps> = ({
   isLoading = false,
 }) => {
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
-  const soundRef = useRef<Audio.Sound | null>(null);
+  const playerRef = useRef<AudioPlayer | null>(null);
 
   useEffect(() => {
     return () => {
-      soundRef.current?.unloadAsync().catch(() => {});
+      if (playerRef.current) {
+        playerRef.current.pause();
+        playerRef.current.remove();
+        playerRef.current = null;
+      }
     };
   }, []);
 
   const handleTogglePlay = async (index: number, audioUrl: string) => {
     try {
       if (playingIndex === index) {
-        await soundRef.current?.stopAsync();
+        playerRef.current?.pause();
         setPlayingIndex(null);
         return;
       }
 
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync().catch(() => {});
+      if (playerRef.current) {
+        playerRef.current.pause();
+        playerRef.current.remove();
+        playerRef.current = null;
       }
 
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: audioUrl },
-        { shouldPlay: true },
-        (status) => {
-          if (status.isLoaded && status.didJustFinish) {
-            setPlayingIndex(null);
-          }
+      const player = createAudioPlayer({ uri: audioUrl });
+      (player as any).addListener('playbackStatusUpdate', (status: any) => {
+        if (status.isLoaded && status.didJustFinish) {
+          setPlayingIndex(null);
         }
-      );
+      });
+      player.play();
 
-      soundRef.current = sound;
+      playerRef.current = player;
       setPlayingIndex(index);
     } catch (err) {
       console.warn('Audition playback error:', err);
@@ -63,8 +67,8 @@ export const CandidateTrackSelector: React.FC<CandidateTrackSelectorProps> = ({
   };
 
   const handleSelect = async (index: number) => {
-    if (soundRef.current) {
-      await soundRef.current.stopAsync().catch(() => {});
+    if (playerRef.current) {
+      playerRef.current.pause();
       setPlayingIndex(null);
     }
     onSelectTrack(index);

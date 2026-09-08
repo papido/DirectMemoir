@@ -67,9 +67,15 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
           {/* Film Summary */}
           <View style={styles.filmCard}>
             <Text style={styles.filmTitle}>"{room.title}"</Text>
-            <Text style={styles.filmGenre}>
-              {room.genre} • {room.bpm} BPM • {room.musical_key}
-            </Text>
+            {room.project_type === 'music_video' ? (
+              <Text style={styles.filmGenre}>
+                {room.genre} • {room.bpm} BPM • {room.musical_key}
+              </Text>
+            ) : (
+              <Text style={[styles.filmGenre, { color: '#22D3EE' }]}>
+                🎬 30s Normal Scene (Voice & Lip-Sync)
+              </Text>
+            )}
             <View style={styles.codeRow}>
               <Text style={styles.codeLabel}>Room Code:</Text>
               <Text style={styles.codeValue}>{room.id.slice(0, 8)}</Text>
@@ -77,7 +83,9 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
           </View>
 
           <Text style={styles.sectionSubtitle}>
-            Direct invites will send friends the room link & movie genre:
+            {room.project_type === 'music_video'
+              ? 'Direct invites will send friends the room link & movie genre:'
+              : 'Direct invites will send friends the room link & project details:'}
           </Text>
 
           {/* WhatsApp Button */}

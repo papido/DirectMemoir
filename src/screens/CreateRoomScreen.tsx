@@ -1,4 +1,4 @@
-// CreateRoomModal: Film Title, Musical Genre, BPM, Key Setup & 1-2 Reference Images (Camera & Gallery)
+// CreateRoomScreen: Film Title, Musical Genre, BPM, Key Setup & 1-2 Reference Images (Camera & Gallery)
 import React, { useState } from 'react';
 import {
   Modal,
@@ -11,8 +11,9 @@ import {
   ActivityIndicator,
   Image,
   Alert,
+  Keyboard,
 } from 'react-native';
-import { X, Sparkles, Sliders, Music, Film, ImagePlus, Trash2, Camera, ImageIcon, UserCheck, Edit3, Clock } from 'lucide-react-native';
+import { Sparkles, Sliders, Music, Film, ImagePlus, Trash2, Camera, ImageIcon, UserCheck, Edit3, Clock, ArrowLeft, X } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { GenreCard } from '../components/GenreCard';
 import { GENRES, BPM_PRESETS, MUSICAL_KEYS } from '../constants/music';
@@ -20,18 +21,16 @@ import { useRoomStore } from '../stores/roomStore';
 import { GenreConfig, StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 
-interface CreateRoomModalProps {
-  visible: boolean;
+interface CreateRoomScreenProps {
   initialProjectType?: ProjectType;
-  onClose: () => void;
+  onBack: () => void;
   onRoomCreated: (room: StoryRoom) => void;
   onOpenMusicStudio?: () => void;
 }
 
-export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
-  visible,
+export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   initialProjectType = 'normal_scene',
-  onClose,
+  onBack,
   onRoomCreated,
   onOpenMusicStudio,
 }) => {
@@ -52,7 +51,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     if (initialProjectType) {
       setProjectType(initialProjectType);
     }
-  }, [initialProjectType, visible]);
+  }, [initialProjectType]);
 
   const handleSelectGenre = (genre: GenreConfig) => {
     setSelectedGenre(genre);
@@ -143,60 +142,58 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
-      <View style={styles.container}>
+    <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
+            <TouchableOpacity
+              onPress={onBack}
+              style={styles.backBtn}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <ArrowLeft size={22} color="#FFF" />
+            </TouchableOpacity>
             <View style={styles.iconWrap}>
               {projectType === 'normal_scene' ? (
-                <Film size={18} color="#8B5CF6" />
+                <Film size={16} color="#8B5CF6" />
               ) : (
-                <Music size={18} color="#EC4899" />
+                <Music size={16} color="#EC4899" />
               )}
             </View>
             <Text style={styles.headerTitle}>
               {projectType === 'normal_scene' ? 'New Normal Scene (30s)' : 'New Music Video (2m)'}
             </Text>
           </View>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-            <X size={22} color={THEME.colors.textMuted} />
-          </TouchableOpacity>
         </View>
 
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          onScrollBeginDrag={() => Keyboard.dismiss()}
         >
-          {/* Project Type Toggle & Duration Callout */}
+          {/* Project Type Callout (Locked to mode selected from home screen) */}
           <View style={styles.projectTypeCard}>
-            <View style={styles.projectTypeToggleRow}>
-              <TouchableOpacity
-                style={[styles.projectTypeBtn, projectType === 'normal_scene' && styles.projectTypeBtnActive]}
-                onPress={() => setProjectType('normal_scene')}
-                activeOpacity={0.8}
-              >
-                <Film size={14} color={projectType === 'normal_scene' ? '#FFF' : THEME.colors.textMuted} />
-                <Text style={[styles.projectTypeBtnText, projectType === 'normal_scene' && styles.projectTypeBtnTextActive]}>
-                  Normal Scene (30s)
+            <View style={styles.projectTypeBadgeHeader}>
+              <View style={[
+                styles.projectTypeBadge,
+                projectType === 'normal_scene' ? styles.badgeNormalScene : styles.badgeMusicVideo
+              ]}>
+                {projectType === 'normal_scene' ? (
+                  <Film size={14} color="#FFF" />
+                ) : (
+                  <Music size={14} color="#FFF" />
+                )}
+                <Text style={styles.projectTypeBadgeText}>
+                  {projectType === 'normal_scene' ? 'Normal Scene Mode' : 'Music Video Mode'}
                 </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.projectTypeBtn, projectType === 'music_video' && styles.projectTypeBtnActive]}
-                onPress={() => setProjectType('music_video')}
-                activeOpacity={0.8}
-              >
-                <Music size={14} color={projectType === 'music_video' ? '#FFF' : THEME.colors.textMuted} />
-                <Text style={[styles.projectTypeBtnText, projectType === 'music_video' && styles.projectTypeBtnTextActive]}>
-                  Music Video (2m)
-                </Text>
-              </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.projectTypeInfoRow}>
-              <Clock size={13} color={projectType === 'music_video' ? '#EC4899' : '#06B6D4'} />
+              <Clock size={13} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
               <Text style={styles.projectTypeInfoText}>
                 {projectType === 'normal_scene'
                   ? 'Duration: Strictly 30 seconds (3 scenes • 2 shots per scene with voice lip-sync)'
@@ -217,7 +214,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
           {/* Character Casting: Photos or Text Description */}
           <View style={styles.sectionTitleRow}>
-            <UserCheck size={16} color="#EC4899" />
+            <UserCheck size={16} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
             <Text style={styles.sectionTitle}>Character Casting (A & B)</Text>
           </View>
           <Text style={styles.sectionSubtitle}>
@@ -227,24 +224,28 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
           {/* Mode Switcher: Text vs Photos */}
           <View style={styles.castingModeRow}>
             <TouchableOpacity
-              style={[styles.castingModeBtn, characterMode === 'text' && styles.castingModeBtnActive]}
+              style={[
+                styles.castingModeBtn,
+                characterMode === 'text' && (projectType === 'normal_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
+              ]}
               onPress={() => setCharacterMode('text')}
               activeOpacity={0.8}
             >
-              <Edit3 size={14} color={characterMode === 'text' ? '#FFF' : THEME.colors.textMuted} />
               <Text style={[styles.castingModeBtnText, characterMode === 'text' && styles.castingModeBtnTextActive]}>
-                ✍️ Describe by Text
+                ✍️   Describe by Text
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.castingModeBtn, characterMode === 'photos' && styles.castingModeBtnActive]}
+              style={[
+                styles.castingModeBtn,
+                characterMode === 'photos' && (projectType === 'normal_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
+              ]}
               onPress={() => setCharacterMode('photos')}
               activeOpacity={0.8}
             >
-              <Camera size={14} color={characterMode === 'photos' ? '#FFF' : THEME.colors.textMuted} />
               <Text style={[styles.castingModeBtnText, characterMode === 'photos' && styles.castingModeBtnTextActive]}>
-                📷 Upload Photos ({referenceImages.length}/2)
+                📷   Upload Photos ({referenceImages.length}/2)
               </Text>
             </TouchableOpacity>
           </View>
@@ -261,7 +262,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                     setCharacterBDesc('Netrunner co-star with messy dark hair, holographic neon visor, and leather streetwear');
                   }}
                 >
-                  <Text style={styles.presetTagText}>Cyber Duo</Text>
+                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Cyber Duo</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -271,7 +272,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                     setCharacterBDesc('Lead guitarist with vintage denim vest, aviator sunglasses, and 80s electric guitar');
                   }}
                 >
-                  <Text style={styles.presetTagText}>80s Rockers</Text>
+                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>80s Rockers</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -281,7 +282,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                     setCharacterBDesc('Mysterious lounge singer in elegant crimson evening gown and dark gloves');
                   }}
                 >
-                  <Text style={styles.presetTagText}>Film Noir</Text>
+                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Film Noir</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -291,7 +292,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                     setCharacterBDesc('Calm companion with headphone around neck, silver bob haircut, and aesthetic jacket');
                   }}
                 >
-                  <Text style={styles.presetTagText}>Anime Pair</Text>
+                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Anime Pair</Text>
                 </TouchableOpacity>
               </View>
 
@@ -317,9 +318,9 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 numberOfLines={2}
               />
 
-              <View style={styles.promptInjectNotice}>
-                <Sparkles size={13} color="#EC4899" />
-                <Text style={styles.promptInjectNoticeText}>
+              <View style={[styles.promptInjectNotice, projectType === 'normal_scene' && styles.promptInjectNoticePurple]}>
+                <Sparkles size={13} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
+                <Text style={[styles.promptInjectNoticeText, projectType === 'normal_scene' && styles.promptInjectNoticeTextPurple]}>
                   These descriptions will be injected directly into the 10-second video prompts to establish Character A & B's visual identity!
                 </Text>
               </View>
@@ -365,78 +366,83 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             </View>
           )}
 
-          {/* Musical Genre Picker */}
-          <View style={[styles.sectionTitleRow, { marginTop: 22 }]}>
-            <Music size={16} color="#8B5CF6" />
-            <Text style={styles.sectionTitle}>Shared Musical Genre</Text>
-          </View>
-          <Text style={styles.sectionSubtitle}>
-            Every scene written will be scored to this genre's synchronized tempo & key:
-          </Text>
+          {/* Musical Genre, Tempo & Key Pickers (Only for Music Video mode) */}
+          {projectType === 'music_video' && (
+            <>
+              {/* Musical Genre Picker */}
+              <View style={[styles.sectionTitleRow, { marginTop: 22 }]}>
+                <Music size={16} color="#8B5CF6" />
+                <Text style={styles.sectionTitle}>Shared Musical Genre</Text>
+              </View>
+              <Text style={styles.sectionSubtitle}>
+                Every scene written will be scored to this genre's synchronized tempo & key:
+              </Text>
 
-          {GENRES.map((genre) => (
-            <GenreCard
-              key={genre.id}
-              genre={genre}
-              isSelected={selectedGenre.id === genre.id}
-              onSelect={handleSelectGenre}
-            />
-          ))}
+              {GENRES.map((genre) => (
+                <GenreCard
+                  key={genre.id}
+                  genre={genre}
+                  isSelected={selectedGenre.id === genre.id}
+                  onSelect={handleSelectGenre}
+                />
+              ))}
 
-          {/* Tempo & BPM */}
-          <View style={styles.sectionTitleRow}>
-            <Sliders size={16} color="#F59E0B" />
-            <Text style={styles.sectionTitle}>Tempo (BPM): {bpm}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
-            {BPM_PRESETS.map((preset) => (
-              <TouchableOpacity
-                key={preset}
-                onPress={() => setBpm(preset)}
-                style={[styles.presetChip, bpm === preset && styles.selectedPresetChip]}
-              >
-                <Text
-                  style={[
-                    styles.presetChipText,
-                    bpm === preset && styles.selectedPresetChipText,
-                  ]}
-                >
-                  {preset} BPM
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+              {/* Tempo & BPM */}
+              <View style={styles.sectionTitleRow}>
+                <Sliders size={16} color="#EC4899" />
+                <Text style={styles.sectionTitle}>Tempo (BPM): {bpm}</Text>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
+                {BPM_PRESETS.map((preset) => (
+                  <TouchableOpacity
+                    key={preset}
+                    onPress={() => setBpm(preset)}
+                    style={[styles.presetChip, bpm === preset && styles.selectedPresetChipPink]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        bpm === preset && styles.selectedPresetChipText,
+                      ]}
+                    >
+                      {preset} BPM
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
 
-          {/* Musical Key */}
-          <View style={styles.sectionTitleRow}>
-            <Sparkles size={16} color="#06B6D4" />
-            <Text style={styles.sectionTitle}>Musical Key: {musicalKey}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
-            {MUSICAL_KEYS.map((key) => (
-              <TouchableOpacity
-                key={key}
-                onPress={() => setMusicalKey(key)}
-                style={[styles.presetChip, musicalKey === key && styles.selectedPresetChip]}
-              >
-                <Text
-                  style={[
-                    styles.presetChipText,
-                    musicalKey === key && styles.selectedPresetChipText,
-                  ]}
-                >
-                  {key}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+              {/* Musical Key */}
+              <View style={styles.sectionTitleRow}>
+                <Sparkles size={16} color="#EC4899" />
+                <Text style={styles.sectionTitle}>Musical Key: {musicalKey}</Text>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
+                {MUSICAL_KEYS.map((key) => (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setMusicalKey(key)}
+                    style={[styles.presetChip, musicalKey === key && styles.selectedPresetChipPink]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        musicalKey === key && styles.selectedPresetChipText,
+                      ]}
+                    >
+                      {key}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </>
+          )}
 
           {/* Custom Suno v5.5 Music Video & Demucs Stems Option */}
           {projectType === 'music_video' && onOpenMusicStudio && (
             <TouchableOpacity
               style={styles.customMusicCard}
               onPress={() => {
-                onClose();
+                onBack();
                 onOpenMusicStudio();
               }}
               activeOpacity={0.8}
@@ -503,8 +509,11 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 onPress={handlePickFromCamera}
                 activeOpacity={0.8}
               >
-                <View style={[styles.sourceIconBox, { backgroundColor: 'rgba(236, 72, 153, 0.15)' }]}>
-                  <Camera size={22} color="#EC4899" />
+                <View style={[
+                  styles.sourceIconBox,
+                  { backgroundColor: projectType === 'normal_scene' ? 'rgba(139, 92, 246, 0.15)' : 'rgba(236, 72, 153, 0.15)' }
+                ]}>
+                  <Camera size={22} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
                 </View>
                 <View style={styles.sourceTextWrap}>
                   <Text style={styles.sourceOptionTitle}>Snap Photo with Camera</Text>
@@ -538,8 +547,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             </View>
           </View>
         </Modal>
-      </View>
-    </Modal>
+    </View>
   );
 };
 
@@ -577,8 +585,15 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
   },
+  backBtn: {
+    marginRight: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   closeBtn: {
     padding: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   scrollContent: {
     padding: 20,
@@ -592,32 +607,27 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
     marginBottom: 18,
   },
-  projectTypeToggleRow: {
+  projectTypeBadgeHeader: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    borderRadius: THEME.radius.md,
-    padding: 3,
     marginBottom: 8,
   },
-  projectTypeBtn: {
-    flex: 1,
+  projectTypeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: THEME.radius.sm,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: THEME.radius.full,
     gap: 6,
   },
-  projectTypeBtnActive: {
+  badgeNormalScene: {
     backgroundColor: THEME.colors.primary,
   },
-  projectTypeBtnText: {
-    color: THEME.colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
+  badgeMusicVideo: {
+    backgroundColor: '#EC4899',
   },
-  projectTypeBtnTextActive: {
+  projectTypeBadgeText: {
     color: '#FFF',
+    fontSize: 12,
     fontWeight: '700',
   },
   projectTypeInfoRow: {
@@ -687,11 +697,14 @@ const styles = StyleSheet.create({
     borderColor: '#EC4899',
     backgroundColor: 'rgba(236, 72, 153, 0.2)',
   },
+  castingModeBtnActivePurple: {
+    borderColor: '#8B5CF6',
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+  },
   castingModeBtnText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
     fontWeight: '600',
-    marginLeft: 6,
   },
   castingModeBtnTextActive: {
     color: '#FFF',
@@ -732,6 +745,9 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
+  presetTagTextPurple: {
+    color: '#8B5CF6',
+  },
   charInputLabel: {
     color: '#FFF',
     fontSize: 12,
@@ -753,12 +769,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(236, 72, 153, 0.25)',
   },
+  promptInjectNoticePurple: {
+    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+    borderColor: 'rgba(139, 92, 246, 0.25)',
+  },
   promptInjectNoticeText: {
     color: '#EC4899',
     fontSize: 10,
     fontWeight: '600',
     marginLeft: 6,
     flex: 1,
+  },
+  promptInjectNoticeTextPurple: {
+    color: '#8B5CF6',
   },
   imageGrid: {
     flexDirection: 'row',
@@ -846,6 +869,10 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.primary,
     backgroundColor: 'rgba(139, 92, 246, 0.2)',
   },
+  selectedPresetChipPink: {
+    borderColor: '#EC4899',
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+  },
   presetChipText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
@@ -861,7 +888,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 20,
+    marginTop: 5,
     shadowColor: THEME.colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,

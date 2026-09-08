@@ -1,33 +1,54 @@
-// CineRelay: Main Application Entry & State Router
-import React, { useEffect, useState } from 'react';
+// CineRelay: Main Application Entry & Native Stack Navigation
+import React, { useEffect } from 'react';
 import { StyleSheet, View, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
+import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
+import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import { useAuthStore } from './src/stores/authStore';
 import { useRoomStore } from './src/stores/roomStore';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { CreateRoomModal } from './src/screens/CreateRoomModal';
+import { CreateRoomScreen } from './src/screens/CreateRoomScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
 import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
 import { MusicGenerationScreen } from './src/screens/MusicGenerationScreen';
+import { DirectorProfileModal } from './src/components/DirectorProfileModal';
 import { PaywallModal } from './src/components/PaywallModal';
+import { usePaywallStore } from './src/stores/paywallStore';
 import { StoryRoom, ProjectType } from './src/types';
 import { THEME } from './src/constants/theme';
 
-type CurrentScreen = 'auth' | 'home' | 'lobby' | 'story_room' | 'generating' | 'premiere' | 'music_generation';
+export type RootStackParamList = {
+  Home: undefined;
+  CreateRoom: { initialProjectType?: ProjectType } | undefined;
+  Lobby: { room: StoryRoom };
+  StoryRoom: { room: StoryRoom };
+  GenerationStudio: { room: StoryRoom };
+  FilmPremiere: { room: StoryRoom };
+  MusicGeneration: undefined;
+  Paywall: undefined;
+  DirectorProfile: undefined;
+};
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
-  const { activeRoom, joinRoomById, resetActiveRoom } = useRoomStore();
+  const { joinRoomById, resetActiveRoom } = useRoomStore();
+  const isPaywallOpen = usePaywallStore((s) => s.isOpen);
+  const closePaywall = usePaywallStore((s) => s.closePaywall);
+  const navigationRef = React.useRef<NavigationContainerRef<RootStackParamList>>(null);
 
-  const [screen, setScreen] = useState<CurrentScreen>('home');
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [createProjectType, setCreateProjectType] = useState<ProjectType>('normal_scene');
-  const [targetRoom, setTargetRoom] = useState<StoryRoom | null>(null);
+  // Sync openPaywall calls to navigation stack
+  useEffect(() => {
+    if (isPaywallOpen && navigationRef.current) {
+      navigationRef.current.navigate('Paywall');
+    }
+  }, [isPaywallOpen]);
 
   // Initialize Auth and Deep Linking
   useEffect(() => {
@@ -41,9 +62,8 @@ export default function App() {
         const ok = await joinRoomById(roomId);
         if (ok) {
           const room = useRoomStore.getState().activeRoom;
-          if (room) {
-            setTargetRoom(room);
-            setScreen('lobby');
+          if (room && navigationRef.current) {
+            navigationRef.current.navigate('Lobby', { room });
           }
         }
       }
@@ -71,125 +91,182 @@ export default function App() {
     return (
       <>
         <StatusBar style="light" />
-        <AuthScreen onAuthenticated={() => setScreen('home')} />
+        <AuthScreen onAuthenticated={() => {}} />
       </>
     );
   }
 
-  const handleRoomCreated = (room: StoryRoom) => {
-    setTargetRoom(room);
-    setCreateModalVisible(false);
-    setScreen('lobby');
-  };
-
-  const handleOpenRoom = (room: StoryRoom) => {
-    setTargetRoom(room);
-    if (room.status === 'completed') {
-      setScreen('premiere');
-    } else if (room.status === 'in_progress') {
-      setScreen('story_room');
-    } else if (room.status === 'generating_media') {
-      setScreen('generating');
-    } else {
-      setScreen('lobby');
-    }
-  };
-
-  const renderActiveScreen = () => {
-    switch (screen) {
-      case 'lobby':
-        return targetRoom ? (
-          <LobbyScreen
-            room={targetRoom}
-            onBack={() => {
-              resetActiveRoom();
-              setScreen('home');
-            }}
-            onStartStory={() => setScreen('story_room')}
-          />
-        ) : null;
-
-      case 'story_room':
-        return targetRoom ? (
-          <StoryRoomScreen
-            room={targetRoom}
-            onBack={() => setScreen('home')}
-            onGenerationStarted={() => setScreen('generating')}
-          />
-        ) : null;
-
-      case 'generating':
-        return targetRoom ? (
-          <GenerationStudioScreen
-            room={targetRoom}
-            onFinished={(completedRoom) => {
-              setTargetRoom(completedRoom);
-              setScreen('premiere');
-            }}
-          />
-        ) : null;
-
-      case 'premiere':
-        return targetRoom ? (
-          <FilmPremiereScreen
-            room={targetRoom}
-            onBack={() => {
-              resetActiveRoom();
-              setScreen('home');
-            }}
-            onNewFilm={() => {
-              resetActiveRoom();
-              setScreen('home');
-              setCreateModalVisible(true);
-            }}
-          />
-        ) : null;
-
-      case 'music_generation':
-        return (
-          <MusicGenerationScreen
-            onBack={() => setScreen('home')}
-            onTrackReady={(_trackId, _audioUrl) => {
-              setScreen('home');
-              setCreateModalVisible(true);
-            }}
-          />
-        );
-
-      case 'home':
-      default:
-        return (
-          <HomeScreen
-            onOpenCreate={(mode) => {
-              setCreateProjectType(mode || 'normal_scene');
-              setCreateModalVisible(true);
-            }}
-            onOpenRoom={handleOpenRoom}
-            onOpenPremiere={(room) => {
-              setTargetRoom(room);
-              setScreen('premiere');
-            }}
-          />
-        );
-    }
-  };
-
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-      {renderActiveScreen()}
+      <NavigationContainer ref={navigationRef}>
+        <Stack.Navigator
+          initialRouteName="Home"
+          screenOptions={{
+            headerShown: false,
+            gestureEnabled: true,
+            fullScreenGestureEnabled: true,
+            animation: 'slide_from_right',
+            contentStyle: { backgroundColor: THEME.colors.background },
+          }}
+        >
+          <Stack.Screen name="Home">
+            {({ navigation }) => (
+              <HomeScreen
+                onOpenCreate={(mode) => {
+                  navigation.navigate('CreateRoom', { initialProjectType: mode || 'normal_scene' });
+                }}
+                onOpenRoom={(room) => {
+                  if (room.status === 'completed') {
+                    navigation.navigate('FilmPremiere', { room });
+                  } else if (room.status === 'in_progress') {
+                    navigation.navigate('StoryRoom', { room });
+                  } else if (room.status === 'generating_media') {
+                    navigation.navigate('GenerationStudio', { room });
+                  } else {
+                    navigation.navigate('Lobby', { room });
+                  }
+                }}
+                onOpenPremiere={(room) => {
+                  navigation.navigate('FilmPremiere', { room });
+                }}
+                onOpenProfile={() => {
+                  navigation.navigate('DirectorProfile');
+                }}
+              />
+            )}
+          </Stack.Screen>
 
-      {/* Creation Modal */}
-      <CreateRoomModal
-        visible={createModalVisible}
-        initialProjectType={createProjectType}
-        onClose={() => setCreateModalVisible(false)}
-        onRoomCreated={handleRoomCreated}
-        onOpenMusicStudio={() => setScreen('music_generation')}
-      />
+          <Stack.Screen name="CreateRoom">
+            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'CreateRoom'>) => (
+              <CreateRoomScreen
+                initialProjectType={route.params?.initialProjectType || 'normal_scene'}
+                onBack={() => navigation.goBack()}
+                onRoomCreated={(room) => {
+                  navigation.replace('Lobby', { room });
+                }}
+                onOpenMusicStudio={() => {
+                  navigation.navigate('MusicGeneration');
+                }}
+              />
+            )}
+          </Stack.Screen>
 
-      {/* Global RevenueCat Paywall Modal */}
-      <PaywallModal />
+          <Stack.Screen name="Lobby">
+            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'Lobby'>) => (
+              <LobbyScreen
+                room={route.params.room}
+                onBack={() => {
+                  resetActiveRoom();
+                  navigation.navigate('Home');
+                }}
+                onStartStory={() => {
+                  navigation.navigate('StoryRoom', { room: route.params.room });
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          <Stack.Screen name="StoryRoom">
+            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'StoryRoom'>) => (
+              <StoryRoomScreen
+                room={route.params.room}
+                onBack={() => navigation.navigate('Home')}
+                onGenerationStarted={() => {
+                  navigation.replace('GenerationStudio', { room: route.params.room });
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          <Stack.Screen name="GenerationStudio">
+            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'GenerationStudio'>) => (
+              <GenerationStudioScreen
+                room={route.params.room}
+                onFinished={(completedRoom) => {
+                  navigation.replace('FilmPremiere', { room: completedRoom });
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          <Stack.Screen name="FilmPremiere">
+            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'FilmPremiere'>) => (
+              <FilmPremiereScreen
+                room={route.params.room}
+                onBack={() => {
+                  resetActiveRoom();
+                  navigation.navigate('Home');
+                }}
+                onNewFilm={() => {
+                  resetActiveRoom();
+                  navigation.navigate('CreateRoom', { initialProjectType: 'normal_scene' });
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          <Stack.Screen name="MusicGeneration">
+            {({ navigation }) => (
+              <MusicGenerationScreen
+                onBack={() => navigation.goBack()}
+                onTrackReady={(_trackId, _audioUrl) => {
+                  navigation.navigate('CreateRoom', { initialProjectType: 'music_video' });
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          {/* Native Stack Modal: Form sheet on iOS, native bottom slide on Android, zero dark backdrop */}
+          <Stack.Screen
+            name="Paywall"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.94],
+              sheetGrabberVisible: true,
+              sheetCornerRadius: 24,
+              gestureEnabled: true,
+              animation: 'slide_from_bottom',
+              contentStyle: { backgroundColor: THEME.colors.surface },
+            }}
+            listeners={{
+              beforeRemove: () => {
+                closePaywall();
+              },
+            }}
+          >
+            {({ navigation }) => (
+              <PaywallModal
+                onDismiss={() => {
+                  closePaywall();
+                  navigation.goBack();
+                }}
+              />
+            )}
+          </Stack.Screen>
+
+          {/* Director Profile Native Stack Modal: Swipe down to close, 70% height (30% reduced) */}
+          <Stack.Screen
+            name="DirectorProfile"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.78],
+              sheetGrabberVisible: true,
+              sheetCornerRadius: 24,
+              gestureEnabled: true,
+              animation: 'slide_from_bottom',
+              contentStyle: { backgroundColor: THEME.colors.background },
+            }}
+          >
+            {({ navigation }) => (
+              <DirectorProfileModal
+                onClose={() => navigation.goBack()}
+                onSwitchAccount={() => navigation.goBack()}
+              />
+            )}
+          </Stack.Screen>
+        </Stack.Navigator>
+      </NavigationContainer>
     </View>
   );
 }

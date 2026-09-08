@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  ScrollView,
 } from 'react-native';
 import { X, Zap, Sparkles, Check, Film, ShieldCheck } from 'lucide-react-native';
 import { usePaywallStore } from '../stores/paywallStore';
@@ -15,10 +14,12 @@ import { useAuthStore } from '../stores/authStore';
 import { CreditPackage } from '../types';
 import { THEME } from '../constants/theme';
 
-export const PaywallModal: React.FC = () => {
+interface PaywallModalProps {
+  onDismiss?: () => void;
+}
+
+export const PaywallModal: React.FC<PaywallModalProps> = ({ onDismiss }) => {
   const {
-    isOpen,
-    closePaywall,
     packages,
     selectedPackage,
     selectPackage,
@@ -27,11 +28,17 @@ export const PaywallModal: React.FC = () => {
     isPurchasing,
     error,
     successMessage,
+    closePaywall,
   } = usePaywallStore();
 
   const credits = useAuthStore((s) => s.user?.credits_balance ?? 0);
 
-  if (!isOpen) return null;
+  const handleClose = () => {
+    closePaywall();
+    if (onDismiss) {
+      onDismiss();
+    }
+  };
 
   const handlePurchase = () => {
     if (selectedPackage) {
@@ -40,23 +47,21 @@ export const PaywallModal: React.FC = () => {
   };
 
   return (
-    <Modal visible={isOpen} transparent animationType="slide" onRequestClose={closePaywall}>
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          {/* Close Header */}
-          <View style={styles.header}>
-            <View style={styles.badgeRow}>
-              <View style={styles.creditChip}>
-                <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-                <Text style={styles.creditChipText}>{credits} Credits Left</Text>
-              </View>
-            </View>
-            <TouchableOpacity onPress={closePaywall} style={styles.closeBtn}>
-              <X size={20} color={THEME.colors.textMuted} />
-            </TouchableOpacity>
+    <View style={styles.container}>
+      {/* Top Header */}
+      <View style={styles.header}>
+        <View style={styles.badgeRow}>
+          <View style={styles.creditChip}>
+            <Zap size={14} color="#F59E0B" fill="#F59E0B" />
+            <Text style={styles.creditChipText}>{credits} Credits Left</Text>
           </View>
+        </View>
+        <TouchableOpacity onPress={handleClose} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+          <X size={20} color={THEME.colors.textMuted} />
+        </TouchableOpacity>
+      </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.scrollContent}>
             {/* Title & Pitch */}
             <View style={styles.titleSection}>
               <View style={styles.crownIcon}>
@@ -174,29 +179,18 @@ export const PaywallModal: React.FC = () => {
                 <Text style={styles.secureText}>Powered by RevenueCat</Text>
               </View>
             </View>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+          </View>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
+  container: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.85)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
     backgroundColor: THEME.colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
     paddingTop: 16,
     paddingHorizontal: 20,
     paddingBottom: 32,
-    maxHeight: '90%',
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
   },
   header: {
     flexDirection: 'row',
@@ -226,6 +220,8 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     padding: 6,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceHighlight,
   },
   scrollContent: {
     paddingBottom: 16,

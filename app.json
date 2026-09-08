@@ -7,11 +7,6 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "scheme": "cinerelay",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0B0D13"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cinerelay.app",
@@ -44,7 +39,7 @@
     },
     "plugins": [
       [
-        "expo-av",
+        "expo-audio",
         {
           "microphonePermission": "Allow CineRelay to access your microphone for recording voice turns."
         }
@@ -61,7 +56,20 @@
           "photosPermission": "Allow CineRelay to access your photo gallery to save completed videos.",
           "savePhotosPermission": "Allow CineRelay to save your generated films to your camera roll."
         }
-      ]
+      ],
+      "expo-sharing",
+      "expo-status-bar",
+      "expo-video",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0D13"
+        }
+      ],
+      "expo-audio",
+      "expo-asset"
     ]
   }
 }
