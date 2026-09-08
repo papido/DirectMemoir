@@ -16,6 +16,7 @@ import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
 import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
 import { MusicGenerationScreen } from './src/screens/MusicGenerationScreen';
+import { MainTabNavigator } from './src/navigation/MainTabNavigator';
 import { DirectorProfileModal } from './src/components/DirectorProfileModal';
 import { PaywallModal } from './src/components/PaywallModal';
 import { usePaywallStore } from './src/stores/paywallStore';
@@ -23,6 +24,7 @@ import { StoryRoom, ProjectType } from './src/types';
 import { THEME } from './src/constants/theme';
 
 export type RootStackParamList = {
+  MainTabs: undefined;
   Home: undefined;
   CreateRoom: { initialProjectType?: ProjectType } | undefined;
   Lobby: { room: StoryRoom };
@@ -91,7 +93,7 @@ export default function App() {
       <StatusBar style="light" />
       <NavigationContainer ref={navigationRef}>
         <Stack.Navigator
-          initialRouteName="Home"
+          initialRouteName="MainTabs"
           screenOptions={{
             headerShown: false,
             gestureEnabled: true,
@@ -100,9 +102,9 @@ export default function App() {
             contentStyle: { backgroundColor: THEME.colors.background },
           }}
         >
-          <Stack.Screen name="Home">
+          <Stack.Screen name="MainTabs">
             {({ navigation }) => (
-              <HomeScreen
+              <MainTabNavigator
                 onOpenCreate={(mode) => {
                   navigation.navigate('CreateRoom', { initialProjectType: mode || 'normal_scene' });
                 }}
@@ -120,7 +122,7 @@ export default function App() {
                 onOpenPremiere={(room) => {
                   navigation.navigate('FilmPremiere', { room });
                 }}
-                onOpenProfile={() => {
+                onOpenProfileModal={() => {
                   setIsProfileOpen(true);
                 }}
               />
@@ -148,7 +150,7 @@ export default function App() {
                 room={route.params.room}
                 onBack={() => {
                   resetActiveRoom();
-                  navigation.navigate('Home');
+                  navigation.navigate('MainTabs');
                 }}
                 onStartStory={() => {
                   navigation.navigate('StoryRoom', { room: route.params.room });
@@ -161,7 +163,7 @@ export default function App() {
             {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'StoryRoom'>) => (
               <StoryRoomScreen
                 room={route.params.room}
-                onBack={() => navigation.navigate('Home')}
+                onBack={() => navigation.navigate('MainTabs')}
                 onGenerationStarted={() => {
                   navigation.replace('GenerationStudio', { room: route.params.room });
                 }}
@@ -186,7 +188,7 @@ export default function App() {
                 room={route.params.room}
                 onBack={() => {
                   resetActiveRoom();
-                  navigation.navigate('Home');
+                  navigation.navigate('MainTabs');
                 }}
                 onNewFilm={() => {
                   resetActiveRoom();

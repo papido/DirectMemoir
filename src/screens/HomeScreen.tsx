@@ -1,5 +1,4 @@
-// HomeScreen: Dashboard for Active Rooms, Film Vault, and Quick Room Creation
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,8 +7,9 @@ import {
   ScrollView,
   Image,
   TextInput,
+  Share,
 } from 'react-native';
-import { Plus, Play, Users, Sparkles, Film, ArrowRight, Music, Clock } from 'lucide-react-native';
+import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, Share2 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
@@ -30,16 +30,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenProfile,
 }) => {
   const user = useAuthStore((s) => s.user);
-  const signOut = useAuthStore((s) => s.signOut);
-  const { userRooms, completedFilms, fetchUserRooms, isLoading, joinRoomById } = useRoomStore();
-
+  const { joinRoomById } = useRoomStore();
   const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
-
-  useEffect(() => {
-    fetchUserRooms();
-  }, []);
 
   const handleJoin = async () => {
     if (!joinCode.trim()) return;
@@ -52,6 +46,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onOpenRoom(active);
         setJoinCode('');
       }
+    }
+  };
+
+  const handleShareAppInvite = async () => {
+    try {
+      await Share.share({
+        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & enter my code or join our writers room.`,
+      });
+    } catch (err) {
+      console.warn('Share error:', err);
     }
   };
 
@@ -138,13 +142,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </TouchableOpacity>
         </View>
 
-        {/* Join by Code Input */}
-        <View style={styles.joinCard}>
-          <Text style={styles.joinTitle}>Have an Invite Code?</Text>
+        {/* Crew Dispatch: Join Room & Assemble Crew */}
+        <View style={styles.dispatchCard}>
+          <View style={styles.dispatchBadge}>
+            <UserPlus size={13} color="#F59E0B" />
+            <Text style={styles.dispatchBadgeText}>CREW DISPATCH</Text>
+          </View>
+          <Text style={styles.dispatchTitle}>Join or Assemble a Production Crew</Text>
+          <Text style={styles.dispatchDesc}>
+            Collaborate turn-by-turn with friends. Enter a writers room invite code or recruit directors to your film set.
+          </Text>
+
+          {/* Join Code Input */}
           <View style={styles.joinInputRow}>
             <TextInput
               style={styles.joinInput}
-              placeholder="Paste room ID or code..."
+              placeholder="Enter Room Code (e.g. abcd1234)..."
               placeholderTextColor={THEME.colors.textDim}
               value={joinCode}
               onChangeText={setJoinCode}
@@ -156,109 +169,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
               disabled={isJoining || !joinCode.trim()}
             >
-              <Text style={styles.joinBtnText}>Join</Text>
+              <Text style={styles.joinBtnText}>{isJoining ? 'Joining...' : 'Join'}</Text>
               <ArrowRight size={14} color="#FFF" style={{ marginLeft: 4 }} />
             </TouchableOpacity>
           </View>
-        </View>
 
-        {/* Active Writers Rooms */}
-        <View style={styles.sectionHeader}>
-          <View style={styles.sectionTitleRow}>
-            <Users size={18} color="#8B5CF6" />
-            <Text style={styles.sectionTitle}>Active Writers Rooms</Text>
-          </View>
-          <Text style={styles.badgeCount}>{userRooms.length}</Text>
-        </View>
-
-        {userRooms.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No active rooms yet</Text>
-            <Text style={styles.emptyDesc}>Tap "Start New Film Relay" to direct your first short film!</Text>
-          </View>
-        ) : (
-          userRooms.map((room) => (
+          {/* Direct Invite Share Buttons */}
+          <View style={styles.inviteButtonsRow}>
             <TouchableOpacity
-              key={room.id}
-              style={styles.roomCard}
-              onPress={() => onOpenRoom(room)}
+              style={styles.actionBtn}
+              onPress={handleShareAppInvite}
               activeOpacity={0.8}
             >
-              <View style={styles.roomLeft}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                  {room.project_type === 'music_video' && (
-                    <View style={styles.genrePill}>
-                      <Text style={styles.genrePillText}>{room.genre}</Text>
-                    </View>
-                  )}
-                  <View style={[styles.genrePill, room.project_type === 'music_video' ? { backgroundColor: 'rgba(236, 72, 153, 0.2)' } : { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
-                    <Text style={[styles.genrePillText, room.project_type === 'music_video' ? { color: '#F472B6' } : { color: '#22D3EE' }]}>
-                      {room.project_type === 'music_video' ? '🎵 2m MV' : '🎬 30s Scene'}
-                    </Text>
-                  </View>
-                </View>
-                <Text style={styles.roomTitle}>{room.title}</Text>
-                <View style={styles.roomMetaRow}>
-                  {room.project_type === 'music_video' ? (
-                    <>
-                      <Music size={12} color={THEME.colors.textMuted} />
-                      <Text style={styles.roomMetaText}>
-                        {room.bpm} BPM • {room.musical_key}
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Film size={12} color={THEME.colors.textMuted} />
-                      <Text style={styles.roomMetaText}>
-                        3 Scenes • Lip-Sync
-                      </Text>
-                    </>
-                  )}
-                  <View style={styles.statusDot} />
-                  <Text style={[styles.roomMetaText, { color: '#F59E0B' }]}>
-                    {room.status === 'lobby' ? 'In Lobby' : 'In Progress'}
-                  </Text>
-                </View>
-              </View>
-
-              <ArrowRight size={18} color={THEME.colors.textMuted} />
+              <Share2 size={15} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={styles.actionBtnText}>Invite Friends</Text>
             </TouchableOpacity>
-          ))
-        )}
 
-        {/* Completed Films Gallery */}
-        <View style={[styles.sectionHeader, { marginTop: 24 }]}>
-          <View style={styles.sectionTitleRow}>
-            <Film size={18} color="#06B6D4" />
-            <Text style={styles.sectionTitle}>Premiere Vault (30s Films)</Text>
-          </View>
-          <Text style={styles.badgeCount}>{completedFilms.length}</Text>
-        </View>
-
-        {completedFilms.map((film) => (
-          <TouchableOpacity
-            key={film.id}
-            style={styles.filmVaultCard}
-            onPress={() => onOpenPremiere(film)}
-            activeOpacity={0.8}
-          >
-            <View style={styles.filmVaultThumb}>
-              <Play size={24} color="#FFF" fill="#FFF" />
-              <View style={styles.durationTag}>
-                <Text style={styles.durationTagText}>0:30</Text>
-              </View>
-            </View>
-
-            <View style={styles.filmVaultDetails}>
-              <Text style={styles.filmVaultTitle}>{film.title}</Text>
-              <Text style={styles.filmVaultGenre}>
-                {film.genre} • {film.bpm} BPM
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.actionBtnOutline]}
+              onPress={() => onOpenCreate(selectedMode)}
+              activeOpacity={0.8}
+            >
+              <Film size={15} color={THEME.colors.primaryLight} style={{ marginRight: 6 }} />
+              <Text style={[styles.actionBtnText, { color: THEME.colors.primaryLight }]}>
+                New Set
               </Text>
-              <Text style={styles.filmVaultAction}>Tap to watch master cut & credits →</Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-
+            </TouchableOpacity>
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -305,7 +243,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scrollContent: {
-    padding: 20,
+    padding: 12,
     paddingBottom: 40,
   },
   heroCard: {
@@ -314,7 +252,7 @@ const styles = StyleSheet.create({
     padding: 20,
     borderWidth: 1,
     borderColor: 'rgba(139, 92, 246, 0.35)',
-    marginBottom: 16,
+    marginBottom: 12,
     shadowColor: THEME.colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -410,47 +348,92 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  joinCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
+  dispatchCard: {
+    backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
-    padding: 14,
+    padding: 18,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    marginBottom: 20,
+    marginBottom: 24,
   },
-  joinTitle: {
+  dispatchBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: THEME.radius.full,
+    alignSelf: 'flex-start',
+    marginBottom: 10,
+    gap: 6,
+  },
+  dispatchBadgeText: {
+    color: '#F59E0B',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  dispatchTitle: {
+    color: '#FFF',
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  dispatchDesc: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 8,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 16,
   },
   joinInputRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
   },
   joinInput: {
     flex: 1,
-    backgroundColor: THEME.colors.surface,
-    height: 40,
-    borderRadius: THEME.radius.sm,
-    paddingHorizontal: 12,
-    color: '#FFF',
-    fontSize: 13,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    marginRight: 8,
+    paddingHorizontal: 14,
+    height: 44,
+    color: '#FFF',
+    fontSize: 13,
   },
   joinBtn: {
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: 16,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.colors.surfaceHighlight,
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: THEME.radius.sm,
-    borderWidth: 1,
-    borderColor: THEME.colors.primaryLight,
+    justifyContent: 'center',
   },
   joinBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  inviteButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    height: 40,
+  },
+  actionBtnOutline: {
+    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
+  },
+  actionBtnText: {
     color: '#FFF',
     fontSize: 13,
     fontWeight: '700',

@@ -1,0 +1,136 @@
+// MainTabNavigator: Sleek Cinema-styled Bottom Tab Bar (Home, Crew, Profile)
+import React from 'react';
+import { View, Text, StyleSheet, Platform } from 'react-native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { Home, Users, User } from 'lucide-react-native';
+import { HomeScreen } from '../screens/HomeScreen';
+import { CrewScreen } from '../screens/CrewScreen';
+import { ProfileScreen } from '../screens/ProfileScreen';
+import { StoryRoom, ProjectType } from '../types';
+import { THEME } from '../constants/theme';
+
+export type MainTabParamList = {
+  HomeTab: undefined;
+  CrewTab: undefined;
+  ProfileTab: undefined;
+};
+
+const Tab = createBottomTabNavigator<MainTabParamList>();
+
+interface MainTabNavigatorProps {
+  onOpenCreate: (mode?: ProjectType) => void;
+  onOpenRoom: (room: StoryRoom) => void;
+  onOpenPremiere: (room: StoryRoom) => void;
+  onOpenProfileModal?: () => void;
+}
+
+export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
+  onOpenCreate,
+  onOpenRoom,
+  onOpenPremiere,
+  onOpenProfileModal,
+}) => {
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarStyle: styles.tabBar,
+        tabBarActiveTintColor: THEME.colors.primaryLight,
+        tabBarInactiveTintColor: THEME.colors.textDim,
+        tabBarLabelStyle: styles.tabBarLabel,
+        tabBarItemStyle: styles.tabBarItem,
+      }}
+    >
+      <Tab.Screen
+        name="HomeTab"
+        options={{
+          tabBarLabel: 'Home',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Home size={22} color={color} strokeWidth={focused ? 2.5 : 2} />
+            </View>
+          ),
+        }}
+      >
+        {() => (
+          <HomeScreen
+            onOpenCreate={onOpenCreate}
+            onOpenRoom={onOpenRoom}
+            onOpenPremiere={onOpenPremiere}
+            onOpenProfile={onOpenProfileModal}
+          />
+        )}
+      </Tab.Screen>
+
+      <Tab.Screen
+        name="CrewTab"
+        options={{
+          tabBarLabel: 'Crew',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Users size={22} color={color} strokeWidth={focused ? 2.5 : 2} />
+            </View>
+          ),
+        }}
+      >
+        {() => (
+          <CrewScreen
+            onOpenRoom={onOpenRoom}
+            onOpenCreate={() => onOpenCreate('normal_scene')}
+          />
+        )}
+      </Tab.Screen>
+
+      <Tab.Screen
+        name="ProfileTab"
+        options={{
+          tabBarLabel: 'Profile',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <User size={22} color={color} strokeWidth={focused ? 2.5 : 2} />
+            </View>
+          ),
+        }}
+      >
+        {() => (
+          <ProfileScreen />
+        )}
+      </Tab.Screen>
+    </Tab.Navigator>
+  );
+};
+
+const styles = StyleSheet.create({
+  tabBar: {
+    backgroundColor: THEME.colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.border,
+    height: Platform.OS === 'ios' ? 76 : 56,
+    paddingTop: 3,
+    paddingBottom: Platform.OS === 'ios' ? 22 : 6,
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  tabBarItem: {
+    paddingVertical: 0,
+  },
+  tabBarLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 0,
+    letterSpacing: 0.3,
+  },
+  iconContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 38,
+    height: 26,
+    borderRadius: 13,
+  },
+  iconContainerActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+  },
+});
