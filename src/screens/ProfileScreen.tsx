@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   scrollContent: {
-    padding: 16,
+    padding: 12,
     paddingBottom: 32,
   },
   heroProfileCard: {

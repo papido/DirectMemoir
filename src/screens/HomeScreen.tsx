@@ -10,7 +10,7 @@ import {
   Share,
   Alert,
 } from 'react-native';
-import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare } from 'lucide-react-native';
+import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
@@ -36,6 +36,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
+  const [containerHeight, setContainerHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
 
   // Identify latest active room if user is already participating in one
   const activeRoom = userRooms.find((r) => r.status !== 'completed');
@@ -103,7 +105,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             style={styles.avatar}
           />
           <View>
-            <Text style={styles.greeting}>Director ⚙️</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.greeting}>Director 🎬</Text>
+            </View>
             <Text style={styles.username}>@{user?.username || 'Guest'}</Text>
           </View>
         </TouchableOpacity>
@@ -116,6 +120,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         showsVerticalScrollIndicator={false}
         bounces={false}
         overScrollMode="never"
+        onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
+        onContentSizeChange={(_w, h) => setContentHeight(h)}
+        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight}
       >
         {/* Create Room Hero Banner */}
         <View style={styles.heroCard}>
@@ -253,26 +260,24 @@ const styles = StyleSheet.create({
   userProfile: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    marginRight: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     backgroundColor: THEME.colors.surfaceHighlight,
     borderWidth: 1,
     borderColor: 'rgba(139, 92, 246, 0.4)',
   },
   greeting: {
-    color: THEME.colors.textDim,
-    fontSize: 11,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: '800',
   },
   username: {
-    color: '#FFF',
-    fontSize: 15,
-    fontWeight: '700',
+    color: THEME.colors.textMuted,
+    fontSize: 12,
   },
   scrollContent: {
     padding: 12,
@@ -289,7 +294,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
-    marginTop: 6
+    marginTop: 2
   },
   heroBadge: {
     flexDirection: 'row',
@@ -388,7 +393,7 @@ const styles = StyleSheet.create({
     paddingBottom: 22,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    marginTop: 8,
+    marginTop: 2,
     marginBottom: 24,
   },
   dispatchBadge: {
@@ -410,7 +415,7 @@ const styles = StyleSheet.create({
   },
   dispatchTitle: {
     color: '#FFF',
-    fontSize: 17,
+    fontSize: 20,
     fontWeight: '800',
     marginBottom: 6,
   },

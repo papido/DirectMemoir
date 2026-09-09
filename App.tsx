@@ -28,7 +28,7 @@ export type RootStackParamList = {
   Home: undefined;
   CreateRoom: { initialProjectType?: ProjectType } | undefined;
   Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
-  StoryRoom: { room: StoryRoom };
+  StoryRoom: { room: StoryRoom; originTab?: 'HomeTab' | 'CrewTab' };
   GenerationStudio: { room: StoryRoom };
   FilmPremiere: { room: StoryRoom };
   MusicGeneration: undefined;
@@ -123,13 +123,13 @@ export default function App() {
                 onOpenCreate={(mode) => {
                   navigation.navigate('CreateRoom', { initialProjectType: mode || 'normal_scene' });
                 }}
-                onOpenRoom={(room, directToStory) => {
+                onOpenRoom={(room, directToStory, originTab) => {
                   if (directToStory) {
-                    navigation.navigate('StoryRoom', { room });
+                    navigation.navigate('StoryRoom', { room, originTab });
                   } else if (room.status === 'completed') {
                     navigation.navigate('FilmPremiere', { room });
                   } else if (room.status === 'in_progress') {
-                    navigation.navigate('StoryRoom', { room });
+                    navigation.navigate('StoryRoom', { room, originTab });
                   } else if (room.status === 'generating_media') {
                     navigation.navigate('GenerationStudio', { room });
                   } else {
@@ -181,7 +181,15 @@ export default function App() {
             {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'StoryRoom'>) => (
               <StoryRoomScreen
                 room={route.params.room}
-                onBack={() => navigation.navigate('MainTabs')}
+                onBack={() => {
+                  if (navigation.canGoBack()) {
+                    navigation.goBack();
+                  } else if (route.params.originTab) {
+                    navigation.navigate('MainTabs', { screen: route.params.originTab } as any);
+                  } else {
+                    navigation.navigate('MainTabs');
+                  }
+                }}
                 onGenerationStarted={() => {
                   navigation.replace('GenerationStudio', { room: route.params.room });
                 }}

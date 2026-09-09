@@ -19,7 +19,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 interface MainTabNavigatorProps {
   onOpenCreate: (mode?: ProjectType) => void;
-  onOpenRoom: (room: StoryRoom, directToStory?: boolean) => void;
+  onOpenRoom: (room: StoryRoom, directToStory?: boolean, originTab?: 'HomeTab' | 'CrewTab') => void;
   onOpenPremiere: (room: StoryRoom) => void;
   onOpenProfileModal?: () => void;
 }
@@ -105,7 +105,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
-    height: Platform.OS === 'ios' ? 76 : 56,
+    height: Platform.OS === 'ios' ? 80 : 60,
     paddingTop: 3,
     paddingBottom: Platform.OS === 'ios' ? 22 : 6,
     elevation: 12,

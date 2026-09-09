@@ -42,7 +42,7 @@ import { GENRES } from '../constants/music';
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 
 interface CrewScreenProps {
-  onOpenRoom: (room: StoryRoom, directToStory?: boolean) => void;
+  onOpenRoom: (room: StoryRoom, directToStory?: boolean, originTab?: 'HomeTab' | 'CrewTab') => void;
   onOpenCreate: () => void;
 }
 
@@ -218,8 +218,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
       }
     }
 
-    // Direct user straight into the StoryRoom directing screen (bypassing lobby)
-    onOpenRoom(updatedRoom, true);
+    // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
+    onOpenRoom(updatedRoom, true, 'CrewTab');
   };
 
   // Create room with Admin as only member
@@ -346,9 +346,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
           </View>
         ) : (
           <View style={styles.roomDetailWorkspace}>
-            {/* Top: Members Row */}
-            <View style={styles.membersSectionCard}>
-              <View style={styles.membersHeaderRow}>
+            {/* Unified Big Card: Crew Members & Video Generation */}
+            <View style={styles.unifiedWorkspaceCard}>
+              {/* Top Section: Crew Members */}
+              <View style={styles.membersSectionHeader}>
                 <View style={styles.membersHeaderLeft}>
                   <Users size={16} color={THEME.colors.primaryLight} />
                   <Text style={styles.membersSectionTitle}>Crew Members</Text>
@@ -420,303 +421,270 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
                   <Text style={styles.inviteDashedText}>Invite</Text>
                 </TouchableOpacity>
               </ScrollView>
-            </View>
 
-            {/* Content: Video Generation by Members */}
-            <View style={styles.videoGenSection}>
-              <View style={styles.videoGenSectionHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Sparkles size={16} color="#8B5CF6" />
-                  <Text style={styles.videoGenTitle}>Member Video Generation</Text>
+              {/* Divider between Crew Members and Member Video Generation */}
+              <View style={styles.workspaceCardDivider} />
+
+              {/* Bottom Section: Video Generation by Members */}
+              <View style={styles.videoGenSection}>
+                <View style={styles.videoGenSectionHeader}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Sparkles size={16} color="#8B5CF6" />
+                    <Text style={styles.videoGenTitle}>Members Video Generation</Text>
+                  </View>
                 </View>
-                <Text style={styles.videoGenSub}>
-                  {turns.length} / {selectedRoom.project_type === 'music_video' ? '12' : '3'} Scenes
-                </Text>
-              </View>
 
-              {/* Master Video Preview if Finished */}
-              {(selectedRoom.final_video_url || selectedRoom.master_video_url) ? (
-                <View style={styles.masterVideoCard}>
-                  <View style={styles.masterVideoHeader}>
-                    <View style={styles.completedBadge}>
-                      <CheckCircle size={14} color="#10B981" />
-                      <Text style={styles.completedBadgeText}>MASTER FILM COMPLETED</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.watchPremiereBtn}
-                      onPress={() => onOpenRoom(selectedRoom)}
-                      activeOpacity={0.8}
-                    >
-                      <Play size={12} color="#FFF" fill="#FFF" />
-                      <Text style={styles.watchPremiereBtnText}>Premiere Screening</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.masterVideoDesc}>
-                    All scenes have been generated and edited together by the film crew!
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* Generated Scene Turns by Members */}
-              {turns.length === 0 ? (
-                <View style={styles.noScenesCard}>
-                  {/* Top Badge */}
-                  <View style={styles.directSceneBadgeRow}>
-                    <View style={styles.directSceneBadge}>
-                      <Sparkles size={13} color="#F59E0B" />
-                      <Text style={styles.directSceneBadgeText}>DIRECT FIRST SCENE</Text>
-                    </View>
-                    <View style={styles.sceneCounterPill}>
-                      <Text style={styles.sceneCounterPillText}>Scene 1 Set</Text>
-                    </View>
-                  </View>
-
-                  <Text style={styles.noScenesTitle}>Choose Production Format</Text>
-                  <Text style={styles.noScenesDesc}>
-                    Select your production format to start directing Scene 1 with your crew:
-                  </Text>
-
-                  {/* Mode Choices: Normal Scene (30s) vs Music Video (2m) */}
-                  <View style={styles.directChoiceRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.directChoiceTab,
-                        directMode === 'normal_scene' && styles.directChoiceTabActive,
-                      ]}
-                      onPress={() => setDirectMode('normal_scene')}
-                      activeOpacity={0.8}
-                    >
-                      <View
-                        style={[
-                          styles.directChoiceIconBox,
-                          directMode === 'normal_scene' && styles.directChoiceIconBoxActive,
-                        ]}
+                {/* Master Video Preview if Finished */}
+                {(selectedRoom.final_video_url || selectedRoom.master_video_url) ? (
+                  <View style={styles.masterVideoCard}>
+                    <View style={styles.masterVideoHeader}>
+                      <View style={styles.completedBadge}>
+                        <CheckCircle size={14} color="#10B981" />
+                        <Text style={styles.completedBadgeText}>MASTER FILM COMPLETED</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.watchPremiereBtn}
+                        onPress={() => onOpenRoom(selectedRoom)}
+                        activeOpacity={0.8}
                       >
-                        <Film
-                          size={18}
-                          color={directMode === 'normal_scene' ? '#22D3EE' : THEME.colors.textDim}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text
-                            style={[
-                              styles.directChoiceTitle,
-                              directMode === 'normal_scene' && styles.directChoiceTitleActive,
-                            ]}
-                          >
-                            Normal Scene
-                          </Text>
-                          <View style={styles.durationChipCyan}>
-                            <Text style={styles.durationChipTextCyan}>30s</Text>
-                          </View>
-                        </View>
-                        <Text style={styles.directChoiceSubtitle}>
-                          3 scenes • 2 shots • Live voice dialogue & lip-sync
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.directChoiceTab,
-                        directMode === 'music_video' && styles.directChoiceTabActivePink,
-                      ]}
-                      onPress={() => setDirectMode('music_video')}
-                      activeOpacity={0.8}
-                    >
-                      <View
-                        style={[
-                          styles.directChoiceIconBox,
-                          directMode === 'music_video' && styles.directChoiceIconBoxActivePink,
-                        ]}
-                      >
-                        <Music
-                          size={18}
-                          color={directMode === 'music_video' ? '#F472B6' : THEME.colors.textDim}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text
-                            style={[
-                              styles.directChoiceTitle,
-                              directMode === 'music_video' && styles.directChoiceTitleActivePink,
-                            ]}
-                          >
-                            Music Video
-                          </Text>
-                          <View style={styles.durationChipPink}>
-                            <Text style={styles.durationChipTextPink}>2m</Text>
-                          </View>
-                        </View>
-                        <Text style={styles.directChoiceSubtitle}>
-                          12 scenes • AI soundtrack & lyrics • Visual continuity
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Musical Genre Options if Music Video is selected */}
-                  {directMode === 'music_video' && (
-                    <View style={styles.directGenreSection}>
-                      <Text style={styles.directGenreLabel}>Soundtrack Genre:</Text>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.directGenreScroll}
-                      >
-                        {GENRES.map((g) => {
-                          const isSelected = directGenre === g.name;
-                          return (
-                            <TouchableOpacity
-                              key={g.id}
-                              style={[styles.directGenreChip, isSelected && styles.directGenreChipSelected]}
-                              onPress={() => setDirectGenre(g.name)}
-                              activeOpacity={0.8}
-                            >
-                              <Text
-                                style={[
-                                  styles.directGenreChipText,
-                                  isSelected && styles.directGenreChipTextSelected,
-                                ]}
-                              >
-                                {g.name}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </ScrollView>
+                        <Play size={12} color="#FFF" fill="#FFF" />
+                        <Text style={styles.watchPremiereBtnText}>Premiere Screening</Text>
+                      </TouchableOpacity>
                     </View>
-                  )}
-
-                  {/* Combined Action Button: Direct First Scene + Start Normal Scene or Start Music Video */}
-                  <TouchableOpacity
-                    style={[
-                      styles.directFirstSceneBtn,
-                      directMode === 'music_video'
-                        ? styles.directFirstSceneBtnPink
-                        : styles.directFirstSceneBtnCyan,
-                    ]}
-                    onPress={handleDirectFirstScene}
-                    activeOpacity={0.8}
-                  >
-                    <Sparkles size={16} color="#FFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.directFirstSceneBtnText}>
-                      {directMode === 'normal_scene'
-                        ? 'Direct First Scene (Start 30s Normal Scene)'
-                        : 'Direct First Scene (Start 2m Music Video)'}
+                    <Text style={styles.masterVideoDesc}>
+                      All scenes have been generated and edited together by the film crew!
                     </Text>
-                    <ArrowRight size={16} color="#FFF" style={{ marginLeft: 6 }} />
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.turnsList}>
-                  {turns.map((turn, index) => {
-                    const hasClipVideo = Boolean(turn.clip_video_url);
-                    const thumbUrl = turn.last_frame_url;
-                    const isVoiceAttached = Boolean(turn.shot_1_audio_url || turn.shot_2_audio_url);
+                  </View>
+                ) : null}
 
-                    return (
-                      <View key={turn.id || index} style={styles.sceneTurnCard}>
-                        <View style={styles.sceneTurnHeader}>
-                          <View style={styles.sceneTurnLeft}>
-                            <View style={styles.sceneNumberBadge}>
-                              <Text style={styles.sceneNumberText}>SCENE {index + 1}</Text>
-                            </View>
-                            <Text style={styles.sceneAuthorText}>
-                              By @{turn.author_profile?.username || 'Crew Member'}
+                {/* Generated Scene Turns by Members */}
+                {turns.length === 0 ? (
+                  <View style={styles.noScenesCard}>
+                    {/* Top Badge */}
+                    <View style={styles.directSceneBadgeRow}>
+                      <View style={styles.directSceneBadge}>
+                        <Sparkles size={13} color="#F59E0B" />
+                        <Text style={styles.directSceneBadgeText}>DIRECT FIRST SCENE</Text>
+                      </View>
+                      <View style={styles.sceneCounterPill}>
+                        <Text style={styles.sceneCounterPillText}>Scene 1 Set</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.noScenesTitle}>Choose Production Format</Text>
+                    <Text style={styles.noScenesDesc}>
+                      Select your production format to start directing Scene 1 with your crew:
+                    </Text>
+
+                    {/* Mode Choices: Normal Scene (30s) vs Music Video (2m) */}
+                    <View style={styles.directChoiceRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.directChoiceTab,
+                          directMode === 'normal_scene' && styles.directChoiceTabActive,
+                        ]}
+                        onPress={() => setDirectMode('normal_scene')}
+                        activeOpacity={0.8}
+                      >
+                        <View
+                          style={[
+                            styles.directChoiceIconBox,
+                            directMode === 'normal_scene' && styles.directChoiceIconBoxActive,
+                          ]}
+                        >
+                          <Film
+                            size={18}
+                            color={directMode === 'normal_scene' ? '#22D3EE' : THEME.colors.textDim}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text
+                              style={[
+                                styles.directChoiceTitle,
+                                directMode === 'normal_scene' && styles.directChoiceTitleActive,
+                              ]}
+                            >
+                              Normal Scene
                             </Text>
+                            <View style={styles.durationChipCyan}>
+                              <Text style={styles.durationChipTextCyan}>30s</Text>
+                            </View>
+                          </View>
+                          <Text style={styles.directChoiceSubtitle}>
+                            3 scenes • 2 shots • Live voice dialogue & lip-sync
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.directChoiceTab,
+                          directMode === 'music_video' && styles.directChoiceTabActivePink,
+                        ]}
+                        onPress={() => setDirectMode('music_video')}
+                        activeOpacity={0.8}
+                      >
+                        <View
+                          style={[
+                            styles.directChoiceIconBox,
+                            directMode === 'music_video' && styles.directChoiceIconBoxActivePink,
+                          ]}
+                        >
+                          <Music
+                            size={18}
+                            color={directMode === 'music_video' ? '#F472B6' : THEME.colors.textDim}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text
+                              style={[
+                                styles.directChoiceTitle,
+                                directMode === 'music_video' && styles.directChoiceTitleActivePink,
+                              ]}
+                            >
+                              Music Video
+                            </Text>
+                            <View style={styles.durationChipPink}>
+                              <Text style={styles.durationChipTextPink}>2m</Text>
+                            </View>
+                          </View>
+                          <Text style={styles.directChoiceSubtitle}>
+                            12 scenes • AI soundtrack & lyrics • Visual continuity
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Combined Action Button: Direct First Scene + Start Normal Scene or Start Music Video */}
+                    <TouchableOpacity
+                      style={[
+                        styles.directFirstSceneBtn,
+                        directMode === 'music_video'
+                          ? styles.directFirstSceneBtnPink
+                          : styles.directFirstSceneBtnCyan,
+                      ]}
+                      onPress={handleDirectFirstScene}
+                      activeOpacity={0.8}
+                    >
+                      <Sparkles size={17} color="#FFF" />
+                      <Text style={styles.directFirstSceneBtnText} numberOfLines={2}>
+                        {directMode === 'normal_scene'
+                          ? 'Direct First Scene\n(Start 30s Normal Scene)'
+                          : 'Direct First Scene\n(Start 2m Music Video)'}
+                      </Text>
+                      <ArrowRight size={17} color="#FFF" />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={styles.turnsList}>
+                    {turns.map((turn, index) => {
+                      const hasClipVideo = Boolean(turn.clip_video_url);
+                      const thumbUrl = turn.last_frame_url;
+                      const isVoiceAttached = Boolean(turn.shot_1_audio_url || turn.shot_2_audio_url);
+
+                      return (
+                        <View key={turn.id || index} style={styles.sceneTurnCard}>
+                          <View style={styles.sceneTurnHeader}>
+                            <View style={styles.sceneTurnLeft}>
+                              <View style={styles.sceneNumberBadge}>
+                                <Text style={styles.sceneNumberText}>SCENE {index + 1}</Text>
+                              </View>
+                              <Text style={styles.sceneAuthorText}>
+                                By @{turn.author_profile?.username || 'Crew Member'}
+                              </Text>
+                            </View>
+
+                            {hasClipVideo ? (
+                              <TouchableOpacity
+                                style={styles.playClipBtn}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                  const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
+                                  setPreviewVideoUrl(turn.clip_video_url || null);
+                                  setPreviewAudioUrl(audio);
+                                  setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
+                                }}
+                              >
+                                <Play size={11} color="#FFF" fill="#FFF" />
+                                <Text style={styles.playClipBtnText}>Watch (10s)</Text>
+                              </TouchableOpacity>
+                            ) : (
+                              <View style={styles.generatingClipBadge}>
+                                <ActivityIndicator size="small" color="#F59E0B" />
+                                <Text style={styles.generatingClipText}>Rendering Video</Text>
+                              </View>
+                            )}
                           </View>
 
-                          {hasClipVideo ? (
-                            <TouchableOpacity
-                              style={styles.playClipBtn}
-                              activeOpacity={0.8}
-                              onPress={() => {
-                                const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
-                                setPreviewVideoUrl(turn.clip_video_url || null);
-                                setPreviewAudioUrl(audio);
-                                setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
-                              }}
-                            >
-                              <Play size={11} color="#FFF" fill="#FFF" />
-                              <Text style={styles.playClipBtnText}>Watch (10s)</Text>
-                            </TouchableOpacity>
-                          ) : (
-                            <View style={styles.generatingClipBadge}>
-                              <ActivityIndicator size="small" color="#F59E0B" />
-                              <Text style={styles.generatingClipText}>Rendering Video</Text>
+                          {/* Dialogue / Voice Highlights */}
+                          {isVoiceAttached && (
+                            <View style={styles.voiceAttachedTag}>
+                              <Volume2 size={12} color="#10B981" />
+                              <Text style={styles.voiceAttachedTagText}>
+                                Actor Reference Voice Attached
+                              </Text>
                             </View>
                           )}
-                        </View>
 
-                        {/* Dialogue / Voice Highlights */}
-                        {isVoiceAttached && (
-                          <View style={styles.voiceAttachedTag}>
-                            <Volume2 size={12} color="#10B981" />
-                            <Text style={styles.voiceAttachedTagText}>
-                              Actor Reference Voice Attached
-                            </Text>
-                          </View>
-                        )}
+                          <Text style={styles.sceneScriptText} numberOfLines={3}>
+                            {turn.scene_text}
+                          </Text>
 
-                        <Text style={styles.sceneScriptText} numberOfLines={3}>
-                          {turn.scene_text}
-                        </Text>
-
-                        {/* Video Thumbnail if available */}
-                        {thumbUrl && (
-                          <TouchableOpacity
-                            style={styles.thumbWrap}
-                            activeOpacity={0.9}
-                            onPress={() => {
-                              if (turn.clip_video_url) {
-                                const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
-                                setPreviewVideoUrl(turn.clip_video_url);
-                                setPreviewAudioUrl(audio);
-                                setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
-                              }
-                            }}
-                          >
-                            <Image source={{ uri: thumbUrl }} style={styles.thumbImg} />
-                            <View style={styles.thumbOverlay}>
-                              <View style={styles.thumbPlayCircle}>
-                                <Play size={14} color="#FFF" fill="#FFF" />
+                          {/* Video Thumbnail if available */}
+                          {thumbUrl && (
+                            <TouchableOpacity
+                              style={styles.thumbWrap}
+                              activeOpacity={0.9}
+                              onPress={() => {
+                                if (turn.clip_video_url) {
+                                  const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
+                                  setPreviewVideoUrl(turn.clip_video_url);
+                                  setPreviewAudioUrl(audio);
+                                  setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
+                                }
+                              }}
+                            >
+                              <Image source={{ uri: thumbUrl }} style={styles.thumbImg} />
+                              <View style={styles.thumbOverlay}>
+                                <View style={styles.thumbPlayCircle}>
+                                  <Play size={14} color="#FFF" fill="#FFF" />
+                                </View>
+                                <Text style={styles.thumbText}>Play 10s Scene Video</Text>
                               </View>
-                              <Text style={styles.thumbText}>Play 10s Scene Video</Text>
-                            </View>
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    );
-                  })}
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      );
+                    })}
 
-                  {/* Continue Next Scene Prompt Card */}
-                  {turns.length < (selectedRoom.project_type === 'music_video' ? 12 : 3) && (
-                    <TouchableOpacity
-                      style={styles.nextTurnCard}
-                      onPress={() => onOpenRoom(selectedRoom)}
-                      activeOpacity={0.8}
-                    >
-                      <View style={styles.nextTurnIcon}>
-                        <Plus size={18} color="#8B5CF6" />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.nextTurnTitle}>
-                          Direct Scene {turns.length + 1}
-                        </Text>
-                        <Text style={styles.nextTurnDesc}>
-                          {selectedRoom.project_type === 'music_video'
-                            ? 'Continue the 2-minute song story with the next 10-second scene.'
-                            : 'Write character dialogue, record actor voice, and direct 2 shots.'}
-                        </Text>
-                      </View>
-                      <ArrowRight size={16} color={THEME.colors.primaryLight} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
+                    {/* Continue Next Scene Prompt Card */}
+                    {turns.length < (selectedRoom.project_type === 'music_video' ? 12 : 3) && (
+                      <TouchableOpacity
+                        style={styles.nextTurnCard}
+                        onPress={() => onOpenRoom(selectedRoom, false, 'CrewTab')}
+                        activeOpacity={0.8}
+                      >
+                        <View style={styles.nextTurnIcon}>
+                          <Plus size={18} color="#8B5CF6" />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.nextTurnTitle}>
+                            Direct Scene {turns.length + 1}
+                          </Text>
+                          <Text style={styles.nextTurnDesc}>
+                            {selectedRoom.project_type === 'music_video'
+                              ? 'Continue the 2-minute song story with the next 10-second scene.'
+                              : 'Write character dialogue, record actor voice, and direct 2 shots.'}
+                          </Text>
+                        </View>
+                        <ArrowRight size={16} color={THEME.colors.primaryLight} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
             </View>
           </View>
         )}
@@ -827,9 +795,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 48,
-    paddingBottom: 10,
+    paddingHorizontal: 20,
+    paddingTop: 54,
+    paddingBottom: 16,
     backgroundColor: THEME.colors.surface,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
@@ -837,12 +805,12 @@ const styles = StyleSheet.create({
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   crewIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     backgroundColor: 'rgba(139, 92, 246, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -851,12 +819,12 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     color: '#FFF',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '800',
   },
   headerSubtitle: {
     color: THEME.colors.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   scrollContent: {
     paddingBottom: 24,
@@ -864,7 +832,7 @@ const styles = StyleSheet.create({
 
   /* Horizontal Crew Rooms Bar */
   crewBarSection: {
-    paddingTop: 10,
+    paddingTop: 8,
     paddingBottom: 10,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
@@ -874,26 +842,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 10,
+    paddingLeft: 24,
+    paddingRight: 12,
+    marginBottom: 8,
   },
   crewBarTitle: {
     color: '#8B5CF6',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
   crewBarSubtitle: {
     color: THEME.colors.textDim,
-    fontSize: 11,
+    fontSize: 12,
   },
   horizontalRoomsList: {
-    paddingHorizontal: 16,
+    paddingLeft: 24,
+    paddingRight: 12,
     gap: 8,
   },
   addRoomCard: {
-    width: 45,
-    height: 45,
+    width: 40,
+    height: 40,
     borderRadius: THEME.radius.md,
     backgroundColor: 'rgba(139, 92, 246, 0.08)',
     borderWidth: 1.5,
@@ -917,15 +887,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   roomChipCard: {
-    minWidth: 80,
+    minWidth: 60,
     maxWidth: 140,
-    height: 45,
+    height: 40,
     borderRadius: THEME.radius.md,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
@@ -946,15 +916,14 @@ const styles = StyleSheet.create({
   },
   roomChipTitle: {
     color: '#FFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     textAlign: 'center',
-    lineHeight: 18,
   },
 
   /* Empty State */
   emptyStateCard: {
-    margin: 16,
+    margin: 12,
     padding: 18,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
@@ -970,9 +939,9 @@ const styles = StyleSheet.create({
   },
   emptyStateDesc: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
+    fontSize: 13,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 18,
     marginBottom: 12,
   },
   emptyStartBtn: {
@@ -985,15 +954,40 @@ const styles = StyleSheet.create({
   },
   emptyStartBtnText: {
     color: '#FFF',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
 
   /* Selected Room Detail Workspace */
   roomDetailWorkspace: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingTop: 10,
-    gap: 10,
+    paddingBottom: 16,
+  },
+
+  /* Big Unified Card (Crew Members + Member Video Generation) */
+  unifiedWorkspaceCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  workspaceCardDivider: {
+    height: 1,
+    backgroundColor: THEME.colors.border,
+    marginHorizontal: -4,
+    marginTop: 6,
+    marginBottom: 8,
+    opacity: 0.75,
+  },
+  membersSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
   },
 
   /* Members Section */
@@ -1008,7 +1002,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   membersHeaderLeft: {
     flexDirection: 'row',
@@ -1017,8 +1011,8 @@ const styles = StyleSheet.create({
   },
   membersSectionTitle: {
     color: '#FFF',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
   },
   memberCountBadge: {
     backgroundColor: 'rgba(139, 92, 246, 0.2)',
@@ -1049,6 +1043,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    paddingVertical: 2,
   },
   memberAvatarCol: {
     alignItems: 'center',
@@ -1060,14 +1055,14 @@ const styles = StyleSheet.create({
     borderColor: '#8B5CF6',
     borderRadius: 24,
     padding: 2,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   avatarBorderWrapperMuted: {
     borderWidth: 1.5,
     borderColor: THEME.colors.border,
     borderRadius: 24,
     padding: 2,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   memberAvatarImg: {
     width: 40,
@@ -1095,7 +1090,7 @@ const styles = StyleSheet.create({
   memberRoleTag: {
     color: THEME.colors.textMuted,
     fontSize: 9,
-    marginTop: 2,
+    marginTop: 1,
   },
   inviteDashedCard: {
     alignItems: 'center',
@@ -1110,7 +1105,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   inviteDashedText: {
     color: THEME.colors.primaryLight,
@@ -1166,7 +1161,7 @@ const styles = StyleSheet.create({
   },
   roomDetailTitle: {
     color: '#FFF',
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '800',
   },
   enterStudioBtn: {
@@ -1197,10 +1192,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 4
   },
   videoGenTitle: {
     color: '#FFF',
-    fontSize: 14,
+    fontSize: 20,
     fontWeight: '700',
   },
   videoGenSub: {
@@ -1250,17 +1246,13 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   noScenesCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.md,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.25)',
     gap: 8,
   },
   directSceneBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 4,
   },
   directSceneBadge: {
     flexDirection: 'row',
@@ -1292,14 +1284,14 @@ const styles = StyleSheet.create({
   },
   noScenesTitle: {
     color: '#FFF',
-    fontSize: 15,
+    fontSize: 18,
     fontWeight: '800',
-    marginTop: 1,
   },
   noScenesDesc: {
     color: THEME.colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 13,
+    lineHeight: 17,
+    marginBottom: 6,
   },
   directChoiceRow: {
     gap: 6,
@@ -1338,7 +1330,7 @@ const styles = StyleSheet.create({
   },
   directChoiceTitle: {
     color: THEME.colors.textMuted,
-    fontSize: 13,
+    fontSize: 16,
     fontWeight: '700',
   },
   directChoiceTitleActive: {
@@ -1370,9 +1362,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   directChoiceSubtitle: {
-    color: THEME.colors.textDim,
-    fontSize: 10,
-    marginTop: 1,
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    marginTop: 5,
   },
   directGenreSection: {
     marginTop: 1,
@@ -1380,7 +1372,7 @@ const styles = StyleSheet.create({
   },
   directGenreLabel: {
     color: THEME.colors.textMuted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
@@ -1402,11 +1394,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(236, 72, 153, 0.2)',
     borderColor: '#EC4899',
   },
-  directGenreChipText: {
-    color: THEME.colors.textDim,
-    fontSize: 10,
-    fontWeight: '600',
-  },
   directGenreChipTextSelected: {
     color: '#F472B6',
     fontWeight: '700',
@@ -1414,11 +1401,13 @@ const styles = StyleSheet.create({
   directFirstSceneBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    minHeight: 52,
     borderRadius: THEME.radius.md,
-    marginTop: 2,
+    marginTop: 6,
+    marginBottom: 2,
   },
   directFirstSceneBtnCyan: {
     backgroundColor: '#0891B2',
@@ -1428,9 +1417,12 @@ const styles = StyleSheet.create({
   },
   directFirstSceneBtnText: {
     color: '#FFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     textAlign: 'center',
+    flex: 1,
+    marginHorizontal: 8,
+    lineHeight: 19,
   },
   turnsList: {
     gap: 8,
@@ -1571,7 +1563,7 @@ const styles = StyleSheet.create({
   },
   nextTurnTitle: {
     color: '#FFF',
-    fontSize: 12,
+    fontSize: 18,
     fontWeight: '700',
     marginBottom: 1,
   },
@@ -1617,7 +1609,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     color: '#FFF',
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
   },
   modalCloseBtn: {
@@ -1631,7 +1623,7 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     marginBottom: 6,
   },
@@ -1669,7 +1661,7 @@ const styles = StyleSheet.create({
   },
   modeOptionTitle: {
     color: '#FFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   modeOptionDesc: {
