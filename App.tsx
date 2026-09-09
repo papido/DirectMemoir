@@ -27,7 +27,7 @@ export type RootStackParamList = {
   MainTabs: undefined;
   Home: undefined;
   CreateRoom: { initialProjectType?: ProjectType } | undefined;
-  Lobby: { room: StoryRoom };
+  Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
   StoryRoom: { room: StoryRoom };
   GenerationStudio: { room: StoryRoom };
   FilmPremiere: { room: StoryRoom };
@@ -51,11 +51,19 @@ export default function App() {
       const parsed = Linking.parse(event.url);
       if (parsed.path && parsed.path.startsWith('room/')) {
         const roomId = parsed.path.replace('room/', '');
+        
+        // If user is not yet logged in or guest initialized, create guest profile so they can enter room
+        let currentUser = useAuthStore.getState().user;
+        if (!currentUser) {
+          await useAuthStore.getState().signInAsGuest();
+          currentUser = useAuthStore.getState().user;
+        }
+
         const ok = await joinRoomById(roomId);
         if (ok) {
           const room = useRoomStore.getState().activeRoom;
           if (room && navigationRef.current) {
-            navigationRef.current.navigate('Lobby', { room });
+            navigationRef.current.navigate('Lobby', { room, openCheckInOnLoad: true });
           }
         }
       }
@@ -68,6 +76,13 @@ export default function App() {
     const sub = Linking.addEventListener('url', handleDeepLink);
     return () => sub.remove();
   }, []);
+
+  // Whenever an authenticated or guest user is present, load their groups/rooms from database
+  useEffect(() => {
+    if (user?.id) {
+      useRoomStore.getState().fetchUserRooms();
+    }
+  }, [user?.id]);
 
   // Show loading indicator during initial auth check
   if (authLoading) {
@@ -108,8 +123,10 @@ export default function App() {
                 onOpenCreate={(mode) => {
                   navigation.navigate('CreateRoom', { initialProjectType: mode || 'normal_scene' });
                 }}
-                onOpenRoom={(room) => {
-                  if (room.status === 'completed') {
+                onOpenRoom={(room, directToStory) => {
+                  if (directToStory) {
+                    navigation.navigate('StoryRoom', { room });
+                  } else if (room.status === 'completed') {
                     navigation.navigate('FilmPremiere', { room });
                   } else if (room.status === 'in_progress') {
                     navigation.navigate('StoryRoom', { room });
@@ -148,6 +165,7 @@ export default function App() {
             {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'Lobby'>) => (
               <LobbyScreen
                 room={route.params.room}
+                openCheckInOnLoad={route.params.openCheckInOnLoad}
                 onBack={() => {
                   resetActiveRoom();
                   navigation.navigate('MainTabs');

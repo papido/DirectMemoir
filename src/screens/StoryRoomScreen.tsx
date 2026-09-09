@@ -22,6 +22,7 @@ import {
   Clock,
   CheckCircle,
   Film,
+  Music,
   Edit3,
   UserCheck,
   RefreshCw,
@@ -49,8 +50,9 @@ import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { supabase, uploadReferenceImage, uploadVoiceAudio } from '../services/supabase';
-import { StoryRoom, StoryTurn } from '../types';
+import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
+import { ScenePreviewModal } from '../components/ScenePreviewModal';
 
 interface StoryRoomScreenProps {
   room: StoryRoom;
@@ -64,8 +66,15 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onGenerationStarted,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const { turns, submitTurn, isLoading } = useRoomStore();
+  const { turns, submitTurn, updateRoom, isLoading } = useRoomStore();
   const [sceneText, setSceneText] = useState('');
+  const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
+    room.project_type || 'normal_scene'
+  );
+  const [currentGenre, setCurrentGenre] = useState<string>(
+    room.genre || '80s Synthwave'
+  );
+
   const [charA, setCharA] = useState<string | null>(
     room.character_a_url || (room.reference_images && room.reference_images[0]) || null
   );
@@ -99,16 +108,35 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
 
-  const maxTurns = (room.project_type === 'music_video' || room.duration_mode === '2m') ? 12 : 3;
+  const isMusicVideo = currentProjectType === 'music_video';
+  const maxTurns = (isMusicVideo || room.duration_mode === '2m') ? 12 : 3;
   const currentTurnIndex = turns.length + 1; // 1 to maxTurns
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
   const lastVideoScreenshot = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
 
-  // Clean up audio recording if component unmounts
+  // Toggle production format when directing Scene 1
+  const handleToggleProjectType = async (newType: ProjectType) => {
+    if (turns.length > 0) return;
+    setCurrentProjectType(newType);
+    try {
+      await updateRoom(room.id, {
+        project_type: newType,
+        duration_mode: newType === 'music_video' ? '2m' : '30s',
+      });
+    } catch (err) {
+      console.warn('Failed to update room project type:', err);
+    }
+  };
+
+  // Clean up audio recording if component unmounts (safe from iOS gesture pop)
   React.useEffect(() => {
     return () => {
-      if (audioRecorder.isRecording) {
-        audioRecorder.stop().catch(() => {});
+      try {
+        if (audioRecorder && typeof audioRecorder.stop === 'function') {
+          audioRecorder.stop().catch(() => {});
+        }
+      } catch (_e) {
+        // Native shared object may already be deallocated during navigation gesture pop
       }
     };
   }, []);
@@ -358,7 +386,7 @@ Sound: ${s2Sound}`;
           </Text>
           <Text style={styles.headerSub}>
             Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns}
-            {room.project_type === 'music_video' ? ` • ${room.genre}` : ''}
+            {isMusicVideo ? ` • ${currentGenre}` : ' • 30s Scene'}
           </Text>
         </View>
         <CreditBadge />
@@ -371,6 +399,61 @@ Sound: ${s2Sound}`;
         onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
       >
+        {/* Direct First Scene: Production Format Bar (Scene 1) */}
+        {turns.length === 0 && (
+          <View style={styles.firstSceneFormatCard}>
+            <View style={styles.firstSceneFormatHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={14} color="#F59E0B" />
+                <Text style={styles.firstSceneFormatBadge}>DIRECT FIRST SCENE</Text>
+              </View>
+              <Text style={styles.firstSceneFormatSub}>
+                {isMusicVideo ? '🎵 2m Music Video Set' : '🎬 30s Normal Scene Set'}
+              </Text>
+            </View>
+
+            <View style={styles.firstSceneToggleRow}>
+              <TouchableOpacity
+                style={[
+                  styles.firstSceneToggleBtn,
+                  !isMusicVideo && styles.firstSceneToggleBtnActiveCyan,
+                ]}
+                onPress={() => handleToggleProjectType('normal_scene')}
+                activeOpacity={0.8}
+              >
+                <Film size={14} color={!isMusicVideo ? '#22D3EE' : THEME.colors.textDim} />
+                <Text
+                  style={[
+                    styles.firstSceneToggleBtnText,
+                    !isMusicVideo && styles.firstSceneToggleBtnTextActiveCyan,
+                  ]}
+                >
+                  Normal Scene (30s • 3 Scenes)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.firstSceneToggleBtn,
+                  isMusicVideo && styles.firstSceneToggleBtnActivePink,
+                ]}
+                onPress={() => handleToggleProjectType('music_video')}
+                activeOpacity={0.8}
+              >
+                <Music size={14} color={isMusicVideo ? '#F472B6' : THEME.colors.textDim} />
+                <Text
+                  style={[
+                    styles.firstSceneToggleBtnText,
+                    isMusicVideo && styles.firstSceneToggleBtnTextActivePink,
+                  ]}
+                >
+                  Music Video (2m • 12 Scenes)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
           {Array.from({ length: Math.min(12, maxTurns) }).map((_, idx) => {
@@ -503,7 +586,7 @@ Sound: ${s2Sound}`;
         </View>
 
         {/* 10-Second Audio Segment Context Banner (Music Video Only) */}
-        {room.project_type === 'music_video' && (
+        {isMusicVideo && (
           <View style={styles.segmentBanner}>
             <Scissors size={14} color="#06B6D4" />
             <Text style={styles.segmentBannerText}>
@@ -524,10 +607,10 @@ Sound: ${s2Sound}`;
               <Edit3 size={18} color="#10B981" />
               <View style={styles.calloutTextCol}>
                 <Text style={[styles.calloutTitle, { color: '#10B981' }]}>
-                  Action! It's your turn to direct
+                  {turns.length === 0 ? 'Direct Scene 1 • First Scene on Set' : "Action! It's your turn to direct"}
                 </Text>
                 <Text style={styles.calloutSub}>
-                  {room.project_type === 'music_video'
+                  {isMusicVideo
                     ? `Write screenplay for Scene ${currentTurnIndex} of 12 (10 seconds)`
                     : `Direct Scene ${currentTurnIndex} of 3 (Shot 1 & Shot 2 • 10s total)`}
                 </Text>
@@ -619,13 +702,13 @@ Sound: ${s2Sound}`;
           <View style={styles.editorHeader}>
             <Sparkles size={16} color="#8B5CF6" />
             <Text style={styles.editorHeading}>
-              {room.project_type === 'music_video'
+              {isMusicVideo
                 ? `Write Scene ${Math.min(maxTurns, currentTurnIndex)}`
                 : `Direct Scene ${Math.min(maxTurns, currentTurnIndex)} (2 Shots • 10s)`}
             </Text>
           </View>
 
-          {room.project_type !== 'music_video' ? (
+          {!isMusicVideo ? (
             <>
               {/* Normal Scene 2-Shot Studio Header Actions */}
               <View style={styles.directorActionRow}>
@@ -929,7 +1012,7 @@ Sound: ${s2Sound}`;
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
                   {currentTurnIndex >= maxTurns
-                    ? (room.project_type === 'music_video' ? 'Render 2m Music Video' : 'Render 30s Master Film')
+                    ? (isMusicVideo ? 'Render 2m Music Video' : 'Render 30s Master Film')
                     : 'Submit Scene & Pass Relay'}
                 </Text>
               </>
@@ -953,178 +1036,6 @@ Sound: ${s2Sound}`;
     </KeyboardAvoidingView>
   );
 };
-
-// ==============================================================================
-// 10-Second Scene Video Player Modal Component (With Synchronized Audio)
-// ==============================================================================
-const ScenePreviewModal: React.FC<{
-  videoUrl: string;
-  audioUrl?: string | null;
-  title: string;
-  onClose: () => void;
-}> = ({ videoUrl, audioUrl, title, onClose }) => {
-  const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
-
-  const player = useVideoPlayer(videoUrl, (p) => {
-    p.loop = true;
-    p.muted = false;
-    p.play();
-  });
-
-  // Load and play synchronized 10s soundtrack segment
-  React.useEffect(() => {
-    let sPlayer: any = null;
-
-    const playAudioSegment = async () => {
-      if (!audioUrl) return;
-      try {
-        await setAudioModeAsync({
-          playsInSilentMode: true,
-        });
-        sPlayer = createAudioPlayer({ uri: audioUrl });
-        sPlayer.loop = true;
-        sPlayer.play();
-        setAudioPlayer(sPlayer);
-      } catch (err) {
-        console.warn('Preview audio segment load error:', err);
-      }
-    };
-
-    playAudioSegment();
-
-    return () => {
-      if (sPlayer) {
-        sPlayer.pause();
-        sPlayer.remove();
-      }
-    };
-  }, [audioUrl]);
-
-  return (
-    <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={previewStyles.overlay}>
-        <View style={previewStyles.modalCard}>
-          <View style={previewStyles.modalHeader}>
-            <View style={previewStyles.badgePill}>
-              <Play size={12} color="#8B5CF6" fill="#8B5CF6" />
-              <Text style={previewStyles.badgeText}>10-SECOND SCENE CUT</Text>
-            </View>
-            <TouchableOpacity
-              onPress={() => {
-                if (audioPlayer) {
-                  audioPlayer.pause();
-                  audioPlayer.remove();
-                }
-                onClose();
-              }}
-              style={previewStyles.closeBtn}
-              activeOpacity={0.8}
-            >
-              <X size={20} color="#FFF" />
-            </TouchableOpacity>
-          </View>
-
-          <Text style={previewStyles.modalTitle}>{title}</Text>
-
-          <View style={previewStyles.videoContainer}>
-            <VideoView
-              player={player}
-              style={previewStyles.video}
-              contentFit="cover"
-              nativeControls={true}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={previewStyles.dismissBtn}
-            onPress={() => {
-              if (audioPlayer) {
-                audioPlayer.pause();
-                audioPlayer.remove();
-              }
-              onClose();
-            }}
-            activeOpacity={0.8}
-          >
-            <Text style={previewStyles.dismissBtnText}>Close Preview</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-};
-
-const previewStyles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.xl,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  badgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-    gap: 6,
-  },
-  badgeText: {
-    color: THEME.colors.primaryLight,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  closeBtn: {
-    padding: 6,
-  },
-  modalTitle: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 12,
-  },
-  videoContainer: {
-    width: '100%',
-    aspectRatio: 16 / 9,
-    borderRadius: THEME.radius.lg,
-    overflow: 'hidden',
-    backgroundColor: '#000',
-    marginBottom: 14,
-  },
-  video: {
-    width: '100%',
-    height: '100%',
-  },
-  dismissBtn: {
-    backgroundColor: THEME.colors.surfaceSubtle,
-    paddingVertical: 12,
-    borderRadius: THEME.radius.md,
-    alignItems: 'center',
-  },
-  dismissBtnText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-});
 
 const styles = StyleSheet.create({
   container: {
@@ -1162,6 +1073,69 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 20,
     paddingBottom: 40,
+  },
+  firstSceneFormatCard: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
+    marginBottom: 16,
+    gap: 10,
+  },
+  firstSceneFormatHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  firstSceneFormatBadge: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  firstSceneFormatSub: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  firstSceneToggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  firstSceneToggleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderWidth: 1.5,
+    borderColor: THEME.colors.border,
+    gap: 6,
+  },
+  firstSceneToggleBtnActiveCyan: {
+    borderColor: '#06B6D4',
+    backgroundColor: 'rgba(6, 182, 212, 0.15)',
+  },
+  firstSceneToggleBtnActivePink: {
+    borderColor: '#EC4899',
+    backgroundColor: 'rgba(236, 72, 153, 0.15)',
+  },
+  firstSceneToggleBtnText: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  firstSceneToggleBtnTextActiveCyan: {
+    color: '#22D3EE',
+    fontWeight: '700',
+  },
+  firstSceneToggleBtnTextActivePink: {
+    color: '#F472B6',
+    fontWeight: '700',
   },
   trackerRow: {
     flexDirection: 'row',

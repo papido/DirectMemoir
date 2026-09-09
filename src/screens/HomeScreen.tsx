@@ -8,11 +8,13 @@ import {
   Image,
   TextInput,
   Share,
+  Alert,
 } from 'react-native';
-import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, Share2 } from 'lucide-react-native';
+import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
+import { inviteViaWhatsApp, inviteViaIMessage } from '../services/sharing';
 import { StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 
@@ -30,15 +32,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenProfile,
 }) => {
   const user = useAuthStore((s) => s.user);
-  const { joinRoomById } = useRoomStore();
+  const { userRooms, joinRoomById } = useRoomStore();
   const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
 
+  // Identify latest active room if user is already participating in one
+  const activeRoom = userRooms.find((r) => r.status !== 'completed');
+
+  const sanitizeRoomCode = (raw: string): string => {
+    let code = raw.trim();
+    if (code.includes('cinerelay://room/')) {
+      code = code.split('cinerelay://room/')[1] || code;
+    } else if (code.includes('/room/')) {
+      code = code.split('/room/')[1] || code;
+    }
+    // Strip trailing query params or slashes
+    code = code.split('?')[0].split('#')[0].replace(/\/$/, '').trim();
+    return code;
+  };
+
   const handleJoin = async () => {
-    if (!joinCode.trim()) return;
+    const cleanCode = sanitizeRoomCode(joinCode);
+    if (!cleanCode) return;
     setIsJoining(true);
-    const ok = await joinRoomById(joinCode.trim());
+    const ok = await joinRoomById(cleanCode);
     setIsJoining(false);
     if (ok) {
       const active = useRoomStore.getState().activeRoom;
@@ -46,16 +64,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onOpenRoom(active);
         setJoinCode('');
       }
+    } else {
+      Alert.alert('Room Not Found', `Could not find room with code "${cleanCode}". Please verify the code or invite link.`);
     }
   };
 
-  const handleShareAppInvite = async () => {
-    try {
+  const handleShareWhatsApp = async () => {
+    if (activeRoom) {
+      await inviteViaWhatsApp(activeRoom, user?.username);
+    } else {
       await Share.share({
-        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & enter my code or join our writers room.`,
+        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & join our writers room: cinerelay://home`,
       });
-    } catch (err) {
-      console.warn('Share error:', err);
+    }
+  };
+
+  const handleShareIMessage = async () => {
+    if (activeRoom) {
+      await inviteViaIMessage(activeRoom, user?.username);
+    } else {
+      await Share.share({
+        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & join our writers room: cinerelay://home`,
+      });
     }
   };
 
@@ -175,25 +205,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
 
           {/* Direct Invite Share Buttons */}
-          <View style={styles.inviteButtonsRow}>
+          <View style={styles.shareChannelsTitleRow}>
+            <Text style={styles.shareChannelsLabel}>RECRUIT CREW VIA MESSAGING</Text>
+          </View>
+
+          <View style={styles.channelButtonsRow}>
             <TouchableOpacity
-              style={styles.actionBtn}
-              onPress={handleShareAppInvite}
+              style={styles.whatsAppActionBtn}
+              onPress={handleShareWhatsApp}
               activeOpacity={0.8}
             >
-              <Share2 size={15} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.actionBtnText}>Invite Friends</Text>
+              <MessageCircle size={15} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={styles.actionBtnText}>WhatsApp</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.actionBtn, styles.actionBtnOutline]}
-              onPress={() => onOpenCreate(selectedMode)}
+              style={styles.iMessageActionBtn}
+              onPress={handleShareIMessage}
               activeOpacity={0.8}
             >
-              <Film size={15} color={THEME.colors.primaryLight} style={{ marginRight: 6 }} />
-              <Text style={[styles.actionBtnText, { color: THEME.colors.primaryLight }]}>
-                New Set
-              </Text>
+              <MessageSquare size={15} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={styles.actionBtnText}>iMessage / SMS</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -257,6 +289,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
+    marginTop: 6
   },
   heroBadge: {
     flexDirection: 'row',
@@ -352,8 +385,10 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
     padding: 18,
+    paddingBottom: 22,
     borderWidth: 1,
     borderColor: THEME.colors.border,
+    marginTop: 8,
     marginBottom: 24,
   },
   dispatchBadge: {
@@ -415,23 +450,37 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  inviteButtonsRow: {
-    flexDirection: 'row',
-    gap: 10,
+  shareChannelsTitleRow: {
+    marginBottom: 8,
+    marginTop: 4,
   },
-  actionBtn: {
+  shareChannelsLabel: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  channelButtonsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  whatsAppActionBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: THEME.colors.primary,
+    backgroundColor: '#25D366',
     borderRadius: THEME.radius.md,
     height: 40,
   },
-  actionBtnOutline: {
-    backgroundColor: 'rgba(139, 92, 246, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+  iMessageActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#3B82F6',
+    borderRadius: THEME.radius.md,
+    height: 40,
   },
   actionBtnText: {
     color: '#FFF',

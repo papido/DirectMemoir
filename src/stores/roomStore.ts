@@ -1,8 +1,11 @@
 // Zustand Room Store: Turn Sequencing, Realtime Subscriptions & AI Generation Pipeline with Visual Continuity
 import { create } from 'zustand';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, invokeOrchestrateMedia, uploadReferenceImage } from '../services/supabase';
 import { useAuthStore } from './authStore';
 import { StoryRoom, StoryTurn, RoomMember, ProjectType, DurationMode } from '../types';
+
+const getUserRoomsStorageKey = (userId: string) => `@cinerelay_user_rooms_${userId}`;
 
 interface RoomState {
   activeRoom: StoryRoom | null;
@@ -36,6 +39,8 @@ interface RoomState {
   unsubscribeFromRoom: () => void;
   submitTurn: (sceneText: string, shotData?: Partial<StoryTurn>) => Promise<boolean>;
   startMediaGeneration: (roomId?: string, blockIndex?: number, isFinal?: boolean, turnIndex?: number) => Promise<void>;
+  updateRoom: (roomId: string, updates: Partial<StoryRoom>) => Promise<void>;
+  deleteRoom: (roomId: string) => Promise<boolean>;
   resetActiveRoom: () => void;
 }
 
@@ -59,42 +64,86 @@ export const useRoomStore = create<RoomState>((set, get) => {
       const user = useAuthStore.getState().user;
       if (!user) return;
 
+      const storageKey = getUserRoomsStorageKey(user.id);
+
+      // Step 1: Immediately restore from AsyncStorage so rooms show instantly without waiting for network or on offline/restart
+      let cachedRooms: StoryRoom[] = [];
+      try {
+        const stored = await AsyncStorage.getItem(storageKey);
+        if (stored) {
+          cachedRooms = JSON.parse(stored);
+          if (Array.isArray(cachedRooms) && cachedRooms.length > 0) {
+            const active = cachedRooms.filter((r) => r.status !== 'completed');
+            const completed = cachedRooms.filter((r) => r.status === 'completed');
+            set({ userRooms: active, completedFilms: completed });
+          }
+        }
+      } catch (cacheErr) {
+        console.warn('Failed to read cached user rooms:', cacheErr);
+      }
+
+      // Step 2: If guest or offline, the local storage is authoritative
+      const isGuest = user.id.startsWith('guest_');
+
       try {
         set({ isLoading: true });
 
-        const { data, error } = await supabase
-          .from('story_rooms')
-          .select('*')
-          .order('created_at', { ascending: false });
+        // Query rooms created by the user or where the user is a member (if not guest)
+        let remoteRooms: StoryRoom[] = [];
+        if (!isGuest) {
+          const { data: memberRoomData } = await supabase
+            .from('room_members')
+            .select('room_id')
+            .eq('user_id', user.id);
 
-        if (data && !error) {
-          const completed = data.filter((r) => r.status === 'completed');
-          const active = data.filter((r) => r.status !== 'completed');
+          const memberRoomIds = (memberRoomData || []).map((m: any) => m.room_id);
+
+          // Fetch story rooms
+          let query = supabase
+            .from('story_rooms')
+            .select('*')
+            .order('created_at', { ascending: false });
+
+          if (memberRoomIds.length > 0) {
+            query = query.or(`created_by.eq.${user.id},id.in.(${memberRoomIds.join(',')})`);
+          } else {
+            query = query.eq('created_by', user.id);
+          }
+
+          const { data, error } = await query;
+          if (data && !error) {
+            remoteRooms = data;
+          } else if (error) {
+            console.warn('fetchUserRooms remote query notice:', error.message);
+          }
+        }
+
+        // Merge remote rooms with any local cached rooms (giving precedence to remote updates while preserving locally created rooms)
+        const combinedMap = new Map<string, StoryRoom>();
+        // Add remote rooms first
+        remoteRooms.forEach((r) => combinedMap.set(r.id, r));
+        // Add local cached rooms if not already updated
+        cachedRooms.forEach((r) => {
+          if (!combinedMap.has(r.id)) {
+            combinedMap.set(r.id, r);
+          }
+        });
+
+        const mergedRooms = Array.from(combinedMap.values()).sort((a, b) => {
+          const dateA = new Date(a.created_at || 0).getTime();
+          const dateB = new Date(b.created_at || 0).getTime();
+          return dateB - dateA;
+        });
+
+        if (mergedRooms.length > 0) {
+          const completed = mergedRooms.filter((r) => r.status === 'completed');
+          const active = mergedRooms.filter((r) => r.status !== 'completed');
           set({ userRooms: active, completedFilms: completed });
-        } else {
-          // Demo showcase room
-          set({
-            userRooms: [],
-            completedFilms: [
-              {
-                id: 'demo-room-1',
-                title: 'Midnight Run 2084',
-                genre: '80s Synthwave',
-                bpm: 128,
-                musical_key: 'D Minor',
-                created_by: user.id,
-                current_turn_user_id: null,
-                turn_order: [user.id],
-                status: 'completed',
-                reference_images: [
-                  'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&auto=format&fit=crop&q=80',
-                ],
-                final_song_url: 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3',
-                final_video_url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-                created_at: new Date().toISOString(),
-              }
-            ]
-          });
+
+          // Persist merged rooms back to AsyncStorage
+          await AsyncStorage.setItem(storageKey, JSON.stringify(mergedRooms));
+        } else if (cachedRooms.length === 0) {
+          set({ userRooms: [], completedFilms: [] });
         }
       } catch (err) {
         console.warn('fetchUserRooms error:', err);
@@ -176,8 +225,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
           };
         }
 
-        set({
+        set((state) => ({
           activeRoom: createdRoom,
+          userRooms: [createdRoom, ...state.userRooms.filter((r) => r.id !== createdRoom.id)],
           turns: [],
           extractedFrames: [],
           members: [
@@ -188,7 +238,16 @@ export const useRoomStore = create<RoomState>((set, get) => {
               profile: user,
             },
           ],
-        });
+        }));
+
+        // Persist immediately to AsyncStorage so rooms survive app restarts/Expo Go reloads
+        try {
+          const currentRooms = get().userRooms;
+          const storageKey = getUserRoomsStorageKey(user.id);
+          await AsyncStorage.setItem(storageKey, JSON.stringify(currentRooms));
+        } catch (saveErr) {
+          console.warn('Failed to persist created room to local storage:', saveErr);
+        }
 
         get().subscribeToRoom(createdRoom.id);
         return createdRoom;
@@ -229,6 +288,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
     },
 
     loadRoomDetails: async (roomId: string) => {
+      const currentUser = useAuthStore.getState().user;
       try {
         set({ isLoading: true });
 
@@ -257,9 +317,33 @@ export const useRoomStore = create<RoomState>((set, get) => {
             members: members || [],
             extractedFrames: frames,
           });
+        } else {
+          // Check if the room exists in local userRooms (e.g. for guest rooms or before sync)
+          const localRoom = get().userRooms.find((r) => r.id === roomId);
+          if (localRoom) {
+            set({
+              activeRoom: localRoom,
+              turns: [],
+              members: currentUser
+                ? [
+                    {
+                      room_id: localRoom.id,
+                      user_id: currentUser.id,
+                      joined_at: localRoom.created_at || new Date().toISOString(),
+                      profile: currentUser,
+                    },
+                  ]
+                : [],
+              extractedFrames: [],
+            });
+          }
         }
       } catch (err) {
         console.warn('loadRoomDetails error:', err);
+        const localRoom = get().userRooms.find((r) => r.id === roomId);
+        if (localRoom) {
+          set({ activeRoom: localRoom });
+        }
       } finally {
         set({ isLoading: false });
       }
@@ -493,6 +577,84 @@ export const useRoomStore = create<RoomState>((set, get) => {
         console.warn('Generation orchestration error:', err);
         set({ isGenerating: false, generationStage: 0, generationProgress: '' });
       }
+    },
+
+    updateRoom: async (roomId: string, updates: Partial<StoryRoom>) => {
+      const user = useAuthStore.getState().user;
+      set((state) => {
+        const updatedUserRooms = state.userRooms.map((r) =>
+          r.id === roomId ? { ...r, ...updates } : r
+        );
+        const updatedActiveRoom =
+          state.activeRoom && state.activeRoom.id === roomId
+            ? { ...state.activeRoom, ...updates }
+            : state.activeRoom;
+
+        return {
+          userRooms: updatedUserRooms,
+          activeRoom: updatedActiveRoom,
+        };
+      });
+
+      // Persist to local storage
+      if (user) {
+        try {
+          const currentRooms = get().userRooms;
+          const storageKey = getUserRoomsStorageKey(user.id);
+          await AsyncStorage.setItem(storageKey, JSON.stringify(currentRooms));
+        } catch (saveErr) {
+          console.warn('Failed to persist updated room to local storage:', saveErr);
+        }
+      }
+
+      // Sync to Supabase if not purely local guest room
+      if (user && !user.id.startsWith('guest_') && !roomId.startsWith('room_')) {
+        try {
+          await supabase.from('story_rooms').update(updates).eq('id', roomId);
+        } catch (dbErr) {
+          console.warn('Failed to update room in Supabase:', dbErr);
+        }
+      }
+    },
+
+    deleteRoom: async (roomId: string) => {
+      const user = useAuthStore.getState().user;
+      set((state) => {
+        const remainingUserRooms = state.userRooms.filter((r) => r.id !== roomId);
+        const remainingCompleted = state.completedFilms.filter((r) => r.id !== roomId);
+        const newActiveRoom = state.activeRoom?.id === roomId ? null : state.activeRoom;
+
+        return {
+          userRooms: remainingUserRooms,
+          completedFilms: remainingCompleted,
+          activeRoom: newActiveRoom,
+        };
+      });
+
+      // Persist remaining rooms to local storage
+      if (user) {
+        try {
+          const currentRooms = get().userRooms;
+          const storageKey = getUserRoomsStorageKey(user.id);
+          await AsyncStorage.setItem(storageKey, JSON.stringify(currentRooms));
+        } catch (saveErr) {
+          console.warn('Failed to persist remaining rooms to local storage:', saveErr);
+        }
+      }
+
+      // If remote room in Supabase, delete it from the table
+      if (user && !user.id.startsWith('guest_') && !roomId.startsWith('room_')) {
+        try {
+          // Delete turns and members cascading, then story_room
+          await supabase.from('story_turns').delete().eq('room_id', roomId);
+          await supabase.from('room_members').delete().eq('room_id', roomId);
+          await supabase.from('story_rooms').delete().eq('id', roomId);
+        } catch (dbErr) {
+          console.warn('Failed to delete room from Supabase:', dbErr);
+        }
+      }
+
+      return true;
     },
 
     resetActiveRoom: () => {

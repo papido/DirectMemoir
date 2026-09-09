@@ -1,5 +1,5 @@
-// CrewScreen: Directing crew hub, active production rooms, invite center, and collaborative member directory
-import React, { useState } from 'react';
+// CrewScreen: Directing crew hub, horizontal crew rooms icons, member row & video generation workspace
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,72 +8,257 @@ import {
   ScrollView,
   Image,
   TextInput,
-  Share,
+  Modal,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Dimensions,
 } from 'react-native';
 import {
   Users,
   UserPlus,
-  MessageCircle,
-  MessageSquare,
-  Copy,
-  Check,
+  Plus,
   Film,
   Music,
-  ArrowRight,
-  ShieldAlert,
-  Sparkles,
+  Play,
   Share2,
+  Crown,
+  Sparkles,
+  ArrowRight,
+  CheckCircle,
+  Clock,
+  Volume2,
+  X,
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
-import { StoryRoom } from '../types';
+import { InviteModal } from '../components/InviteModal';
+import { ScenePreviewModal } from '../components/ScenePreviewModal';
+import { StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
-import { inviteViaWhatsApp, inviteViaIMessage, copyInviteLink } from '../services/sharing';
+import { GENRES } from '../constants/music';
+
+const SCREEN_HEIGHT = Dimensions.get('window').height;
 
 interface CrewScreenProps {
-  onOpenRoom: (room: StoryRoom) => void;
+  onOpenRoom: (room: StoryRoom, directToStory?: boolean) => void;
   onOpenCreate: () => void;
 }
 
 export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate }) => {
-  const user = useAuthStore((s) => s.user);
-  const { userRooms, joinRoomById } = useRoomStore();
+  const currentUser = useAuthStore((s) => s.user);
+  const {
+    userRooms,
+    activeRoom,
+    members,
+    turns,
+    loadRoomDetails,
+    createRoom,
+    updateRoom,
+    deleteRoom,
+    fetchUserRooms,
+    isLoading: isRoomLoading,
+  } = useRoomStore();
 
-  const [joinCode, setJoinCode] = useState('');
-  const [isJoining, setIsJoining] = useState(false);
-  const [copiedGeneral, setCopiedGeneral] = useState(false);
+  // Selected Room ID in Crew Tab
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
-  // Active rooms with crew/collaborators
-  const activeCrewRooms = userRooms.filter((r) => r.status !== 'completed');
+  // Modal Animation values: backdrop fades in, center modal springs up from bottom
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
 
-  const handleJoin = async () => {
-    if (!joinCode.trim()) return;
-    setIsJoining(true);
-    const ok = await joinRoomById(joinCode.trim());
-    setIsJoining(false);
-    if (ok) {
-      const active = useRoomStore.getState().activeRoom;
-      if (active) {
-        onOpenRoom(active);
-        setJoinCode('');
-      }
+  useEffect(() => {
+    if (isCreateModalOpen) {
+      translateY.setValue(SCREEN_HEIGHT);
+      backdropOpacity.setValue(0);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 250,
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 25,
+          stiffness: 220,
+          useNativeDriver: true,
+        }),
+      ]).start();
     }
+  }, [isCreateModalOpen]);
+
+  const animateDismiss = (callback?: () => void) => {
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: SCREEN_HEIGHT,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setIsCreateModalOpen(false);
+      if (callback) callback();
+    });
   };
 
-  const handleShareAppInvite = async () => {
+  // New room modal inputs
+  const [newRoomTitle, setNewRoomTitle] = useState('');
+  const [newRoomMode, setNewRoomMode] = useState<ProjectType>('normal_scene');
+  const [newRoomGenre, setNewRoomGenre] = useState(GENRES[0].name);
+  const [isSubmittingNewRoom, setIsSubmittingNewRoom] = useState(false);
+
+  // Scene preview modal state
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [previewTitle, setPreviewTitle] = useState('');
+
+  // Find currently selected room
+  const selectedRoom = userRooms.find((r) => r.id === selectedRoomId) || (userRooms.length > 0 ? userRooms[0] : null);
+
+  // Fetch user rooms from database on mount or when user changes
+  useEffect(() => {
+    fetchUserRooms();
+  }, [currentUser?.id]);
+
+  // Synchronize selection on mount or when userRooms change
+  useEffect(() => {
+    if (!selectedRoomId && userRooms.length > 0) {
+      setSelectedRoomId(userRooms[0].id);
+    }
+  }, [userRooms, selectedRoomId]);
+
+  // Load selected room turns, members, and details
+  useEffect(() => {
+    if (selectedRoom?.id) {
+      loadRoomDetails(selectedRoom.id);
+    }
+  }, [selectedRoom?.id]);
+
+  const handleSelectRoom = (roomId: string) => {
+    setSelectedRoomId(roomId);
+  };
+
+  // Delete Crew Room on Long Press with confirmation alert
+  const handleDeleteRoom = (room: StoryRoom) => {
+    Alert.alert(
+      'Delete Crew Room',
+      `Are you sure you want to delete "${room.title}"? This will remove all scenes and members from this crew room.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteRoom(room.id);
+              if (selectedRoomId === room.id) {
+                const remaining = userRooms.filter((r) => r.id !== room.id);
+                setSelectedRoomId(remaining.length > 0 ? remaining[0].id : null);
+              }
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to delete crew room.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // Direct First Scene Mode Choice (Normal Scene vs Music Video)
+  const [directMode, setDirectMode] = useState<ProjectType>(
+    selectedRoom?.project_type || 'normal_scene'
+  );
+  const [directGenre, setDirectGenre] = useState<string>(
+    selectedRoom?.genre || GENRES[0].name
+  );
+
+  // Sync mode with selected room
+  useEffect(() => {
+    if (selectedRoom) {
+      setDirectMode(selectedRoom.project_type || 'normal_scene');
+      if (selectedRoom.genre) {
+        setDirectGenre(selectedRoom.genre);
+      }
+    }
+  }, [selectedRoom?.id, selectedRoom?.project_type, selectedRoom?.genre]);
+
+  // Combine Direct First Scene with Start Normal Scene or Start Music Video
+  const handleDirectFirstScene = async () => {
+    if (!selectedRoom) return;
+
+    const isMusicVideo = directMode === 'music_video';
+    const isModeChanged = selectedRoom.project_type !== directMode;
+    const isGenreChanged = isMusicVideo && selectedRoom.genre !== directGenre;
+
+    const updatedRoom: StoryRoom = {
+      ...selectedRoom,
+      project_type: directMode,
+      duration_mode: isMusicVideo ? '2m' : '30s',
+      genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
+      status: 'in_progress', // Start directing right away!
+    };
+
+    if (isModeChanged || isGenreChanged || selectedRoom.status === 'lobby') {
+      try {
+        await updateRoom(selectedRoom.id, {
+          project_type: directMode,
+          duration_mode: isMusicVideo ? '2m' : '30s',
+          genre: updatedRoom.genre,
+          status: 'in_progress',
+        });
+      } catch (err) {
+        console.warn('Failed to update room mode before directing:', err);
+      }
+    }
+
+    // Direct user straight into the StoryRoom directing screen (bypassing lobby)
+    onOpenRoom(updatedRoom, true);
+  };
+
+  // Create room with Admin as only member
+  const handleCreateRoomSubmit = async () => {
+    if (!newRoomTitle.trim()) {
+      Alert.alert('Room Title Required', 'Please enter a name for your crew room.');
+      return;
+    }
+
     try {
-      await Share.share({
-        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & enter my code or join our writers room.`,
-      });
-    } catch (err) {
-      console.warn('Share error:', err);
+      setIsSubmittingNewRoom(true);
+      const genreObj = GENRES.find((g) => g.name === newRoomGenre) || GENRES[0];
+      const created = await createRoom(
+        newRoomTitle.trim(),
+        genreObj.name,
+        genreObj.defaultBpm,
+        genreObj.defaultKey,
+        [],
+        undefined,
+        undefined,
+        newRoomMode
+      );
+
+      if (created) {
+        setIsCreateModalOpen(false);
+        setNewRoomTitle('');
+        setSelectedRoomId(created.id);
+        await loadRoomDetails(created.id);
+      }
+    } catch (err: any) {
+      Alert.alert('Create Error', err?.message || 'Failed to create crew room.');
+    } finally {
+      setIsSubmittingNewRoom(false);
     }
   };
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
+      {/* Top Bar */}
       <View style={styles.topBar}>
         <View style={styles.headerTitleRow}>
           <View style={styles.crewIconBadge}>
@@ -93,84 +278,542 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
         bounces={false}
         overScrollMode="never"
       >
-        {/* Active Production Sets */}
-        <View style={styles.sectionHeader}>
-          <View style={styles.sectionTitleRow}>
-            <Film size={18} color="#8B5CF6" />
-            <Text style={styles.sectionTitle}>Active Crew Rooms</Text>
+        {/* Horizontal Crew Rooms Bar */}
+        <View style={styles.crewBarSection}>
+          <View style={styles.crewBarHeaderRow}>
+            <Text style={styles.crewBarTitle}>CREW ROOMS</Text>
+            <Text style={styles.crewBarSubtitle}>Select a room or start a new set</Text>
           </View>
-          <Text style={styles.badgeCount}>{activeCrewRooms.length}</Text>
-        </View>
 
-        {activeCrewRooms.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Users size={32} color={THEME.colors.textDim} style={{ marginBottom: 10 }} />
-            <Text style={styles.emptyTitle}>No Active Sets Right Now</Text>
-            <Text style={styles.emptyDesc}>
-              Create a new room or share your room code with friends to start directing your scene.
-            </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.horizontalRoomsList}
+          >
+            {/* Horizontal Crew Room Cards (Rendered on the left) */}
+            {userRooms.map((room) => {
+              const isSelected = selectedRoom?.id === room.id;
+
+              return (
+                <TouchableOpacity
+                  key={room.id}
+                  style={[
+                    styles.roomChipCard,
+                    isSelected && styles.roomChipCardSelected,
+                  ]}
+                  onPress={() => handleSelectRoom(room.id)}
+                  onLongPress={() => handleDeleteRoom(room)}
+                  delayLongPress={500}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.roomChipTitle} numberOfLines={2}>
+                    {room.title}
+                  </Text>
+                  {isSelected && <View style={styles.activeDotBadge} />}
+                </TouchableOpacity>
+              );
+            })}
+
+            {/* Start New Crew Room Button (Rendered on the right of rooms) */}
             <TouchableOpacity
-              style={styles.createRoomBtn}
-              onPress={onOpenCreate}
+              style={styles.addRoomCard}
+              onPress={() => setIsCreateModalOpen(true)}
               activeOpacity={0.8}
             >
-              <Text style={styles.createRoomBtnText}>Start New Crew Room</Text>
+              <View style={styles.addRoomCircle}>
+                <Plus size={20} color="#FFF" />
+              </View>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+
+        {/* Selected Room Content Area (Below Horizontal Crew Rooms Bar) */}
+        {!selectedRoom ? (
+          <View style={styles.emptyStateCard}>
+            <Users size={36} color={THEME.colors.textDim} style={{ marginBottom: 12 }} />
+            <Text style={styles.emptyStateTitle}>No Crew Room Selected</Text>
+            <Text style={styles.emptyStateDesc}>
+              Start a new crew room to begin directing with friends as the admin and add your collaborators!
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyStartBtn}
+              onPress={() => setIsCreateModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <Plus size={16} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={styles.emptyStartBtnText}>Start New Crew Room</Text>
             </TouchableOpacity>
           </View>
         ) : (
-          activeCrewRooms.map((room) => (
-            <TouchableOpacity
-              key={room.id}
-              style={styles.roomCard}
-              onPress={() => onOpenRoom(room)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.roomLeft}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                  <View
-                    style={[
-                      styles.genrePill,
-                      room.project_type === 'music_video'
-                        ? { backgroundColor: 'rgba(236, 72, 153, 0.2)' }
-                        : { backgroundColor: 'rgba(6, 182, 212, 0.2)' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.genrePillText,
-                        room.project_type === 'music_video' ? { color: '#F472B6' } : { color: '#22D3EE' },
-                      ]}
-                    >
-                      {room.project_type === 'music_video' ? '🎵 2m MV' : '🎬 30s Scene'}
-                    </Text>
-                  </View>
-                  <View style={styles.statusPill}>
-                    <Text style={styles.statusPillText}>
-                      {room.status === 'lobby' ? 'In Lobby' : room.status === 'in_progress' ? 'Shooting' : 'Rendering'}
+          <View style={styles.roomDetailWorkspace}>
+            {/* Top: Members Row */}
+            <View style={styles.membersSectionCard}>
+              <View style={styles.membersHeaderRow}>
+                <View style={styles.membersHeaderLeft}>
+                  <Users size={16} color={THEME.colors.primaryLight} />
+                  <Text style={styles.membersSectionTitle}>Crew Members</Text>
+                  <View style={styles.memberCountBadge}>
+                    <Text style={styles.memberCountText}>
+                      {members.length > 0 ? members.length : 1}
                     </Text>
                   </View>
                 </View>
+              </View>
 
-                <Text style={styles.roomTitle}>{room.title}</Text>
+              {/* Members Avatar Row */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.membersAvatarRow}
+              >
+                {/* Admin Member (Always shown first) */}
+                <View style={styles.memberAvatarCol}>
+                  <View style={styles.avatarBorderWrapper}>
+                    <Image
+                      source={{
+                        uri:
+                          (members[0]?.profile?.avatar_url) ||
+                          currentUser?.avatar_url ||
+                          'https://api.dicebear.com/7.x/bottts/png?seed=admin',
+                      }}
+                      style={styles.memberAvatarImg}
+                    />
+                    <View style={styles.adminCrownBadge}>
+                      <Crown size={10} color="#000" />
+                    </View>
+                  </View>
+                  <Text style={styles.memberNameText} numberOfLines={1}>
+                    {members[0]?.profile?.username || currentUser?.username || 'Admin'}
+                  </Text>
+                  <Text style={styles.memberRoleTag}>Admin / Host</Text>
+                </View>
 
-                <View style={styles.roomMetaRow}>
-                  <Users size={12} color={THEME.colors.textMuted} />
-                  <Text style={styles.roomMetaText}>Room: {room.id.slice(0, 8)}</Text>
-                  <View style={styles.statusDot} />
-                  <Text style={[styles.roomMetaText, { color: '#A78BFA' }]}>
-                    {room.turn_order?.length || 1} Director{(room.turn_order?.length || 1) > 1 ? 's' : ''}
+                {/* Remaining Crew Members */}
+                {members.slice(1).map((m, idx) => (
+                  <View key={m.user_id || idx} style={styles.memberAvatarCol}>
+                    <View style={styles.avatarBorderWrapperMuted}>
+                      <Image
+                        source={{
+                          uri:
+                            m.profile?.avatar_url ||
+                            `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id}`,
+                        }}
+                        style={styles.memberAvatarImg}
+                      />
+                    </View>
+                    <Text style={styles.memberNameText} numberOfLines={1}>
+                      {m.profile?.username || `Director ${idx + 2}`}
+                    </Text>
+                    <Text style={styles.memberRoleTag}>Director</Text>
+                  </View>
+                ))}
+
+                {/* Quick Add Member Pill */}
+                <TouchableOpacity
+                  style={styles.inviteDashedCard}
+                  onPress={() => setIsInviteModalVisible(true)}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.inviteDashedCircle}>
+                    <UserPlus size={16} color="#A78BFA" />
+                  </View>
+                  <Text style={styles.inviteDashedText}>Invite</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+
+            {/* Content: Video Generation by Members */}
+            <View style={styles.videoGenSection}>
+              <View style={styles.videoGenSectionHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Sparkles size={16} color="#8B5CF6" />
+                  <Text style={styles.videoGenTitle}>Member Video Generation</Text>
+                </View>
+                <Text style={styles.videoGenSub}>
+                  {turns.length} / {selectedRoom.project_type === 'music_video' ? '12' : '3'} Scenes
+                </Text>
+              </View>
+
+              {/* Master Video Preview if Finished */}
+              {(selectedRoom.final_video_url || selectedRoom.master_video_url) ? (
+                <View style={styles.masterVideoCard}>
+                  <View style={styles.masterVideoHeader}>
+                    <View style={styles.completedBadge}>
+                      <CheckCircle size={14} color="#10B981" />
+                      <Text style={styles.completedBadgeText}>MASTER FILM COMPLETED</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.watchPremiereBtn}
+                      onPress={() => onOpenRoom(selectedRoom)}
+                      activeOpacity={0.8}
+                    >
+                      <Play size={12} color="#FFF" fill="#FFF" />
+                      <Text style={styles.watchPremiereBtnText}>Premiere Screening</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.masterVideoDesc}>
+                    All scenes have been generated and edited together by the film crew!
                   </Text>
                 </View>
-              </View>
+              ) : null}
 
-              <View style={styles.openBtnWrap}>
-                <Text style={styles.openBtnText}>Enter</Text>
-                <ArrowRight size={14} color={THEME.colors.primaryLight} />
-              </View>
-            </TouchableOpacity>
-          ))
+              {/* Generated Scene Turns by Members */}
+              {turns.length === 0 ? (
+                <View style={styles.noScenesCard}>
+                  {/* Top Badge */}
+                  <View style={styles.directSceneBadgeRow}>
+                    <View style={styles.directSceneBadge}>
+                      <Sparkles size={13} color="#F59E0B" />
+                      <Text style={styles.directSceneBadgeText}>DIRECT FIRST SCENE</Text>
+                    </View>
+                    <View style={styles.sceneCounterPill}>
+                      <Text style={styles.sceneCounterPillText}>Scene 1 Set</Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.noScenesTitle}>Choose Production Format</Text>
+                  <Text style={styles.noScenesDesc}>
+                    Select your production format to start directing Scene 1 with your crew:
+                  </Text>
+
+                  {/* Mode Choices: Normal Scene (30s) vs Music Video (2m) */}
+                  <View style={styles.directChoiceRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.directChoiceTab,
+                        directMode === 'normal_scene' && styles.directChoiceTabActive,
+                      ]}
+                      onPress={() => setDirectMode('normal_scene')}
+                      activeOpacity={0.8}
+                    >
+                      <View
+                        style={[
+                          styles.directChoiceIconBox,
+                          directMode === 'normal_scene' && styles.directChoiceIconBoxActive,
+                        ]}
+                      >
+                        <Film
+                          size={18}
+                          color={directMode === 'normal_scene' ? '#22D3EE' : THEME.colors.textDim}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text
+                            style={[
+                              styles.directChoiceTitle,
+                              directMode === 'normal_scene' && styles.directChoiceTitleActive,
+                            ]}
+                          >
+                            Normal Scene
+                          </Text>
+                          <View style={styles.durationChipCyan}>
+                            <Text style={styles.durationChipTextCyan}>30s</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.directChoiceSubtitle}>
+                          3 scenes • 2 shots • Live voice dialogue & lip-sync
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.directChoiceTab,
+                        directMode === 'music_video' && styles.directChoiceTabActivePink,
+                      ]}
+                      onPress={() => setDirectMode('music_video')}
+                      activeOpacity={0.8}
+                    >
+                      <View
+                        style={[
+                          styles.directChoiceIconBox,
+                          directMode === 'music_video' && styles.directChoiceIconBoxActivePink,
+                        ]}
+                      >
+                        <Music
+                          size={18}
+                          color={directMode === 'music_video' ? '#F472B6' : THEME.colors.textDim}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text
+                            style={[
+                              styles.directChoiceTitle,
+                              directMode === 'music_video' && styles.directChoiceTitleActivePink,
+                            ]}
+                          >
+                            Music Video
+                          </Text>
+                          <View style={styles.durationChipPink}>
+                            <Text style={styles.durationChipTextPink}>2m</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.directChoiceSubtitle}>
+                          12 scenes • AI soundtrack & lyrics • Visual continuity
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Musical Genre Options if Music Video is selected */}
+                  {directMode === 'music_video' && (
+                    <View style={styles.directGenreSection}>
+                      <Text style={styles.directGenreLabel}>Soundtrack Genre:</Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.directGenreScroll}
+                      >
+                        {GENRES.map((g) => {
+                          const isSelected = directGenre === g.name;
+                          return (
+                            <TouchableOpacity
+                              key={g.id}
+                              style={[styles.directGenreChip, isSelected && styles.directGenreChipSelected]}
+                              onPress={() => setDirectGenre(g.name)}
+                              activeOpacity={0.8}
+                            >
+                              <Text
+                                style={[
+                                  styles.directGenreChipText,
+                                  isSelected && styles.directGenreChipTextSelected,
+                                ]}
+                              >
+                                {g.name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  )}
+
+                  {/* Combined Action Button: Direct First Scene + Start Normal Scene or Start Music Video */}
+                  <TouchableOpacity
+                    style={[
+                      styles.directFirstSceneBtn,
+                      directMode === 'music_video'
+                        ? styles.directFirstSceneBtnPink
+                        : styles.directFirstSceneBtnCyan,
+                    ]}
+                    onPress={handleDirectFirstScene}
+                    activeOpacity={0.8}
+                  >
+                    <Sparkles size={16} color="#FFF" style={{ marginRight: 6 }} />
+                    <Text style={styles.directFirstSceneBtnText}>
+                      {directMode === 'normal_scene'
+                        ? 'Direct First Scene (Start 30s Normal Scene)'
+                        : 'Direct First Scene (Start 2m Music Video)'}
+                    </Text>
+                    <ArrowRight size={16} color="#FFF" style={{ marginLeft: 6 }} />
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={styles.turnsList}>
+                  {turns.map((turn, index) => {
+                    const hasClipVideo = Boolean(turn.clip_video_url);
+                    const thumbUrl = turn.last_frame_url;
+                    const isVoiceAttached = Boolean(turn.shot_1_audio_url || turn.shot_2_audio_url);
+
+                    return (
+                      <View key={turn.id || index} style={styles.sceneTurnCard}>
+                        <View style={styles.sceneTurnHeader}>
+                          <View style={styles.sceneTurnLeft}>
+                            <View style={styles.sceneNumberBadge}>
+                              <Text style={styles.sceneNumberText}>SCENE {index + 1}</Text>
+                            </View>
+                            <Text style={styles.sceneAuthorText}>
+                              By @{turn.author_profile?.username || 'Crew Member'}
+                            </Text>
+                          </View>
+
+                          {hasClipVideo ? (
+                            <TouchableOpacity
+                              style={styles.playClipBtn}
+                              activeOpacity={0.8}
+                              onPress={() => {
+                                const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
+                                setPreviewVideoUrl(turn.clip_video_url || null);
+                                setPreviewAudioUrl(audio);
+                                setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
+                              }}
+                            >
+                              <Play size={11} color="#FFF" fill="#FFF" />
+                              <Text style={styles.playClipBtnText}>Watch (10s)</Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <View style={styles.generatingClipBadge}>
+                              <ActivityIndicator size="small" color="#F59E0B" />
+                              <Text style={styles.generatingClipText}>Rendering Video</Text>
+                            </View>
+                          )}
+                        </View>
+
+                        {/* Dialogue / Voice Highlights */}
+                        {isVoiceAttached && (
+                          <View style={styles.voiceAttachedTag}>
+                            <Volume2 size={12} color="#10B981" />
+                            <Text style={styles.voiceAttachedTagText}>
+                              Actor Reference Voice Attached
+                            </Text>
+                          </View>
+                        )}
+
+                        <Text style={styles.sceneScriptText} numberOfLines={3}>
+                          {turn.scene_text}
+                        </Text>
+
+                        {/* Video Thumbnail if available */}
+                        {thumbUrl && (
+                          <TouchableOpacity
+                            style={styles.thumbWrap}
+                            activeOpacity={0.9}
+                            onPress={() => {
+                              if (turn.clip_video_url) {
+                                const audio = turn.audio_segment_url || turn.shot_1_audio_url || selectedRoom.final_song_url || null;
+                                setPreviewVideoUrl(turn.clip_video_url);
+                                setPreviewAudioUrl(audio);
+                                setPreviewTitle(`Scene ${index + 1} (10s Cut)`);
+                              }
+                            }}
+                          >
+                            <Image source={{ uri: thumbUrl }} style={styles.thumbImg} />
+                            <View style={styles.thumbOverlay}>
+                              <View style={styles.thumbPlayCircle}>
+                                <Play size={14} color="#FFF" fill="#FFF" />
+                              </View>
+                              <Text style={styles.thumbText}>Play 10s Scene Video</Text>
+                            </View>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    );
+                  })}
+
+                  {/* Continue Next Scene Prompt Card */}
+                  {turns.length < (selectedRoom.project_type === 'music_video' ? 12 : 3) && (
+                    <TouchableOpacity
+                      style={styles.nextTurnCard}
+                      onPress={() => onOpenRoom(selectedRoom)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={styles.nextTurnIcon}>
+                        <Plus size={18} color="#8B5CF6" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.nextTurnTitle}>
+                          Direct Scene {turns.length + 1}
+                        </Text>
+                        <Text style={styles.nextTurnDesc}>
+                          {selectedRoom.project_type === 'music_video'
+                            ? 'Continue the 2-minute song story with the next 10-second scene.'
+                            : 'Write character dialogue, record actor voice, and direct 2 shots.'}
+                        </Text>
+                      </View>
+                      <ArrowRight size={16} color={THEME.colors.primaryLight} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+            </View>
+          </View>
         )}
       </ScrollView>
+
+      {/* Admin "Start New Crew Room" Modal */}
+      <Modal
+        visible={isCreateModalOpen}
+        transparent
+        animationType="none"
+        onRequestClose={() => animateDismiss()}
+      >
+        <View style={styles.modalOverlay}>
+          <Animated.View style={[styles.backdropBackground, { opacity: backdropOpacity }]}>
+            <TouchableOpacity
+              style={styles.dismissArea}
+              activeOpacity={1}
+              onPress={() => animateDismiss()}
+            />
+          </Animated.View>
+          <Animated.View
+            style={[
+              styles.modalCard,
+              {
+                transform: [{ translateY }],
+              },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Users size={18} color="#8B5CF6" />
+                <Text style={styles.modalTitle}>Start New Crew Room</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => animateDismiss()}
+                style={styles.modalCloseBtn}
+                activeOpacity={0.8}
+              >
+                <X size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSub}>
+              You will start as the sole Admin / Host, and you can invite your film crew right inside the room.
+            </Text>
+
+            {/* Room Title */}
+            <Text style={styles.inputLabel}>Crew Room Title</Text>
+            <TextInput
+              style={styles.textInput}
+              placeholder="e.g. Chill Guys"
+              placeholderTextColor={THEME.colors.textDim}
+              value={newRoomTitle}
+              onChangeText={setNewRoomTitle}
+            />
+
+            {/* Submit Button */}
+            <TouchableOpacity
+              style={styles.modalSubmitBtn}
+              onPress={handleCreateRoomSubmit}
+              disabled={isSubmittingNewRoom}
+              activeOpacity={0.8}
+            >
+              {isSubmittingNewRoom ? (
+                <ActivityIndicator size="small" color="#FFF" />
+              ) : (
+                <>
+                  <Plus size={18} color="#FFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.modalSubmitBtnText}>Create Crew Room</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
+      </Modal>
+
+      {/* WhatsApp, iMessage & Link Invite Modal */}
+      {selectedRoom && (
+        <InviteModal
+          visible={isInviteModalVisible}
+          room={selectedRoom}
+          onClose={() => setIsInviteModalVisible(false)}
+        />
+      )}
+
+      {/* 10-Second Scene Video Preview Modal */}
+      {previewVideoUrl && (
+        <ScenePreviewModal
+          videoUrl={previewVideoUrl}
+          audioUrl={previewAudioUrl}
+          title={previewTitle}
+          onClose={() => {
+            setPreviewVideoUrl(null);
+            setPreviewAudioUrl(null);
+          }}
+        />
+      )}
     </View>
   );
 };
@@ -184,9 +827,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 54,
-    paddingBottom: 16,
+    paddingHorizontal: 16,
+    paddingTop: 48,
+    paddingBottom: 10,
     backgroundColor: THEME.colors.surface,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
@@ -194,12 +837,12 @@ const styles = StyleSheet.create({
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   crewIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: 'rgba(139, 92, 246, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -208,265 +851,868 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     color: '#FFF',
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
   },
   headerSubtitle: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
+    fontSize: 11,
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 32,
+    paddingBottom: 24,
   },
-  heroCard: {
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.lg,
-    padding: 18,
-    borderWidth: 1,
+
+  /* Horizontal Crew Rooms Bar */
+  crewBarSection: {
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
     borderColor: THEME.colors.border,
-    marginBottom: 20,
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
   },
-  heroBadge: {
+  crewBarHeaderRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: THEME.radius.full,
-    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
     marginBottom: 10,
-    gap: 6,
   },
-  heroBadgeText: {
-    color: '#F59E0B',
-    fontSize: 10,
+  crewBarTitle: {
+    color: '#8B5CF6',
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
-  heroTitle: {
-    color: '#FFF',
-    fontSize: 17,
-    fontWeight: '800',
-    marginBottom: 6,
+  crewBarSubtitle: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
   },
-  heroDesc: {
-    color: THEME.colors.textMuted,
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 16,
-  },
-  joinInputRow: {
-    flexDirection: 'row',
+  horizontalRoomsList: {
+    paddingHorizontal: 16,
     gap: 8,
-    marginBottom: 12,
   },
-  joinInput: {
-    flex: 1,
-    backgroundColor: THEME.colors.surfaceSubtle,
+  addRoomCard: {
+    width: 45,
+    height: 45,
     borderRadius: THEME.radius.md,
+    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(139, 92, 246, 0.4)',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addRoomCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addRoomText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  roomChipCard: {
+    minWidth: 80,
+    maxWidth: 140,
+    height: 45,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     paddingHorizontal: 14,
-    height: 44,
-    color: '#FFF',
-    fontSize: 13,
+    paddingVertical: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
   },
-  joinBtn: {
-    backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.md,
-    paddingHorizontal: 16,
-    height: 44,
+  roomChipCardSelected: {
+    borderColor: '#8B5CF6',
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+  },
+  activeDotBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#A78BFA',
+  },
+  roomChipTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '800',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+
+  /* Empty State */
+  emptyStateCard: {
+    margin: 16,
+    padding: 18,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+  },
+  emptyStateTitle: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  emptyStateDesc: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 16,
+    marginBottom: 12,
+  },
+  emptyStartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: THEME.radius.full,
   },
-  joinBtnText: {
+  emptyStartBtnText: {
     color: '#FFF',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
   },
-  inviteButtonsRow: {
-    flexDirection: 'row',
+
+  /* Selected Room Detail Workspace */
+  roomDetailWorkspace: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
     gap: 10,
   },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.md,
-    height: 40,
-  },
-  actionBtnOutline: {
-    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+
+  /* Members Section */
+  membersSectionCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    padding: 10,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: THEME.colors.border,
   },
-  actionBtnText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  sectionHeader: {
+  membersHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
   },
-  sectionTitleRow: {
+  membersHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  sectionTitle: {
+  membersSectionTitle: {
     color: '#FFF',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '700',
   },
-  badgeCount: {
-    backgroundColor: THEME.colors.surfaceHighlight,
-    color: THEME.colors.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+  memberCountBadge: {
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    paddingHorizontal: 7,
+    paddingVertical: 1,
     borderRadius: THEME.radius.full,
   },
-  emptyCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.lg,
-    padding: 24,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    borderStyle: 'dashed',
-    marginBottom: 16,
+  memberCountText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 11,
+    fontWeight: '800',
   },
-  emptyTitle: {
-    color: '#FFF',
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  emptyDesc: {
-    color: THEME.colors.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 16,
-  },
-  createRoomBtn: {
-    backgroundColor: THEME.colors.primary,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: THEME.radius.full,
-  },
-  createRoomBtnText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  roomCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.md,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
+  addMemberBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: THEME.radius.full,
+    gap: 4,
+  },
+  addMemberBtnText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  membersAvatarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  memberAvatarCol: {
+    alignItems: 'center',
+    width: 68,
+  },
+  avatarBorderWrapper: {
+    position: 'relative',
+    borderWidth: 2,
+    borderColor: '#8B5CF6',
+    borderRadius: 24,
+    padding: 2,
+    marginBottom: 6,
+  },
+  avatarBorderWrapperMuted: {
+    borderWidth: 1.5,
+    borderColor: THEME.colors.border,
+    borderRadius: 24,
+    padding: 2,
+    marginBottom: 6,
+  },
+  memberAvatarImg: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#334155',
+  },
+  adminCrownBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    backgroundColor: '#F59E0B',
+    borderRadius: 8,
+    width: 16,
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberNameText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  memberRoleTag: {
+    color: THEME.colors.textMuted,
+    fontSize: 9,
+    marginTop: 2,
+  },
+  inviteDashedCard: {
+    alignItems: 'center',
+    width: 60,
+  },
+  inviteDashedCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: '#8B5CF6',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  inviteDashedText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+
+  /* Room Banner */
+  roomBannerCard: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.lg,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  roomBannerTop: {
+    flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 8,
   },
-  roomLeft: {
-    flex: 1,
-    paddingRight: 12,
+  roomBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
   },
-  genrePill: {
+  projectModePill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 4,
   },
-  genrePillText: {
-    fontSize: 10,
-    fontWeight: '700',
+  projectModeScene: {
+    backgroundColor: 'rgba(6, 182, 212, 0.15)',
   },
-  statusPill: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+  projectModeMv: {
+    backgroundColor: 'rgba(236, 72, 153, 0.15)',
+  },
+  projectModePillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  genreBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
-  statusPillText: {
-    color: '#F59E0B',
+  genreBadgeText: {
+    color: THEME.colors.textMuted,
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '600',
   },
-  roomTitle: {
+  roomDetailTitle: {
     color: '#FFF',
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 6,
+    fontSize: 17,
+    fontWeight: '800',
   },
-  roomMetaRow: {
+  enterStudioBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: THEME.radius.md,
+    gap: 4,
+  },
+  enterStudioBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  roomBannerSub: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+
+  /* Video Generation Section */
+  videoGenSection: {
+    gap: 8,
+  },
+  videoGenSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  videoGenTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  videoGenSub: {
+    color: '#8B5CF6',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  masterVideoCard: {
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  masterVideoHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  completedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  roomMetaText: {
-    color: THEME.colors.textMuted,
-    fontSize: 12,
+  completedBadgeText: {
+    color: '#10B981',
+    fontSize: 11,
+    fontWeight: '800',
   },
-  statusDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: THEME.colors.textDim,
-  },
-  openBtnWrap: {
+  watchPremiereBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#10B981',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
     gap: 4,
-    backgroundColor: 'rgba(139, 92, 246, 0.1)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: THEME.radius.full,
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.25)',
   },
-  openBtnText: {
-    color: THEME.colors.primaryLight,
-    fontSize: 12,
+  watchPremiereBtnText: {
+    color: '#FFF',
+    fontSize: 11,
     fontWeight: '700',
   },
-  rolesGrid: {
-    gap: 10,
+  masterVideoDesc: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
   },
-  roleCard: {
+  noScenesCard: {
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
-    padding: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.25)',
+    gap: 8,
+  },
+  directSceneBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  directSceneBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: THEME.radius.full,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+  },
+  directSceneBadgeText: {
+    color: '#F59E0B',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  sceneCounterPill: {
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: THEME.radius.full,
+  },
+  sceneCounterPillText: {
+    color: '#A78BFA',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  noScenesTitle: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  noScenesDesc: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  directChoiceRow: {
+    gap: 6,
+  },
+  directChoiceTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderRadius: THEME.radius.md,
+    padding: 8,
+    borderWidth: 1.5,
+    borderColor: THEME.colors.border,
+    gap: 10,
+  },
+  directChoiceTabActive: {
+    borderColor: '#06B6D4',
+    backgroundColor: 'rgba(6, 182, 212, 0.1)',
+  },
+  directChoiceTabActivePink: {
+    borderColor: '#EC4899',
+    backgroundColor: 'rgba(236, 72, 153, 0.1)',
+  },
+  directChoiceIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  directChoiceIconBoxActive: {
+    backgroundColor: 'rgba(6, 182, 212, 0.2)',
+  },
+  directChoiceIconBoxActivePink: {
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+  },
+  directChoiceTitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  directChoiceTitleActive: {
+    color: '#22D3EE',
+  },
+  directChoiceTitleActivePink: {
+    color: '#F472B6',
+  },
+  durationChipCyan: {
+    backgroundColor: 'rgba(6, 182, 212, 0.2)',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  durationChipTextCyan: {
+    color: '#22D3EE',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  durationChipPink: {
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  durationChipTextPink: {
+    color: '#F472B6',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  directChoiceSubtitle: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    marginTop: 1,
+  },
+  directGenreSection: {
+    marginTop: 1,
+    gap: 4,
+  },
+  directGenreLabel: {
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  directGenreScroll: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingVertical: 1,
+  },
+  directGenreChip: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: THEME.radius.full,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
-  roleIcon: {
+  directGenreChipSelected: {
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    borderColor: '#EC4899',
+  },
+  directGenreChipText: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  directGenreChipTextSelected: {
+    color: '#F472B6',
+    fontWeight: '700',
+  },
+  directFirstSceneBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: THEME.radius.md,
+    marginTop: 2,
+  },
+  directFirstSceneBtnCyan: {
+    backgroundColor: '#0891B2',
+  },
+  directFirstSceneBtnPink: {
+    backgroundColor: '#DB2777',
+  },
+  directFirstSceneBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  turnsList: {
+    gap: 8,
+  },
+  sceneTurnCard: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  sceneTurnHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  sceneTurnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sceneNumberBadge: {
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  sceneNumberText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  sceneAuthorText: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+  },
+  playClipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#8B5CF6',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+  },
+  playClipBtnText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  generatingClipBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    gap: 6,
+  },
+  generatingClipText: {
+    color: '#F59E0B',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  voiceAttachedTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+    marginBottom: 6,
+    alignSelf: 'flex-start',
+  },
+  voiceAttachedTagText: {
+    color: '#10B981',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  sceneScriptText: {
+    color: '#FFF',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  thumbWrap: {
+    marginTop: 8,
+    height: 95,
+    borderRadius: 8,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#000',
+  },
+  thumbImg: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  thumbOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  thumbPlayCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(139, 92, 246, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  nextTurnCard: {
+    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.25)',
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  nextTurnIcon: {
     width: 32,
     height: 32,
     borderRadius: 16,
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
   },
-  roleTitle: {
+  nextTurnTitle: {
     color: '#FFF',
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '700',
-    marginBottom: 4,
+    marginBottom: 1,
   },
-  roleDesc: {
+  nextTurnDesc: {
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    lineHeight: 14,
+  },
+
+  /* Modal */
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  backdropBackground: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  dismissArea: {
+    flex: 1,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  modalTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  modalSub: {
     color: THEME.colors.textMuted,
     fontSize: 12,
     lineHeight: 16,
+    marginBottom: 16,
+  },
+  inputLabel: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  textInput: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    paddingHorizontal: 12,
+    height: 42,
+    color: '#FFF',
+    fontSize: 13,
+    marginBottom: 14,
+  },
+  modeToggleRow: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  modeOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    padding: 10,
+  },
+  modeOptionBtnActive: {
+    borderColor: '#06B6D4',
+    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+  },
+  modeOptionBtnActivePink: {
+    borderColor: '#EC4899',
+    backgroundColor: 'rgba(236, 72, 153, 0.12)',
+  },
+  modeOptionTitle: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  modeOptionDesc: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  genreScroll: {
+    marginBottom: 18,
+  },
+  genreChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    marginRight: 8,
+  },
+  genreChipSelected: {
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    borderColor: '#8B5CF6',
+  },
+  genreChipText: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  genreChipTextSelected: {
+    color: THEME.colors.primaryLight,
+    fontWeight: '700',
+  },
+  modalSubmitBtn: {
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSubmitBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

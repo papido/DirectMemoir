@@ -8,8 +8,9 @@ import {
   ScrollView,
   Image,
 } from 'react-native';
-import { ArrowLeft, Users, MessageCircle, MessageSquare, Play, Share2, Music, CheckCircle2 } from 'lucide-react-native';
+import { ArrowLeft, Users, MessageCircle, MessageSquare, Play, Share2, Music, CheckCircle2, UserCheck } from 'lucide-react-native';
 import { InviteModal } from '../components/InviteModal';
+import { JoinRoomAuthModal } from '../components/JoinRoomAuthModal';
 import { CreditBadge } from '../components/CreditBadge';
 import { inviteViaWhatsApp, inviteViaIMessage } from '../services/sharing';
 import { useAuthStore } from '../stores/authStore';
@@ -21,12 +22,22 @@ interface LobbyScreenProps {
   room: StoryRoom;
   onBack: () => void;
   onStartStory: () => void;
+  openCheckInOnLoad?: boolean;
 }
 
-export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartStory }) => {
+export const LobbyScreen: React.FC<LobbyScreenProps> = ({
+  room,
+  onBack,
+  onStartStory,
+  openCheckInOnLoad = false,
+}) => {
   const currentUser = useAuthStore((s) => s.user);
   const members = useRoomStore((s) => s.members);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  // Auto open check-in modal if explicitly requested, or if user is a guest / not in room members yet
+  const isGuestUser = !currentUser || currentUser.id.startsWith('guest_');
+  const isMember = members.some((m) => m.user_id === currentUser?.id);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(openCheckInOnLoad || (isGuestUser && !isMember));
 
   // Dynamic turn slots: If more than 2 friends joined (>3 total), expand slots for ensemble directing
   const isEnsemble = members.length > 3;
@@ -168,6 +179,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartS
           );
         })}
 
+        {/* Guest / Check-in CTA Banner if user is currently a guest or not yet member */}
+        {isGuestUser && (
+          <TouchableOpacity
+            style={styles.guestCheckInBanner}
+            onPress={() => setAuthModalOpen(true)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.guestCheckInLeft}>
+              <UserCheck size={18} color="#F59E0B" />
+              <View style={{ marginLeft: 10, flex: 1 }}>
+                <Text style={styles.guestCheckInTitle}>Director Check-In</Text>
+                <Text style={styles.guestCheckInSub}>
+                  Playing as @{currentUser?.username || 'Guest'}. Tap to change name, sign in or sign up.
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.guestCheckInAction}>Change →</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Start Game CTA */}
         <TouchableOpacity
           style={styles.startBtn}
@@ -184,6 +215,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({ room, onBack, onStartS
         visible={inviteModalOpen}
         room={room}
         onClose={() => setInviteModalOpen(false)}
+      />
+
+      {/* In-Room Check-In Modal (Sign In / Sign Up / Guest) */}
+      <JoinRoomAuthModal
+        visible={authModalOpen}
+        room={room}
+        onClose={() => setAuthModalOpen(false)}
       />
     </View>
   );
@@ -418,5 +456,38 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  guestCheckInBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+    borderRadius: THEME.radius.md,
+    padding: 14,
+    marginTop: 14,
+  },
+  guestCheckInLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  guestCheckInTitle: {
+    color: '#F59E0B',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  guestCheckInSub: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  guestCheckInAction: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 8,
   },
 });

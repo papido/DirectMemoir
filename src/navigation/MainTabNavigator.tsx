@@ -19,7 +19,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 interface MainTabNavigatorProps {
   onOpenCreate: (mode?: ProjectType) => void;
-  onOpenRoom: (room: StoryRoom) => void;
+  onOpenRoom: (room: StoryRoom, directToStory?: boolean) => void;
   onOpenPremiere: (room: StoryRoom) => void;
   onOpenProfileModal?: () => void;
 }
