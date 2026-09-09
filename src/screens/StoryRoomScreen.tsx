@@ -399,61 +399,6 @@ Sound: ${s2Sound}`;
         onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
       >
-        {/* Direct First Scene: Production Format Bar (Scene 1) */}
-        {turns.length === 0 && (
-          <View style={styles.firstSceneFormatCard}>
-            <View style={styles.firstSceneFormatHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={14} color="#F59E0B" />
-                <Text style={styles.firstSceneFormatBadge}>DIRECT FIRST SCENE</Text>
-              </View>
-              <Text style={styles.firstSceneFormatSub}>
-                {isMusicVideo ? '🎵 2m Music Video Set' : '🎬 30s Normal Scene Set'}
-              </Text>
-            </View>
-
-            <View style={styles.firstSceneToggleRow}>
-              <TouchableOpacity
-                style={[
-                  styles.firstSceneToggleBtn,
-                  !isMusicVideo && styles.firstSceneToggleBtnActiveCyan,
-                ]}
-                onPress={() => handleToggleProjectType('normal_scene')}
-                activeOpacity={0.8}
-              >
-                <Film size={14} color={!isMusicVideo ? '#22D3EE' : THEME.colors.textDim} />
-                <Text
-                  style={[
-                    styles.firstSceneToggleBtnText,
-                    !isMusicVideo && styles.firstSceneToggleBtnTextActiveCyan,
-                  ]}
-                >
-                  Normal Scene (30s • 3 Scenes)
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.firstSceneToggleBtn,
-                  isMusicVideo && styles.firstSceneToggleBtnActivePink,
-                ]}
-                onPress={() => handleToggleProjectType('music_video')}
-                activeOpacity={0.8}
-              >
-                <Music size={14} color={isMusicVideo ? '#F472B6' : THEME.colors.textDim} />
-                <Text
-                  style={[
-                    styles.firstSceneToggleBtnText,
-                    isMusicVideo && styles.firstSceneToggleBtnTextActivePink,
-                  ]}
-                >
-                  Music Video (2m • 12 Scenes)
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
           {Array.from({ length: Math.min(12, maxTurns) }).map((_, idx) => {

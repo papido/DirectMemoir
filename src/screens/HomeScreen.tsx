@@ -122,7 +122,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         overScrollMode="never"
         onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
         onContentSizeChange={(_w, h) => setContentHeight(h)}
-        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight}
+        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight + 20}
       >
         {/* Create Room Hero Banner */}
         <View style={styles.heroCard}>
@@ -281,7 +281,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 12,
-    paddingBottom: 40,
+    paddingBottom: 16,
   },
   heroCard: {
     backgroundColor: THEME.colors.surface,
@@ -390,11 +390,11 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
     padding: 18,
-    paddingBottom: 22,
+    paddingBottom: 16,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     marginTop: 2,
-    marginBottom: 24,
+    marginBottom: 12,
   },
   dispatchBadge: {
     flexDirection: 'row',

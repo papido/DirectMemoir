@@ -65,6 +65,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [containerHeight, setContainerHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
 
   // Modal Animation values: backdrop fades in, center modal springs up from bottom
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -277,6 +279,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
         showsVerticalScrollIndicator={false}
         bounces={false}
         overScrollMode="never"
+        onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
+        onContentSizeChange={(_w, h) => setContentHeight(h)}
+        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight + 15}
       >
         {/* Horizontal Crew Rooms Bar */}
         <View style={styles.crewBarSection}>
@@ -974,6 +979,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderWidth: 1,
     borderColor: THEME.colors.border,
+    marginTop: 2
   },
   workspaceCardDivider: {
     height: 1,
