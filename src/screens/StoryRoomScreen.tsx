@@ -109,7 +109,15 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       null;
     setCharA(validA);
     setCharB(validB);
-  }, [room.character_a_url, room.character_b_url, room.reference_images]);
+    setDescA(room.character_a_desc || '');
+    setDescB(room.character_b_desc || '');
+    if (!room.character_a_url && !room.character_a_desc) {
+      setShot1Subject('');
+    }
+    if (!room.character_b_url && !room.character_b_desc) {
+      setShot2Subject('');
+    }
+  }, [room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
   const [shot1Subject, setShot1Subject] = useState(

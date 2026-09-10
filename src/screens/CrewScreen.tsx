@@ -422,6 +422,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       duration_mode: isMusicVideo ? '2m' : '30s',
       genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
       status: 'in_progress', // Start directing right away!
+      character_a_url: null,
+      character_b_url: null,
+      character_a_desc: '',
+      character_b_desc: '',
+      reference_images: [],
     };
 
     try {
@@ -431,6 +436,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         genre: updatedRoom.genre,
         status: 'in_progress',
         current_scene_title: sceneTitle,
+        character_a_url: null,
+        character_b_url: null,
+        character_a_desc: '',
+        character_b_desc: '',
+        reference_images: [],
       });
     } catch (err) {
       console.warn('Failed to update room mode before directing:', err);
@@ -1309,7 +1319,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 54,
-    paddingBottom: 16,
+    paddingBottom: 12,
     backgroundColor: THEME.colors.surface,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
@@ -1345,7 +1355,7 @@ const styles = StyleSheet.create({
   /* Horizontal Crew Rooms Bar */
   crewBarSection: {
     paddingTop: 6,
-    paddingBottom: 6,
+    paddingBottom: 8,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
     backgroundColor: 'rgba(15, 23, 42, 0.4)',
@@ -1472,7 +1482,7 @@ const styles = StyleSheet.create({
 
   /* Selected Room Detail Workspace */
   roomDetailWorkspace: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingTop: 8,
     paddingBottom: 4,
   },
@@ -1483,7 +1493,7 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.lg,
     paddingHorizontal: 8,
     paddingTop: 8,
-    paddingBottom: 10,
+    paddingBottom: 14,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
