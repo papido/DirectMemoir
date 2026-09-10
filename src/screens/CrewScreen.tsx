@@ -286,6 +286,48 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     );
   };
 
+  // Delete Short Movie on Long Press with confirmation alert
+  const handleDeleteShortMovie = (movie: ShortMovieItem) => {
+    if (!selectedRoom) return;
+
+    if (shortMovies.length <= 1) {
+      Alert.alert(
+        'Cannot Delete',
+        'You must keep at least one short movie in this crew room.'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Delete Short Movie',
+      `Are you sure you want to delete "${movie.title}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const updated = shortMovies.filter((m) => m.id !== movie.id);
+              setShortMovies(updated);
+
+              if (selectedMovieId === movie.id) {
+                setSelectedMovieId(updated[0]?.id || null);
+              }
+
+              await AsyncStorage.setItem(
+                `@cinerelay_short_movies_${selectedRoom.id}`,
+                JSON.stringify(updated)
+              );
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to delete short movie.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // Direct First Scene Mode Choice (Normal Scene vs Music Video)
   const [directMode, setDirectMode] = useState<ProjectType>(
     route?.params?.initialMode || selectedRoom?.project_type || 'normal_scene'
@@ -648,13 +690,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             isSelected && styles.shortMovieChipActive,
                           ]}
                           onPress={() => setSelectedMovieId(movie.id)}
+                          onLongPress={() => handleDeleteShortMovie(movie)}
+                          delayLongPress={500}
                           activeOpacity={0.8}
                         >
-                          <View style={[styles.shortMovieBadgePill, isSelected && styles.shortMovieBadgePillActive]}>
-                            <Text style={[styles.shortMovieBadgePillText, isSelected && styles.shortMovieBadgePillTextActive]}>
-                              Movie {idx + 1}
-                            </Text>
-                          </View>
                           <Text
                             style={[
                               styles.shortMovieChipText,
@@ -680,9 +719,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Sparkles size={16} color="#8B5CF6" />
                     <Text style={styles.videoGenTitle}>Members Video Generation</Text>
-                  </View>
-                  <View style={styles.carouselScrollHintBadge}>
-                    <Text style={styles.carouselScrollHintText}>Scroll ➔</Text>
                   </View>
                 </View>
 
@@ -1303,7 +1339,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   scrollContent: {
-    paddingBottom: 24,
+    paddingBottom: 10,
   },
 
   /* Horizontal Crew Rooms Bar */
@@ -1447,7 +1483,7 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.lg,
     paddingHorizontal: 8,
     paddingTop: 8,
-    paddingBottom: 20,
+    paddingBottom: 10,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
@@ -2056,7 +2092,7 @@ const styles = StyleSheet.create({
   },
   carouselSceneCard: {
     width: CAROUSEL_CARD_WIDTH,
-    minHeight: 255,
+    minHeight: 275,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 12,
@@ -2083,7 +2119,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   carouselThumbWrap: {
-    height: 142,
+    height: 154,
     borderRadius: 8,
     overflow: 'hidden',
     position: 'relative',
@@ -2103,7 +2139,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   carouselDirectActionBox: {
-    height: 142,
+    height: 154,
     borderRadius: 8,
     backgroundColor: 'rgba(6, 182, 212, 0.08)',
     borderWidth: 1.5,
@@ -2115,9 +2151,9 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   carouselDirectIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: 'rgba(6, 182, 212, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2136,7 +2172,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   carouselRenderingBox: {
-    height: 142,
+    height: 154,
     borderRadius: 8,
     backgroundColor: 'rgba(245, 158, 11, 0.08)',
     borderWidth: 1,
@@ -2157,7 +2193,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
   },
   carouselLockedBox: {
-    height: 142,
+    height: 154,
     borderRadius: 8,
     backgroundColor: 'rgba(255, 255, 255, 0.03)',
     borderWidth: 1,
@@ -2549,7 +2585,7 @@ const styles = StyleSheet.create({
   /* Carousel + Card (Most Left Side) */
   carouselAddCard: {
     width: CAROUSEL_CARD_WIDTH,
-    minHeight: 255,
+    minHeight: 275,
     backgroundColor: 'rgba(139, 92, 246, 0.06)',
     borderRadius: THEME.radius.lg,
     padding: 16,
@@ -2613,7 +2649,7 @@ const styles = StyleSheet.create({
   /* Carousel Final Stitch Card */
   carouselFinalStitchCard: {
     width: CAROUSEL_CARD_WIDTH,
-    minHeight: 255,
+    minHeight: 275,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 12,
@@ -2661,7 +2697,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   carouselStitchPendingBox: {
-    height: 142,
+    height: 154,
     borderRadius: 8,
     backgroundColor: 'rgba(16, 185, 129, 0.05)',
     borderWidth: 1,
