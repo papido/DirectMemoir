@@ -193,7 +193,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <UserPlus size={13} color="#F59E0B" />
             <Text style={styles.dispatchBadgeText}>CREW DISPATCH</Text>
           </View>
-          <Text style={styles.dispatchTitle}>Join or Assemble a Production Crew</Text>
+          <Text style={styles.dispatchTitle}>Join a Production Crew</Text>
           <Text style={styles.dispatchDesc}>
             Collaborate turn-by-turn with friends. Enter a writers room invite code or recruit directors to your film set.
           </Text>
@@ -216,31 +216,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Text style={styles.joinBtnText}>{isJoining ? 'Joining...' : 'Join'}</Text>
               <ArrowRight size={14} color="#FFF" style={{ marginLeft: 4 }} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Direct Invite Share Buttons */}
-          <View style={styles.shareChannelsTitleRow}>
-            <Text style={styles.shareChannelsLabel}>RECRUIT CREW VIA MESSAGING</Text>
-          </View>
-
-          <View style={styles.channelButtonsRow}>
-            <TouchableOpacity
-              style={styles.whatsAppActionBtn}
-              onPress={handleShareWhatsApp}
-              activeOpacity={0.8}
-            >
-              <MessageCircle size={15} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.actionBtnText}>WhatsApp</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.iMessageActionBtn}
-              onPress={handleShareIMessage}
-              activeOpacity={0.8}
-            >
-              <MessageSquare size={15} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.actionBtnText}>iMessage</Text>
             </TouchableOpacity>
           </View>
         </View>

@@ -120,6 +120,23 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
     setReferenceImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
+  const handleBack = () => {
+    setReferenceImages([]);
+    setCharacterADesc('');
+    setCharacterBDesc('');
+    setTitle('');
+    onBack();
+  };
+
+  React.useEffect(() => {
+    return () => {
+      setReferenceImages([]);
+      setCharacterADesc('');
+      setCharacterBDesc('');
+      setTitle('');
+    };
+  }, []);
+
   const handleCreate = async () => {
     if (!title.trim()) return;
     const room = await createRoom(
@@ -147,7 +164,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <TouchableOpacity
-              onPress={onBack}
+              onPress={handleBack}
               style={styles.backBtn}
               activeOpacity={0.7}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}

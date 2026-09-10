@@ -74,13 +74,13 @@ Deno.serve(async (req: Request) => {
     }
 
     // Determine target turns to process:
-    // If music_video: process the single turn passed by turnIndex (or latest turn if unspecified)
-    // If normal_scene: process the 3 turns of the 30-second scene
+    // If turnIndex is provided or music_video: process the single 10-second scene turn
+    // If blockIndex fallback: process block turns
     let currentBlockTurns: TurnData[] = [];
     let startTurnIdx = 0;
-    let targetTurnNumber = 1;
+    let targetTurnNumber = turnIndex || (allTurns ? allTurns.length : 1);
 
-    if (isMusicVideo) {
+    if (turnIndex || isMusicVideo) {
       targetTurnNumber = turnIndex || allTurns.length;
       startTurnIdx = targetTurnNumber - 1;
       const targetTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) || allTurns[allTurns.length - 1];
@@ -101,7 +101,7 @@ Deno.serve(async (req: Request) => {
     console.log(
       isMusicVideo
         ? `🎬 [orchestrate-media] Music Video "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s)`
-        : `🎬 [orchestrate-media] Normal Scene "${room.title}" - Generating 30s Block (Turns 1 to 3)`
+        : `🎬 [orchestrate-media] Normal Scene "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`
     );
 
     // 3. Fetch Audio Segments for this track (if associated with custom Suno track)
@@ -259,7 +259,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     
     // Continuity frame: condition on prior turn's last frame or room's last_frame_url
     let previousLastFrameUrl: string | null = room.last_frame_url || null;
-    if (isMusicVideo && targetTurnNumber > 1) {
+    if (targetTurnNumber > 1) {
       const prevTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber - 1);
       if (prevTurn && (prevTurn as any).last_frame_url) {
         previousLastFrameUrl = (prevTurn as any).last_frame_url;
@@ -384,9 +384,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       const videoRes = await fetch(newlyRenderedUrl);
       const videoBuffer = await videoRes.arrayBuffer();
 
-      const storagePath = isMusicVideo
-        ? `rooms/${roomId}/scene_${targetTurnNumber}_10s.mp4`
-        : `rooms/${roomId}/block_${blockIndex}_30s.mp4`;
+      const storagePath = `rooms/${roomId}/scene_${targetTurnNumber}_10s.mp4`;
 
       const { error: uploadError } = await supabase.storage
         .from("story-media")
@@ -408,14 +406,10 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     // Update room's block_video_urls array
     const existingBlockUrls = room.block_video_urls || [];
     const updatedBlockUrls = [...existingBlockUrls];
-    if (isMusicVideo) {
-      updatedBlockUrls[targetTurnNumber - 1] = storedVideoUrl;
-    } else {
-      updatedBlockUrls[blockIndex - 1] = storedVideoUrl;
-    }
+    updatedBlockUrls[targetTurnNumber - 1] = storedVideoUrl;
 
     const finalLastFrameUrl = lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
-    const isFinalCompletion = isMusicVideo ? targetTurnNumber >= 12 : blockIndex >= 1;
+    const isFinalCompletion = isMusicVideo ? targetTurnNumber >= 12 : targetTurnNumber >= 3;
 
     let masterVideoUrl = storedVideoUrl;
 
@@ -427,25 +421,19 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
       // 1. Collect all video clips across all scenes
       let allClipUrls: string[] = [];
-      if (isMusicVideo) {
-        // Collect from all turns in order
-        const { data: refreshedTurns } = await supabase
-          .from("story_turns")
-          .select("clip_video_url, turn_index")
-          .eq("room_id", roomId)
-          .order("turn_index", { ascending: true });
+      const { data: refreshedTurns } = await supabase
+        .from("story_turns")
+        .select("clip_video_url, turn_index")
+        .eq("room_id", roomId)
+        .order("turn_index", { ascending: true });
 
-        allClipUrls = (refreshedTurns || [])
-          .map((t: any) => t.clip_video_url)
-          .filter(Boolean);
+      allClipUrls = (refreshedTurns || [])
+        .map((t: any) => t.clip_video_url)
+        .filter(Boolean);
 
-        // Ensure current clip is included if latest turn wasn't in refreshedTurns yet
-        if (allClipUrls.length === 0 || allClipUrls[allClipUrls.length - 1] !== storedVideoUrl) {
-          allClipUrls.push(storedVideoUrl);
-        }
-      } else {
-        // Normal 30s scene: clipVideoUrls has all rendered clips from currentBlockTurns
-        allClipUrls = clipVideoUrls.length > 0 ? clipVideoUrls : [storedVideoUrl];
+      // Ensure current clip is included if latest turn wasn't in refreshedTurns yet
+      if (allClipUrls.length === 0 || allClipUrls[allClipUrls.length - 1] !== storedVideoUrl) {
+        allClipUrls.push(storedVideoUrl);
       }
 
       console.log(`🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher...`);

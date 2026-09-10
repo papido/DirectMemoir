@@ -435,16 +435,18 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const isFinalCompletion = updatedTurns.length >= maxTurns;
         const currentTurnNumber = updatedTurns.length;
 
-        // Music videos trigger generation after EVERY turn (10s)
-        // Normal scenes trigger generation on turn 3 (30s)
-        const shouldTriggerGeneration = isMusicVideo ? true : updatedTurns.length >= maxTurns;
+        // Both normal scenes (3 scenes x 10s = 30s) and music videos (12 scenes x 10s = 2m)
+        // render a 10s video clip immediately after each prompt turn!
+        // At the final turn (Turn 3 for 30s normal scenes, Turn 12 for 2m music video),
+        // all 10s clips are stitched together into the master film.
+        const shouldTriggerGeneration = true;
 
-        const nextStatus = isFinalCompletion ? 'generating_media' : (shouldTriggerGeneration ? 'generating_media' : 'in_progress');
+        const nextStatus = isFinalCompletion ? 'generating_media' : 'in_progress';
 
         const updatedRoom: StoryRoom = {
           ...activeRoom,
           status: nextStatus,
-          current_block_index: isMusicVideo ? currentTurnNumber : 1,
+          current_block_index: currentTurnNumber,
           current_turn_user_id: isFinalCompletion ? null : user.id,
         };
 
@@ -454,9 +456,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         });
 
         if (shouldTriggerGeneration) {
-          // For music video: pass currentTurnNumber as turnIndex
-          // For normal scene: blockIndex 1
-          get().startMediaGeneration(activeRoom.id, 1, isFinalCompletion, isMusicVideo ? currentTurnNumber : undefined);
+          get().startMediaGeneration(activeRoom.id, Math.ceil(currentTurnNumber / 3), isFinalCompletion, currentTurnNumber);
         }
 
         return true;
@@ -475,19 +475,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
       const hasImages = (activeRoom?.reference_images && activeRoom.reference_images.length > 0);
       const isMusicVideo = activeRoom?.project_type === 'music_video' || activeRoom?.duration_mode === '2m';
-      const sceneNum = turnIndex || (isMusicVideo ? (get().turns.length || 1) : 1);
+      const sceneNum = turnIndex || (get().turns.length || 1);
+      const totalScenes = isMusicVideo ? 12 : 3;
 
       set({
         isGenerating: true,
         generationStage: 1,
         extractedFrames: [],
         generationProgress: isMusicVideo
-          ? `[Scene ${sceneNum}/12] Writing poetic lyrics & camera storyboard (GPT-5.6-Luna)...`
-          : 'Writing poetic lyrics and video storyboard prompts (GPT-5.6-Luna)...',
+          ? `[Scene ${sceneNum}/${totalScenes}] Writing poetic lyrics & camera storyboard (GPT-5.6-Luna)...`
+          : `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with 2-shot voice lip-sync (GPT-5.6-Luna)...`,
       });
 
-      // Deduct credit only on Turn 1 / Block 1
-      const isInitialRun = isMusicVideo ? sceneNum === 1 : blockIndex === 1;
+      // Deduct credit only on Scene 1
+      const isInitialRun = sceneNum === 1;
       if (isInitialRun) {
         useAuthStore.getState().updateCreditsLocally(-1);
       }
@@ -498,7 +499,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           generationStage: 2,
           generationProgress: isMusicVideo
             ? `Syncing to 10s audio segment ${sceneNum} (${(sceneNum - 1) * 10}s - ${sceneNum * 10}s)...`
-            : 'Verifying soundtrack sync for 30s scene...',
+            : `Syncing dialogue & sound effects for 10s Scene ${sceneNum}...`,
         });
       }, 2500);
 
@@ -507,8 +508,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
         set({
           generationStage: 3,
           generationProgress: isMusicVideo
-            ? `[Scene ${sceneNum}/12] Rendering 10s video with frame continuity (Fal.ai MiniMax)...`
-            : 'Rendering 30s scene with last-frame continuity (Fal.ai MiniMax)...',
+            ? `[Scene ${sceneNum}/${totalScenes}] Rendering 10s video with frame continuity (Fal.ai MiniMax)...`
+            : `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai MiniMax)...`,
         });
       }, 5000);
 
@@ -517,8 +518,10 @@ export const useRoomStore = create<RoomState>((set, get) => {
         set({
           generationStage: 4,
           generationProgress: isFinal
-            ? 'Stitching all twelve 10s clips into final 2-minute master film with full soundtrack...'
-            : (isMusicVideo ? `Finalizing 10s clip for Scene ${sceneNum}...` : 'Finalizing 30-second scene video...'),
+            ? (isMusicVideo
+                ? 'Stitching all twelve 10s clips into final 2-minute master film with full soundtrack...'
+                : 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...')
+            : `Finalizing 10s clip for Scene ${sceneNum}...`,
         });
       }, 8000);
 
@@ -535,13 +538,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
           const currentClipVideo = edgeData?.blockVideoUrl || defaultVideo;
           const existingBlocks = get().activeRoom?.block_video_urls || [];
           const updatedBlocks = [...existingBlocks];
-          const slotIdx = isMusicVideo ? (sceneNum - 1) : (blockIndex - 1);
+          const slotIdx = sceneNum - 1;
           updatedBlocks[slotIdx] = currentClipVideo;
 
-          // Update turns locally with the clip video url
+          // Update turns locally with the clip video url for this scene (both normal scenes and music videos)
           const currentTurns = get().turns;
           const updatedTurns = currentTurns.map((t) => {
-            if (isMusicVideo && t.turn_index === sceneNum) {
+            if (t.turn_index === sceneNum) {
               return {
                 ...t,
                 clip_video_url: currentClipVideo,
@@ -559,7 +562,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : get().activeRoom?.master_video_url,
             block_video_urls: updatedBlocks,
             last_frame_url: edgeData?.lastFrameUrl || get().activeRoom?.last_frame_url,
-            current_block_index: isMusicVideo ? sceneNum : blockIndex,
+            current_block_index: sceneNum,
           };
 
           set((state) => ({

@@ -25,6 +25,7 @@ import {
   Music,
   Edit3,
   UserCheck,
+  UserPlus,
   RefreshCw,
   Scissors,
   Camera,
@@ -79,10 +80,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   );
 
   const [charA, setCharA] = useState<string | null>(
-    room.character_a_url ?? (room.reference_images && room.reference_images[0]) ?? null
+    (room.character_a_url && room.character_a_url.trim()) ||
+    (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
+    null
   );
   const [charB, setCharB] = useState<string | null>(
-    room.character_b_url ?? (room.reference_images && room.reference_images[1]) ?? null
+    (room.character_b_url && room.character_b_url.trim()) ||
+    (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+    null
   );
   const [descA, setDescA] = useState<string>(room.character_a_desc || '');
   const [descB, setDescB] = useState<string>(room.character_b_desc || '');
@@ -92,6 +97,19 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isSwappingChar, setIsSwappingChar] = useState(false);
   const [activeSlotForModal, setActiveSlotForModal] = useState<'A' | 'B' | null>(null);
   const [charModalVisible, setCharModalVisible] = useState(false);
+
+  React.useEffect(() => {
+    const validA =
+      (room.character_a_url && room.character_a_url.trim()) ||
+      (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
+      null;
+    const validB =
+      (room.character_b_url && room.character_b_url.trim()) ||
+      (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+      null;
+    setCharA(validA);
+    setCharB(validB);
+  }, [room.character_a_url, room.character_b_url, room.reference_images]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
   const [shot1Subject, setShot1Subject] = useState(
@@ -512,6 +530,8 @@ Sound: ${s2Sound}`;
 
   const handleDismissWithoutSaving = () => {
     // Dismiss modal and discard unsaved edits / snaps
+    setTempPhotoUri(null);
+    setTempDescText('');
     setCharModalVisible(false);
   };
 
@@ -579,10 +599,7 @@ Sound: ${s2Sound}`;
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={styles.backBtn}>
@@ -606,6 +623,7 @@ Sound: ${s2Sound}`;
         keyboardDismissMode="on-drag"
         onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       >
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
@@ -657,23 +675,31 @@ Sound: ${s2Sound}`;
               onPress={() => handleOpenCharacterModal('A')}
               activeOpacity={0.85}
             >
-              <Image
-                source={{
-                  uri:
-                    charA ||
-                    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
-                }}
-                style={styles.charImage}
-                resizeMode="cover"
-              />
-              <View style={styles.charBadge}>
-                <Text style={styles.charBadgeText}>Character 1</Text>
-              </View>
+              {charA ? (
+                <>
+                  <Image
+                    source={{ uri: charA }}
+                    style={styles.charImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.charBadge}>
+                    <Text style={styles.charBadgeText}>Character 1</Text>
+                  </View>
 
-              <View style={styles.charEditPill}>
-                <Edit3 size={10} color="#FFF" />
-                <Text style={styles.charEditPillText}>Edit / Snap</Text>
-              </View>
+                  <View style={styles.charEditPill}>
+                    <Edit3 size={10} color="#FFF" />
+                    <Text style={styles.charEditPillText}>Edit / Snap</Text>
+                  </View>
+                </>
+              ) : (
+                <View style={styles.emptyCharBox}>
+                  <View style={styles.emptyCharIconWrap}>
+                    <UserPlus size={18} color="#EC4899" />
+                  </View>
+                  <Text style={styles.emptyCharTitle}>Character 1</Text>
+                  <Text style={styles.emptyCharSub}>+ Add Photo</Text>
+                </View>
+              )}
             </TouchableOpacity>
 
             {/* Character 2 */}
@@ -682,23 +708,31 @@ Sound: ${s2Sound}`;
               onPress={() => handleOpenCharacterModal('B')}
               activeOpacity={0.85}
             >
-              <Image
-                source={{
-                  uri:
-                    charB ||
-                    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&auto=format&fit=crop&q=80',
-                }}
-                style={styles.charImage}
-                resizeMode="cover"
-              />
-              <View style={styles.charBadge}>
-                <Text style={styles.charBadgeText}>Character 2</Text>
-              </View>
+              {charB ? (
+                <>
+                  <Image
+                    source={{ uri: charB }}
+                    style={styles.charImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.charBadge}>
+                    <Text style={styles.charBadgeText}>Character 2</Text>
+                  </View>
 
-              <View style={styles.charEditPill}>
-                <Edit3 size={10} color="#FFF" />
-                <Text style={styles.charEditPillText}>Edit / Snap</Text>
-              </View>
+                  <View style={styles.charEditPill}>
+                    <Edit3 size={10} color="#FFF" />
+                    <Text style={styles.charEditPillText}>Edit / Snap</Text>
+                  </View>
+                </>
+              ) : (
+                <View style={[styles.emptyCharBox, styles.emptyCharBoxB]}>
+                  <View style={[styles.emptyCharIconWrap, styles.emptyCharIconWrapB]}>
+                    <UserPlus size={18} color="#8B5CF6" />
+                  </View>
+                  <Text style={styles.emptyCharTitle}>Character 2</Text>
+                  <Text style={styles.emptyCharSub}>+ Add Photo</Text>
+                </View>
+              )}
             </TouchableOpacity>
 
             {/* Previous Video Screenshot Context */}
@@ -767,7 +801,7 @@ Sound: ${s2Sound}`;
                       </Text>
                     </View>
 
-                    {hasVideo && (
+                    {hasVideo ? (
                       <TouchableOpacity
                         style={styles.playSceneBtn}
                         activeOpacity={0.8}
@@ -781,6 +815,11 @@ Sound: ${s2Sound}`;
                         <Play size={11} color="#FFF" fill="#FFF" />
                         <Text style={styles.playSceneBtnText}>Play (10s)</Text>
                       </TouchableOpacity>
+                    ) : (
+                      <View style={styles.generatingClipBadge}>
+                        <ActivityIndicator size="small" color="#F59E0B" />
+                        <Text style={styles.generatingClipText}>Rendering 10s Video</Text>
+                      </View>
                     )}
                   </View>
 
@@ -873,6 +912,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Subject}
                   onChangeText={setShot1Subject}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 2. Camera */}
@@ -883,6 +923,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Camera}
                   onChangeText={setShot1Camera}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 3. Action */}
@@ -895,6 +936,7 @@ Sound: ${s2Sound}`;
                   numberOfLines={2}
                   value={shot1Action}
                   onChangeText={setShot1Action}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 4. Dialogue */}
@@ -928,6 +970,7 @@ Sound: ${s2Sound}`;
                   numberOfLines={2}
                   value={shot1Dialogue}
                   onChangeText={setShot1Dialogue}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 5. Sound */}
@@ -938,6 +981,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Sound}
                   onChangeText={setShot1Sound}
+                  keyboardAppearance="dark"
                 />
               </View>
 
@@ -960,6 +1004,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Subject}
                   onChangeText={setShot2Subject}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 2. Camera */}
@@ -970,6 +1015,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Camera}
                   onChangeText={setShot2Camera}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 3. Action */}
@@ -982,6 +1028,7 @@ Sound: ${s2Sound}`;
                   numberOfLines={2}
                   value={shot2Action}
                   onChangeText={setShot2Action}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 4. Dialogue */}
@@ -1015,6 +1062,7 @@ Sound: ${s2Sound}`;
                   numberOfLines={2}
                   value={shot2Dialogue}
                   onChangeText={setShot2Dialogue}
+                  keyboardAppearance="dark"
                 />
 
                 {/* 5. Sound */}
@@ -1025,6 +1073,7 @@ Sound: ${s2Sound}`;
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Sound}
                   onChangeText={setShot2Sound}
+                  keyboardAppearance="dark"
                 />
               </View>
             </>
@@ -1049,6 +1098,7 @@ Sound: ${s2Sound}`;
                 textAlignVertical="top"
                 value={sceneText}
                 onChangeText={setSceneText}
+                keyboardAppearance="dark"
               />
             </>
           )}
@@ -1066,8 +1116,8 @@ Sound: ${s2Sound}`;
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
                   {currentTurnIndex >= maxTurns
-                    ? (isMusicVideo ? 'Render 2m Music Video' : 'Render 30s Master Film')
-                    : 'Submit Scene & Pass Relay'}
+                    ? (isMusicVideo ? 'Render & Stitch 2m Music Video' : 'Render & Stitch 30s Master Film')
+                    : `Render Scene ${currentTurnIndex} (10s) & Pass Relay`}
                 </Text>
               </>
             )}
@@ -1192,6 +1242,7 @@ Sound: ${s2Sound}`;
                 multiline
                 numberOfLines={4}
                 textAlignVertical="top"
+                keyboardAppearance="dark"
               />
 
               {/* In-Modal Notice when photo is inserted/snapped and text prompt is not empty */}
@@ -1222,7 +1273,7 @@ Sound: ${s2Sound}`;
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 };
 
@@ -1433,6 +1484,47 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 4,
     elevation: 3,
+  },
+  emptyCharBox: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+    borderStyle: 'dashed',
+    borderWidth: 1.5,
+    borderColor: 'rgba(236, 72, 153, 0.45)',
+    borderRadius: THEME.radius.md,
+    backgroundColor: 'rgba(236, 72, 153, 0.05)',
+  },
+  emptyCharBoxB: {
+    borderColor: 'rgba(139, 92, 246, 0.45)',
+    backgroundColor: 'rgba(139, 92, 246, 0.05)',
+  },
+  emptyCharIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(236, 72, 153, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  emptyCharIconWrapB: {
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+  },
+  emptyCharTitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 9,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  emptyCharSub: {
+    color: THEME.colors.textDim,
+    fontSize: 8,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 2,
   },
   charImage: {
     width: '100%',
@@ -1850,6 +1942,20 @@ const styles = StyleSheet.create({
   playSceneBtnText: {
     color: '#FFF',
     fontSize: 11,
+    fontWeight: '700',
+  },
+  generatingClipBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    gap: 6,
+  },
+  generatingClipText: {
+    color: '#F59E0B',
+    fontSize: 10,
     fontWeight: '700',
   },
   sceneThumbWrap: {
