@@ -11,7 +11,7 @@ export function getRoomInviteLink(roomId: string): string {
 export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): string {
   const isMusicVideo = room.project_type === 'music_video';
   const modeDetails = isMusicVideo
-    ? `\n🎵 Genre: ${room.genre} (${room.bpm} BPM in ${room.musical_key})`
+    ? `\n🎵 Format: 2-Minute Music Video`
     : `\n🎬 Format: 30-Second Normal Scene (Voice & Lip-Sync)`;
 
   return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a ${isMusicVideo ? '2-minute music video' : '30-second short film'} together!\n\n🎞️ Film: "${room.title}"${modeDetails}\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
@@ -49,7 +49,7 @@ export async function inviteViaWhatsApp(room: StoryRoom, senderName?: string): P
 }
 
 /**
- * Open iMessage / SMS with pre-filled room invite message
+ * Open iMessage with pre-filled room invite message
  */
 export async function inviteViaIMessage(room: StoryRoom, senderName?: string): Promise<boolean> {
   const message = formatInviteMessage(room, senderName);

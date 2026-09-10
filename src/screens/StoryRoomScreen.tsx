@@ -36,6 +36,9 @@ import {
   EyeOff,
   Play,
   X,
+  ImageIcon,
+  ImagePlus,
+  AlertCircle,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -49,7 +52,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
-import { supabase, uploadReferenceImage, uploadVoiceAudio } from '../services/supabase';
+import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio } from '../services/supabase';
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
@@ -76,23 +79,34 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   );
 
   const [charA, setCharA] = useState<string | null>(
-    room.character_a_url || (room.reference_images && room.reference_images[0]) || null
+    room.character_a_url ?? (room.reference_images && room.reference_images[0]) ?? null
   );
   const [charB, setCharB] = useState<string | null>(
-    room.character_b_url || (room.reference_images && room.reference_images[1]) || null
+    room.character_b_url ?? (room.reference_images && room.reference_images[1]) ?? null
   );
+  const [descA, setDescA] = useState<string>(room.character_a_desc || '');
+  const [descB, setDescB] = useState<string>(room.character_b_desc || '');
+  const [tempDescText, setTempDescText] = useState<string>('');
+  const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
+  const [isSavingChar, setIsSavingChar] = useState(false);
   const [isSwappingChar, setIsSwappingChar] = useState(false);
+  const [activeSlotForModal, setActiveSlotForModal] = useState<'A' | 'B' | null>(null);
+  const [charModalVisible, setCharModalVisible] = useState(false);
 
-  // Shot 1 Directed Inputs (00:00.000 - 00:05.000)
-  const [shot1Subject, setShot1Subject] = useState('');
+  // Shot 1 Directed Inputs (00:00 - 00:05)
+  const [shot1Subject, setShot1Subject] = useState(
+    room.character_a_desc?.trim() || ''
+  );
   const [shot1Camera, setShot1Camera] = useState('');
   const [shot1Action, setShot1Action] = useState('');
   const [shot1Dialogue, setShot1Dialogue] = useState('');
   const [shot1Sound, setShot1Sound] = useState('');
   const [shot1AudioUrl, setShot1AudioUrl] = useState<string | null>(null);
 
-  // Shot 2 Directed Inputs (00:05.000 - 00:10.000)
-  const [shot2Subject, setShot2Subject] = useState('');
+  // Shot 2 Directed Inputs (00:05 - 00:10)
+  const [shot2Subject, setShot2Subject] = useState(
+    room.character_b_desc?.trim() || ''
+  );
   const [shot2Camera, setShot2Camera] = useState('');
   const [shot2Action, setShot2Action] = useState('');
   const [shot2Dialogue, setShot2Dialogue] = useState('');
@@ -100,7 +114,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [shot2AudioUrl, setShot2AudioUrl] = useState<string | null>(null);
 
   // Voice recording state
-  const [recordingShot, setRecordingShot] = useState<1 | 2 | null>(null);
+  const [recordingField, setRecordingField] = useState<string | null>(null);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
@@ -141,11 +155,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     };
   }, []);
 
-  const startVoiceRecording = async (shotNum: 1 | 2) => {
+  const [transcribingField, setTranscribingField] = useState<string | null>(null);
+
+  const startVoiceRecording = async (fieldKey: string) => {
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Microphone Access Needed', 'Please allow microphone access to record character dialogue.');
+        Alert.alert('Microphone Access Needed', 'Please allow microphone access to record voice audio.');
         return;
       }
 
@@ -156,28 +172,75 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
-      setRecordingShot(shotNum);
+      setRecordingField(fieldKey);
     } catch (err: any) {
       console.warn('Voice recording start error:', err);
       Alert.alert('Recording Error', err?.message || 'Failed to start voice recording.');
     }
   };
 
-  const stopVoiceRecording = async (shotNum: 1 | 2) => {
+  const stopVoiceRecording = async (fieldKey: string) => {
     try {
       setIsUploadingVoice(true);
+      setTranscribingField(fieldKey);
       await audioRecorder.stop();
       const localUri = audioRecorder.uri;
-      setRecordingShot(null);
+      setRecordingField(null);
 
       if (localUri) {
+        const shotNum = fieldKey.startsWith('s1_') ? 1 : 2;
         const uploadedUrl = await uploadVoiceAudio(room.id, localUri, shotNum);
-        if (shotNum === 1) {
-          setShot1AudioUrl(uploadedUrl);
-          setShot1Dialogue('[Voice Audio Attached]');
-        } else {
-          setShot2AudioUrl(uploadedUrl);
-          setShot2Dialogue('[Voice Audio Attached]');
+
+        // Transcribe voice audio to text
+        const promptHint = fieldKey.includes('dialogue')
+          ? 'Character dialogue in a movie scene'
+          : fieldKey.includes('camera')
+          ? 'Cinematic camera shot direction'
+          : fieldKey.includes('action')
+          ? 'Character action and physical movement'
+          : fieldKey.includes('sound')
+          ? 'Foley sound effects and ambient audio'
+          : 'Scene direction prompt with subject, camera, action, dialogue, sound';
+
+        const transcribed = await transcribeVoiceAudio(uploadedUrl || localUri, promptHint);
+        const resultText = transcribed || 'Voice note recorded.';
+
+        switch (fieldKey) {
+          case 's1_subject':
+            setShot1Subject(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's1_camera':
+            setShot1Camera(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's1_action':
+            setShot1Action(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's1_dialogue':
+            setShot1AudioUrl(uploadedUrl);
+            setShot1Dialogue(resultText);
+            break;
+          case 's1_sound':
+            setShot1Sound(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's2_subject':
+            setShot2Subject(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's2_camera':
+            setShot2Camera(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's2_action':
+            setShot2Action(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 's2_dialogue':
+            setShot2AudioUrl(uploadedUrl);
+            setShot2Dialogue(resultText);
+            break;
+          case 's2_sound':
+            setShot2Sound(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
+          case 'mv_prompt':
+            setSceneText(prev => prev ? `${prev} ${resultText}` : resultText);
+            break;
         }
       }
     } catch (err: any) {
@@ -185,7 +248,48 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       Alert.alert('Audio Upload Error', 'Failed to save voice recording.');
     } finally {
       setIsUploadingVoice(false);
+      setTranscribingField(null);
     }
+  };
+
+  const renderRecordButton = (fieldKey: string) => {
+    const isThisFieldRecording = recordingField === fieldKey;
+    const isThisFieldTranscribing = transcribingField === fieldKey && isUploadingVoice;
+
+    if (isThisFieldRecording || isThisFieldTranscribing) {
+      return (
+        <TouchableOpacity
+          style={styles.micRecordingBtn}
+          onPress={() => stopVoiceRecording(fieldKey)}
+          activeOpacity={0.8}
+          disabled={isThisFieldTranscribing}
+        >
+          {isThisFieldTranscribing ? (
+            <>
+              <ActivityIndicator size="small" color="#FFF" />
+              <Text style={styles.micRecordingBtnText}>Transcribing...</Text>
+            </>
+          ) : (
+            <>
+              <Square size={12} color="#FFF" fill="#FFF" />
+              <Text style={styles.micRecordingBtnText}>Stop</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      );
+    }
+
+    return (
+      <TouchableOpacity
+        style={styles.micBtn}
+        onPress={() => startVoiceRecording(fieldKey)}
+        activeOpacity={0.8}
+        disabled={isUploadingVoice || Boolean(recordingField)}
+      >
+        <Mic size={12} color="#8B5CF6" />
+        <Text style={styles.micBtnText}>Record</Text>
+      </TouchableOpacity>
+    );
   };
 
   const removeVoice = (shotNum: 1 | 2) => {
@@ -199,7 +303,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   };
 
   const handleFillExampleHints = () => {
-    setShot1Subject('Character 1.');
+    const c1Label = descA.trim() ? `Character 1 (${descA.trim()}).` : 'Character 1.';
+    const c2Label = descB.trim() ? `Character 2 (${descB.trim()}).` : 'Character 2.';
+
+    setShot1Subject(c1Label);
     setShot1Camera('Close-up on Character 1, facing camera.');
     setShot1Action('Character 1 speaks urgently, gesturing with their hands.');
     if (!shot1AudioUrl) {
@@ -207,7 +314,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     }
     setShot1Sound('Footsteps on wet pavement, distant sirens.');
 
-    setShot2Subject('Character 2.');
+    setShot2Subject(c2Label);
     setShot2Camera('Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.');
     setShot2Action('Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.');
     if (!shot2AudioUrl) {
@@ -217,7 +324,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   };
 
   const format10sPrompt = () => {
-    const s1Subject = shot1Subject.trim() || 'Character 1.';
+    const defaultS1 = descA.trim() ? `Character 1 (${descA.trim()}).` : 'Character 1.';
+    const defaultS2 = descB.trim() ? `Character 2 (${descB.trim()}).` : 'Character 2.';
+
+    const s1Subject = shot1Subject.trim() || defaultS1;
     const s1Camera = shot1Camera.trim() || 'Close-up on Character 1, facing camera.';
     const s1Action = shot1Action.trim() || 'Character 1 speaks urgently, gesturing with their hands.';
     const s1Dialogue = shot1AudioUrl
@@ -225,7 +335,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       : (shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
     const s1Sound = shot1Sound.trim() || 'Footsteps on wet pavement, distant sirens.';
 
-    const s2Subject = shot2Subject.trim() || 'Character 2.';
+    const s2Subject = shot2Subject.trim() || defaultS2;
     const s2Camera = shot2Camera.trim() || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
     const s2Action = shot2Action.trim() || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
     const s2Dialogue = shot2AudioUrl
@@ -233,14 +343,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       : (shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
     const s2Sound = shot2Sound.trim() || 'Sound of distant sirens rises.';
 
-    return `[Shot 1: 00:00.000 - 00:05.000]
+    return `[Shot 1: 00:00 - 00:05]
 Subject: ${s1Subject}
 Camera: ${s1Camera}
 Action: ${s1Action}
 Dialogue: ${s1Dialogue}
 Sound: ${s1Sound}
 
-[Shot 2: 00:05.000 - 00:10.000]
+[Shot 2: 00:05 - 00:10]
 Subject: ${s2Subject}
 Camera: ${s2Camera}
 Action: ${s2Action}
@@ -314,8 +424,46 @@ Sound: ${s2Sound}`;
     }
   };
 
-  const handleSwapCharacter = async (characterSlot: 'A' | 'B') => {
+  const handleOpenCharacterModal = (slot: 'A' | 'B') => {
+    setActiveSlotForModal(slot);
+    setTempDescText(slot === 'A' ? descA : descB);
+    setTempPhotoUri(slot === 'A' ? charA : charB);
+    setCharModalVisible(true);
+  };
+
+  const handlePickFromCamera = async () => {
     try {
+      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Required', 'Camera access is needed to capture reference photos.');
+        return;
+      }
+
+      setIsSwappingChar(true);
+      const result = await ImagePicker.launchCameraAsync({
+        allowsEditing: true,
+        aspect: [16, 9],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets && result.assets[0]?.uri) {
+        setTempPhotoUri(result.assets[0].uri);
+      }
+    } catch (err: any) {
+      console.warn('Camera photo error:', err);
+    } finally {
+      setIsSwappingChar(false);
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Required', 'Photo library access is needed to pick reference art.');
+        return;
+      }
+
       setIsSwappingChar(true);
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
@@ -325,48 +473,108 @@ Sound: ${s2Sound}`;
       });
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
-        const localUri = result.assets[0].uri;
-        const uploadedUrl = await uploadReferenceImage(
-          room.id,
-          localUri,
-          characterSlot === 'A' ? 10 : 20
-        );
-
-        if (characterSlot === 'A') {
-          setCharA(uploadedUrl);
-          await supabase.from('story_rooms').update({ character_a_url: uploadedUrl }).eq('id', room.id);
-        } else {
-          setCharB(uploadedUrl);
-          await supabase.from('story_rooms').update({ character_b_url: uploadedUrl }).eq('id', room.id);
-        }
-
-        Alert.alert(
-          'Character Updated',
-          `Character ${characterSlot} has been swapped for upcoming scenes while maintaining story continuity!`
-        );
+        setTempPhotoUri(result.assets[0].uri);
       }
-    } catch (err) {
-      console.warn('Swap character error:', err);
+    } catch (err: any) {
+      console.warn('Gallery picker error:', err);
     } finally {
       setIsSwappingChar(false);
     }
   };
 
-  // Genre specific prompt inspirations
-  const getPromptInspiration = () => {
-    switch (room.genre) {
-      case '80s Synthwave':
-        return 'Describe Character A and Character B driving through neon highways or singing into a retro microphone...';
-      case 'Cyberpunk':
-        return 'Describe a towering neon holographic megacity, dark rain, or high-tech espionage...';
-      case 'Orchestral Fantasy':
-        return 'Describe ancient stone ruins, sweeping mountain vistas, or an impending duel...';
-      case 'Lo-Fi Anime':
-        return 'Describe a peaceful sunlit bedroom, train ride through Tokyo, or coffee shop reflections...';
-      case 'Film Noir':
-        return 'Describe trench coats, venetian blind shadows, a mysterious phone call, or smoky bar...';
-      default:
-        return 'Describe the characters, visual mood, and the dramatic turning point...';
+  const handleRemovePhoto = async () => {
+    if (!activeSlotForModal) return;
+    const slot = activeSlotForModal;
+    setTempPhotoUri(null);
+
+    try {
+      if (slot === 'A') {
+        setCharA(null);
+        const updatedRefs = [...(room.reference_images || [])];
+        if (updatedRefs.length > 0) updatedRefs[0] = '';
+        await updateRoom(room.id, {
+          character_a_url: null,
+          reference_images: updatedRefs,
+        });
+      } else {
+        setCharB(null);
+        const updatedRefs = [...(room.reference_images || [])];
+        if (updatedRefs.length > 1) updatedRefs[1] = '';
+        await updateRoom(room.id, {
+          character_b_url: null,
+          reference_images: updatedRefs,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Failed to immediately remove photo:', err);
+    }
+  };
+
+  const handleDismissWithoutSaving = () => {
+    // Dismiss modal and discard unsaved edits / snaps
+    setCharModalVisible(false);
+  };
+
+  const handleSaveCharacterDetails = async () => {
+    if (!activeSlotForModal) return;
+    const slot = activeSlotForModal;
+    const trimmed = tempDescText.trim();
+    const photoUriToSave = tempPhotoUri;
+    setIsSavingChar(true);
+
+    try {
+      let finalPhotoUrl = photoUriToSave;
+      if (
+        photoUriToSave &&
+        (photoUriToSave.startsWith('file://') ||
+          photoUriToSave.startsWith('content://') ||
+          photoUriToSave.startsWith('ph://'))
+      ) {
+        finalPhotoUrl = await uploadReferenceImage(
+          room.id,
+          photoUriToSave,
+          slot === 'A' ? 10 : 20
+        );
+      }
+
+      if (slot === 'A') {
+        setDescA(trimmed);
+        setShot1Subject(trimmed);
+        setCharA(finalPhotoUrl);
+        const updatedRefs = [...(room.reference_images || [])];
+        if (finalPhotoUrl) {
+          updatedRefs[0] = finalPhotoUrl;
+        } else {
+          updatedRefs[0] = '';
+        }
+        await updateRoom(room.id, {
+          character_a_desc: trimmed,
+          character_a_url: finalPhotoUrl,
+          reference_images: updatedRefs,
+        });
+      } else {
+        setDescB(trimmed);
+        setShot2Subject(trimmed);
+        setCharB(finalPhotoUrl);
+        const updatedRefs = [...(room.reference_images || [])];
+        if (finalPhotoUrl) {
+          updatedRefs[1] = finalPhotoUrl;
+        } else {
+          updatedRefs[1] = '';
+        }
+        await updateRoom(room.id, {
+          character_b_desc: trimmed,
+          character_b_url: finalPhotoUrl,
+          reference_images: updatedRefs,
+        });
+      }
+
+      setCharModalVisible(false);
+    } catch (err: any) {
+      console.warn('Failed to save character details:', err);
+      Alert.alert('Error', 'Failed to save character details. Please try again.');
+    } finally {
+      setIsSavingChar(false);
     }
   };
 
@@ -382,11 +590,11 @@ Sound: ${s2Sound}`;
         </TouchableOpacity>
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle} numberOfLines={1}>
-            {room.title}
+            {room.current_scene_title || room.title}
           </Text>
           <Text style={styles.headerSub}>
             Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns}
-            {isMusicVideo ? ` • ${currentGenre}` : ' • 30s Scene'}
+            {isMusicVideo ? ' • 2m Scene' : ' • 30s Scene'}
           </Text>
         </View>
         <CreditBadge />
@@ -433,23 +641,22 @@ Sound: ${s2Sound}`;
           })}
         </View>
 
-        {/* Character Continuity & Swap Strip */}
+        {/* Character Continuity & Casting Strip */}
         <View style={styles.characterContinuityCard}>
           <View style={styles.characterContinuityHeader}>
             <View style={styles.charHeaderLeft}>
               <UserCheck size={16} color="#EC4899" />
-              <Text style={styles.charSectionTitle}>Visual Character References</Text>
+              <Text style={styles.charSectionTitle}>Visual Character References (Optional)</Text>
             </View>
-            {turns.length >= 1 && (
-              <View style={styles.swapNoticeBadge}>
-                <Text style={styles.swapNoticeText}>Swap Allowed</Text>
-              </View>
-            )}
           </View>
 
           <View style={styles.charactersRow}>
-            {/* Character A */}
-            <View style={styles.charBox}>
+            {/* Character 1 */}
+            <TouchableOpacity
+              style={styles.charBox}
+              onPress={() => handleOpenCharacterModal('A')}
+              activeOpacity={0.85}
+            >
               <Image
                 source={{
                   uri:
@@ -457,25 +664,24 @@ Sound: ${s2Sound}`;
                     'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
                 }}
                 style={styles.charImage}
+                resizeMode="cover"
               />
               <View style={styles.charBadge}>
-                <Text style={styles.charBadgeText}>Character 1 (Image 1)</Text>
+                <Text style={styles.charBadgeText}>Character 1</Text>
               </View>
-              {turns.length >= 1 && (
-                <TouchableOpacity
-                  style={styles.swapBtn}
-                  onPress={() => handleSwapCharacter('A')}
-                  activeOpacity={0.8}
-                  disabled={isSwappingChar}
-                >
-                  <RefreshCw size={11} color="#FFF" />
-                  <Text style={styles.swapBtnText}>Replace</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+
+              <View style={styles.charEditPill}>
+                <Edit3 size={10} color="#FFF" />
+                <Text style={styles.charEditPillText}>Edit / Snap</Text>
+              </View>
+            </TouchableOpacity>
 
             {/* Character 2 */}
-            <View style={styles.charBox}>
+            <TouchableOpacity
+              style={styles.charBox}
+              onPress={() => handleOpenCharacterModal('B')}
+              activeOpacity={0.85}
+            >
               <Image
                 source={{
                   uri:
@@ -483,62 +689,29 @@ Sound: ${s2Sound}`;
                     'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&auto=format&fit=crop&q=80',
                 }}
                 style={styles.charImage}
+                resizeMode="cover"
               />
               <View style={styles.charBadge}>
-                <Text style={styles.charBadgeText}>Character 2 (Image 2)</Text>
+                <Text style={styles.charBadgeText}>Character 2</Text>
               </View>
-              {turns.length >= 1 && (
-                <TouchableOpacity
-                  style={styles.swapBtn}
-                  onPress={() => handleSwapCharacter('B')}
-                  activeOpacity={0.8}
-                  disabled={isSwappingChar}
-                >
-                  <RefreshCw size={11} color="#FFF" />
-                  <Text style={styles.swapBtnText}>Replace</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+
+              <View style={styles.charEditPill}>
+                <Edit3 size={10} color="#FFF" />
+                <Text style={styles.charEditPillText}>Edit / Snap</Text>
+              </View>
+            </TouchableOpacity>
 
             {/* Previous Video Screenshot Context */}
             {lastVideoScreenshot && (
               <View style={styles.charBox}>
-                <Image source={{ uri: lastVideoScreenshot }} style={styles.charImage} />
+                <Image source={{ uri: lastVideoScreenshot }} style={styles.charImage} resizeMode="cover" />
                 <View style={[styles.charBadge, { backgroundColor: '#8B5CF6' }]}>
                   <Text style={styles.charBadgeText}>Last Video Frame</Text>
                 </View>
               </View>
             )}
           </View>
-
-          {/* Character descriptions for prompting continuity */}
-          {(room.character_a_desc || room.character_b_desc) && (
-            <View style={styles.charDescContainer}>
-              {room.character_a_desc ? (
-                <Text style={styles.charDescLine} numberOfLines={1}>
-                  <Text style={styles.charDescBold}>Character 1: </Text>
-                  {room.character_a_desc}
-                </Text>
-              ) : null}
-              {room.character_b_desc ? (
-                <Text style={styles.charDescLine} numberOfLines={1}>
-                  <Text style={styles.charDescBold}>Character 2: </Text>
-                  {room.character_b_desc}
-                </Text>
-              ) : null}
-            </View>
-          )}
         </View>
-
-        {/* 10-Second Audio Segment Context Banner (Music Video Only) */}
-        {isMusicVideo && (
-          <View style={styles.segmentBanner}>
-            <Scissors size={14} color="#06B6D4" />
-            <Text style={styles.segmentBannerText}>
-              Scored to 10s Segment {Math.min(maxTurns, currentTurnIndex)} ({(Math.min(maxTurns, currentTurnIndex) - 1) * 10}s - {Math.min(maxTurns, currentTurnIndex) * 10}s)
-            </Text>
-          </View>
-        )}
 
         {/* Status Callout Banner */}
         <View
@@ -658,26 +831,17 @@ Sound: ${s2Sound}`;
               {/* Normal Scene 2-Shot Studio Header Actions */}
               <View style={styles.directorActionRow}>
                 <TouchableOpacity
-                  style={styles.quickPresetBtn}
-                  onPress={handleFillExampleHints}
-                  activeOpacity={0.8}
-                >
-                  <Sparkles size={12} color="#F59E0B" />
-                  <Text style={styles.quickPresetBtnText}>Fill Example Script</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
                   style={styles.previewToggleBtn}
                   onPress={() => setShowPromptPreview(!showPromptPreview)}
                   activeOpacity={0.8}
                 >
                   {showPromptPreview ? (
-                    <EyeOff size={12} color={THEME.colors.primaryLight} />
+                    <EyeOff size={13} color="#F59E0B" />
                   ) : (
-                    <Eye size={12} color={THEME.colors.primaryLight} />
+                    <Eye size={13} color="#F59E0B" />
                   )}
                   <Text style={styles.previewToggleBtnText}>
-                    {showPromptPreview ? 'Hide Prompt' : 'Preview 10s Prompt'}
+                    {showPromptPreview ? 'Hide 10s Prompt Preview' : 'Preview 10s Prompt'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -691,14 +855,14 @@ Sound: ${s2Sound}`;
               )}
 
               {/* ========================================================= */}
-              {/* SHOT 1: 00:00.000 - 00:05.000 */}
+              {/* SHOT 1: 00:00 - 00:05 */}
               {/* ========================================================= */}
               <View style={styles.shotCard}>
                 <View style={styles.shotTitleRow}>
                   <View style={styles.shotPill}>
                     <Text style={styles.shotPillText}>SHOT 1</Text>
                   </View>
-                  <Text style={styles.shotTimestamp}>00:00.000 - 00:05.000 (5s)</Text>
+                  <Text style={styles.shotTimestamp}>00:00 - 00:05 (5s)</Text>
                 </View>
 
                 {/* 1. Subject */}
@@ -733,42 +897,14 @@ Sound: ${s2Sound}`;
                   onChangeText={setShot1Action}
                 />
 
-                {/* 4. Dialogue (with Voice Mic Upload) */}
-                <View style={styles.fieldLabelRow}>
-                  <Text style={styles.fieldLabel}>Dialogue</Text>
-                  {recordingShot === 1 ? (
-                    <TouchableOpacity
-                      style={styles.micRecordingBtn}
-                      onPress={() => stopVoiceRecording(1)}
-                      activeOpacity={0.8}
-                      disabled={isUploadingVoice}
-                    >
-                      {isUploadingVoice ? (
-                        <ActivityIndicator size="small" color="#FFF" />
-                      ) : (
-                        <>
-                          <Square size={12} color="#FFF" fill="#FFF" />
-                          <Text style={styles.micRecordingBtnText}>Stop Recording</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.micBtn}
-                      onPress={() => startVoiceRecording(1)}
-                      activeOpacity={0.8}
-                    >
-                      <Mic size={12} color="#8B5CF6" />
-                      <Text style={styles.micBtnText}>Record Voice</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                {/* 4. Dialogue */}
+                <Text style={styles.fieldLabel}>Dialogue</Text>
 
                 {shot1AudioUrl && (
                   <View style={styles.voiceAttachedBanner}>
                     <View style={styles.voiceAttachedLeft}>
                       <Volume2 size={13} color="#10B981" />
-                      <Text style={styles.voiceAttachedText}>🎙️ Voice Uploaded (Text disabled)</Text>
+                      <Text style={styles.voiceAttachedText}>🎙️ Voice Audio Attached</Text>
                     </View>
                     <TouchableOpacity
                       style={styles.removeVoiceBtn}
@@ -785,13 +921,11 @@ Sound: ${s2Sound}`;
                   style={[
                     styles.fieldInput,
                     styles.fieldInputMulti,
-                    Boolean(shot1AudioUrl) && styles.fieldInputDisabled,
                   ]}
                   placeholder={'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."'}
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
-                  editable={!shot1AudioUrl}
                   value={shot1Dialogue}
                   onChangeText={setShot1Dialogue}
                 />
@@ -808,14 +942,14 @@ Sound: ${s2Sound}`;
               </View>
 
               {/* ========================================================= */}
-              {/* SHOT 2: 00:05.000 - 00:10.000 */}
+              {/* SHOT 2: 00:05 - 00:10 */}
               {/* ========================================================= */}
               <View style={[styles.shotCard, { marginTop: 16 }]}>
                 <View style={styles.shotTitleRow}>
                   <View style={[styles.shotPill, { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
                     <Text style={[styles.shotPillText, { color: '#22D3EE' }]}>SHOT 2</Text>
                   </View>
-                  <Text style={styles.shotTimestamp}>00:05.000 - 00:10.000 (5s)</Text>
+                  <Text style={styles.shotTimestamp}>00:05 - 00:10 (5s)</Text>
                 </View>
 
                 {/* 1. Subject */}
@@ -850,42 +984,14 @@ Sound: ${s2Sound}`;
                   onChangeText={setShot2Action}
                 />
 
-                {/* 4. Dialogue (with Voice Mic Upload) */}
-                <View style={styles.fieldLabelRow}>
-                  <Text style={styles.fieldLabel}>Dialogue</Text>
-                  {recordingShot === 2 ? (
-                    <TouchableOpacity
-                      style={styles.micRecordingBtn}
-                      onPress={() => stopVoiceRecording(2)}
-                      activeOpacity={0.8}
-                      disabled={isUploadingVoice}
-                    >
-                      {isUploadingVoice ? (
-                        <ActivityIndicator size="small" color="#FFF" />
-                      ) : (
-                        <>
-                          <Square size={12} color="#FFF" fill="#FFF" />
-                          <Text style={styles.micRecordingBtnText}>Stop Recording</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.micBtn}
-                      onPress={() => startVoiceRecording(2)}
-                      activeOpacity={0.8}
-                    >
-                      <Mic size={12} color="#8B5CF6" />
-                      <Text style={styles.micBtnText}>Record Voice</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                {/* 4. Dialogue */}
+                <Text style={styles.fieldLabel}>Dialogue</Text>
 
                 {shot2AudioUrl && (
                   <View style={styles.voiceAttachedBanner}>
                     <View style={styles.voiceAttachedLeft}>
                       <Volume2 size={13} color="#10B981" />
-                      <Text style={styles.voiceAttachedText}>🎙️ Voice Uploaded (Text disabled)</Text>
+                      <Text style={styles.voiceAttachedText}>🎙️ Voice Audio Attached</Text>
                     </View>
                     <TouchableOpacity
                       style={styles.removeVoiceBtn}
@@ -902,13 +1008,11 @@ Sound: ${s2Sound}`;
                   style={[
                     styles.fieldInput,
                     styles.fieldInputMulti,
-                    Boolean(shot2AudioUrl) && styles.fieldInputDisabled,
                   ]}
                   placeholder={'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.'}
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
-                  editable={!shot2AudioUrl}
                   value={shot2Dialogue}
                   onChangeText={setShot2Dialogue}
                 />
@@ -927,8 +1031,13 @@ Sound: ${s2Sound}`;
           ) : (
             <>
               {/* Music Video Freeform Prompt / Lyrics Studio */}
+              <View style={styles.fieldLabelRow}>
+                <Text style={styles.fieldLabel}>Scene Prompt & Lyrics</Text>
+                {renderRecordButton('mv_prompt')}
+              </View>
+
               <Text style={styles.inspirationText}>
-                💡 Tip: {getPromptInspiration()}
+                💡 Tip: Only 1 character is singing at a time
               </Text>
 
               <TextInput
@@ -978,6 +1087,141 @@ Sound: ${s2Sound}`;
           }}
         />
       )}
+
+      {/* Unified Character Casting Modal (Photos & Text in 1 Modal) */}
+      <Modal
+        visible={charModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleDismissWithoutSaving}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+        >
+          <View style={styles.sourcePickerCard}>
+            <View style={styles.pickerHeader}>
+              <View style={styles.pickerHeaderTitleRow}>
+                <UserCheck size={18} color="#EC4899" />
+                <Text style={styles.pickerTitle}>
+                  Character {activeSlotForModal === 'A' ? '1' : '2'} Casting
+                </Text>
+              </View>
+              <TouchableOpacity onPress={handleDismissWithoutSaving} style={styles.closeBtn}>
+                <X size={18} color={THEME.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {/* Photo Upload Options */}
+              <Text style={styles.modalSectionLabel}>1. REFERENCE PHOTO (CAMERA OR GALLERY)</Text>
+              
+              <View style={styles.modalPhotoActionsRow}>
+                <TouchableOpacity
+                  style={[styles.modalPhotoActionBtn, { borderColor: 'rgba(236, 72, 153, 0.4)' }]}
+                  onPress={handlePickFromCamera}
+                  activeOpacity={0.8}
+                  disabled={isSwappingChar || isSavingChar}
+                >
+                  <View style={[styles.modalPhotoIconBox, { backgroundColor: 'rgba(236, 72, 153, 0.15)' }]}>
+                    <Camera size={18} color="#EC4899" />
+                  </View>
+                  <View style={styles.modalPhotoTextCol}>
+                    <Text style={styles.modalPhotoActionTitle}>Snap Camera</Text>
+                    <Text style={styles.modalPhotoActionSub}>Take live photo</Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modalPhotoActionBtn, { borderColor: 'rgba(139, 92, 246, 0.4)' }]}
+                  onPress={handlePickFromGallery}
+                  activeOpacity={0.8}
+                  disabled={isSwappingChar || isSavingChar}
+                >
+                  <View style={[styles.modalPhotoIconBox, { backgroundColor: 'rgba(139, 92, 246, 0.15)' }]}>
+                    <ImageIcon size={18} color="#8B5CF6" />
+                  </View>
+                  <View style={styles.modalPhotoTextCol}>
+                    <Text style={styles.modalPhotoActionTitle}>Photo Gallery</Text>
+                    <Text style={styles.modalPhotoActionSub}>Upload from album</Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+
+              {/* Photo Preview Indicator (Shows user has snapped or uploaded) */}
+              {tempPhotoUri ? (
+                <View style={styles.modalSelectedPhotoCard}>
+                  <Image source={{ uri: tempPhotoUri }} style={styles.modalSelectedThumb} />
+                  <View style={styles.modalSelectedInfo}>
+                    <View style={styles.modalSelectedBadgeRow}>
+                      <CheckCircle size={13} color="#10B981" />
+                      <Text style={styles.modalSelectedBadgeText}>Photo Selected</Text>
+                    </View>
+                    <Text style={styles.modalSelectedSubText}>
+                      Reference photo ready. Tap Remove to delete this image.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.modalRemovePhotoBtn}
+                    onPress={handleRemovePhoto}
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Trash2 size={15} color="#EF4444" />
+                    <Text style={styles.modalRemovePhotoText}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {/* Text Description */}
+              <View style={styles.modalTextHeaderRow}>
+                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE (TEXT PROMPT)</Text>
+                <Sparkles size={12} color="#8B5CF6" />
+              </View>
+
+              <TextInput
+                style={styles.charDescModalInput}
+                placeholder={
+                  activeSlotForModal === 'A'
+                    ? 'Describe Character 1 appearance: face features, hair style & color, clothing/outfit, distinctive accessories, and overall aesthetic vibe...'
+                    : 'Describe Character 2 appearance: face features, hair style & color, clothing/outfit, distinctive accessories, and overall aesthetic vibe...'
+                }
+                placeholderTextColor={THEME.colors.textDim}
+                value={tempDescText}
+                onChangeText={setTempDescText}
+                multiline
+                numberOfLines={4}
+                textAlignVertical="top"
+              />
+
+              {/* In-Modal Notice when photo is inserted/snapped and text prompt is not empty */}
+              {tempPhotoUri && tempDescText.trim().length > 0 ? (
+                <View style={styles.modalNoticeBanner}>
+                  <AlertCircle size={15} color="#F59E0B" />
+                  <Text style={styles.modalNoticeBannerText}>
+                    Both photo reference & appearance text prompt will be used together for character consistency.
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.modalActionsRow}>
+                <TouchableOpacity
+                  style={[styles.modalSaveBtn, { flex: 1, alignItems: 'center' }, isSavingChar && { opacity: 0.7 }]}
+                  onPress={handleSaveCharacterDetails}
+                  activeOpacity={0.8}
+                  disabled={isSavingChar}
+                >
+                  {isSavingChar ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : (
+                    <Text style={styles.modalSaveBtnText}>Save & Apply Prompt</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -991,7 +1235,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingTop: 54,
     paddingBottom: 16,
     borderBottomWidth: 1,
@@ -1016,14 +1260,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   scrollContent: {
-    padding: 20,
+    width: '100%',
+    paddingHorizontal: 0,
+    paddingTop: 16,
     paddingBottom: 40,
   },
   firstSceneFormatCard: {
+    width: '100%',
     backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.md,
-    padding: 12,
-    borderWidth: 1,
+    borderRadius: 0,
+    padding: 16,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
     borderColor: 'rgba(139, 92, 246, 0.3)',
     marginBottom: 16,
     gap: 10,
@@ -1083,6 +1333,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   trackerRow: {
+    width: '100%',
+    paddingHorizontal: 16,
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 16,
@@ -1121,18 +1373,23 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   characterContinuityCard: {
+    width: '100%',
     backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.lg,
-    padding: 12,
+    borderRadius: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     marginBottom: 12,
-    borderWidth: 1,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
     borderColor: THEME.colors.border,
   },
   characterContinuityHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 8,
   },
   charHeaderLeft: {
     flexDirection: 'row',
@@ -1156,18 +1413,26 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   charactersRow: {
+    width: '100%',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 18,
   },
   charBox: {
-    flex: 1,
-    marginHorizontal: 3,
+    width: 96,
+    height: 128,
     position: 'relative',
     borderRadius: THEME.radius.md,
     overflow: 'hidden',
-    height: 86,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
   },
   charImage: {
     width: '100%',
@@ -1178,45 +1443,64 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    paddingVertical: 2,
+    backgroundColor: 'rgba(0, 0, 0, 0.82)',
+    paddingVertical: 3,
+    paddingHorizontal: 4,
     alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
   },
   charBadgeText: {
     color: '#FFF',
-    fontSize: 8,
+    fontSize: 9,
     fontWeight: '800',
+    letterSpacing: 0.4,
   },
-  swapBtn: {
+  charActionOverlay: {
     position: 'absolute',
     top: 4,
     right: 4,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    flexDirection: 'row',
+    gap: 4,
+  },
+  charActionIconBtn: {
+    backgroundColor: 'rgba(0,0,0,0.82)',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 2,
-    paddingHorizontal: 5,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
     borderRadius: 4,
-    borderWidth: 0.5,
+    borderWidth: 0.8,
     borderColor: '#EC4899',
+    gap: 3,
   },
-  swapBtnText: {
+  charActionTextBtn: {
+    borderColor: '#8B5CF6',
+  },
+  charActionIconText: {
     color: '#FFF',
-    fontSize: 8,
+    fontSize: 9,
     fontWeight: '700',
-    marginLeft: 2,
   },
   charDescContainer: {
     marginTop: 10,
     paddingTop: 8,
     borderTopWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
-    gap: 4,
+    gap: 6,
+  },
+  charDescClickRow: {
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderRadius: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
   },
   charDescLine: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    lineHeight: 15,
+    lineHeight: 16,
   },
   charDescBold: {
     color: THEME.colors.primaryLight,
@@ -1240,12 +1524,16 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   calloutBanner: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: THEME.radius.lg,
-    padding: 14,
+    borderRadius: 0,
+    padding: 16,
     marginBottom: 16,
-    borderWidth: 1,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
   },
   myTurnBanner: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -1269,6 +1557,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   scriptHistorySection: {
+    width: '100%',
+    paddingHorizontal: 16,
     marginBottom: 16,
   },
   historyHeading: {
@@ -1279,9 +1569,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   scriptCard: {
+    width: '100%',
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.md,
-    padding: 12,
+    padding: 14,
     marginBottom: 8,
     borderLeftWidth: 3,
     borderLeftColor: THEME.colors.primary,
@@ -1306,10 +1597,14 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   editorCard: {
+    width: '100%',
     backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.xl,
+    borderRadius: 0,
     padding: 18,
-    borderWidth: 1,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
     borderColor: THEME.colors.border,
   },
   editorHeader: {
@@ -1383,16 +1678,16 @@ const styles = StyleSheet.create({
   previewToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: THEME.radius.sm,
     gap: 5,
   },
   previewToggleBtnText: {
-    color: THEME.colors.primaryLight,
+    color: '#F59E0B',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   promptPreviewCard: {
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -1590,5 +1885,294 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 12,
     fontWeight: '600',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 7, 10, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 12,
+  },
+  sourcePickerCard: {
+    width: '100%',
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  pickerHeaderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pickerTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  pickerSub: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginBottom: 16,
+  },
+  closeBtn: {
+    padding: 4,
+  },
+  sourceOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.lg,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  sourceIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  sourceTextWrap: {
+    flex: 1,
+  },
+  sourceOptionTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  sourceOptionSub: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  cancelPickerBtn: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 4,
+  },
+  cancelPickerText: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  quickDescRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 12,
+  },
+  quickDescChip: {
+    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
+  },
+  quickDescChipText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  charDescModalInput: {
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    padding: 12,
+    color: '#FFF',
+    fontSize: 13,
+    lineHeight: 18,
+    minHeight: 100,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  modalCancelBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: THEME.radius.md,
+  },
+  modalCancelBtnText: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modalSaveBtn: {
+    backgroundColor: THEME.colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: THEME.radius.md,
+  },
+  modalSaveBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  charEditPill: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 0.8,
+    borderColor: 'rgba(236, 72, 153, 0.7)',
+    gap: 3,
+  },
+  charEditPillText: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  modalSectionLabel: {
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+  },
+  modalPhotoActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 16,
+  },
+  modalPhotoActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    borderWidth: 1,
+    gap: 8,
+  },
+  modalPhotoIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalPhotoTextCol: {
+    flex: 1,
+  },
+  modalPhotoActionTitle: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalPhotoActionSub: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    marginTop: 1,
+  },
+  modalTextHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  modalHelpText: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    lineHeight: 15,
+    marginBottom: 10,
+  },
+  modalSelectedPhotoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: THEME.radius.md,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+    marginBottom: 16,
+    gap: 10,
+  },
+  modalSelectedThumb: {
+    width: 54,
+    height: 72,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.surfaceSubtle,
+  },
+  modalSelectedInfo: {
+    flex: 1,
+  },
+  modalSelectedBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 2,
+  },
+  modalSelectedBadgeText: {
+    color: '#10B981',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  modalSelectedSubText: {
+    color: THEME.colors.textDim,
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  modalRemovePhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  modalRemovePhotoText: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  modalNoticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderRadius: THEME.radius.md,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+    marginBottom: 14,
+    gap: 8,
+  },
+  modalNoticeBannerText: {
+    flex: 1,
+    color: '#FBBF24',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 15,
   },
 });

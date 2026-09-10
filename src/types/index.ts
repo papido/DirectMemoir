@@ -98,6 +98,7 @@ export interface StoryRoom {
   last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
+  current_scene_title?: string | null;
   created_at: string;
   members_count?: number;
 }

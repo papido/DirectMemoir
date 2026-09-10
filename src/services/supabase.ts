@@ -127,3 +127,28 @@ export async function uploadVoiceAudio(
     return audioUri;
   }
 }
+
+/**
+ * Transcribe recorded voice audio to text using the transcribe-audio edge function (Whisper API)
+ */
+export async function transcribeVoiceAudio(
+  audioUrl: string,
+  promptHint?: string
+): Promise<string> {
+  try {
+    const { data, error } = await supabase.functions.invoke('transcribe-audio', {
+      body: { audioUrl, promptHint },
+    });
+
+    if (error) {
+      console.warn('transcribe-audio edge function error:', error);
+      return '';
+    }
+
+    return (data?.text || '').trim();
+  } catch (err) {
+    console.warn('Voice transcription failed:', err);
+    return '';
+  }
+}
+

@@ -19,6 +19,7 @@ import {
   UserPlus,
   Plus,
   Film,
+  Clapperboard,
   Music,
   Play,
   Share2,
@@ -42,11 +43,17 @@ import { GENRES } from '../constants/music';
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 
 interface CrewScreenProps {
+  route?: {
+    params?: {
+      initialMode?: ProjectType;
+      openCreate?: boolean;
+    };
+  };
   onOpenRoom: (room: StoryRoom, directToStory?: boolean, originTab?: 'HomeTab' | 'CrewTab') => void;
   onOpenCreate: () => void;
 }
 
-export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate }) => {
+export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpenCreate }) => {
   const currentUser = useAuthStore((s) => s.user);
   const {
     userRooms,
@@ -121,6 +128,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
 
+  // Direct first scene title modal state
+  const [isSceneTitleModalOpen, setIsSceneTitleModalOpen] = useState(false);
+  const [sceneTitleInput, setSceneTitleInput] = useState('');
+  const [isDirectingScene, setIsDirectingScene] = useState(false);
+
   // Find currently selected room
   const selectedRoom = userRooms.find((r) => r.id === selectedRoomId) || (userRooms.length > 0 ? userRooms[0] : null);
 
@@ -175,53 +187,92 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
 
   // Direct First Scene Mode Choice (Normal Scene vs Music Video)
   const [directMode, setDirectMode] = useState<ProjectType>(
-    selectedRoom?.project_type || 'normal_scene'
+    route?.params?.initialMode || selectedRoom?.project_type || 'normal_scene'
   );
   const [directGenre, setDirectGenre] = useState<string>(
     selectedRoom?.genre || GENRES[0].name
   );
 
-  // Sync mode with selected room
+  // Track initialMode received from navigation
+  const lastParamModeRef = useRef<ProjectType | null>(null);
+
+  useEffect(() => {
+    if (route?.params?.initialMode && route.params.initialMode !== lastParamModeRef.current) {
+      lastParamModeRef.current = route.params.initialMode;
+      const mode = route.params.initialMode;
+      setDirectMode(mode);
+      setNewRoomMode(mode);
+      if (userRooms.length === 0 || route.params.openCreate) {
+        setIsCreateModalOpen(true);
+      }
+    }
+  }, [route?.params?.initialMode, route?.params?.openCreate, userRooms.length]);
+
+  // Sync mode with selected room when selectedRoom changes
+  const prevRoomIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (selectedRoom) {
-      setDirectMode(selectedRoom.project_type || 'normal_scene');
+      if (selectedRoom.id !== prevRoomIdRef.current) {
+        prevRoomIdRef.current = selectedRoom.id;
+        if (!route?.params?.initialMode) {
+          setDirectMode(selectedRoom.project_type || 'normal_scene');
+        }
+      }
       if (selectedRoom.genre) {
         setDirectGenre(selectedRoom.genre);
       }
     }
-  }, [selectedRoom?.id, selectedRoom?.project_type, selectedRoom?.genre]);
+  }, [selectedRoom?.id, selectedRoom?.project_type, selectedRoom?.genre, route?.params?.initialMode]);
 
-  // Combine Direct First Scene with Start Normal Scene or Start Music Video
-  const handleDirectFirstScene = async () => {
+  // Open modal to insert/edit scene title before directing
+  const handleOpenDirectFirstSceneModal = () => {
+    if (!selectedRoom) return;
+    setSceneTitleInput('');
+    setIsSceneTitleModalOpen(true);
+  };
+
+  // Close modal and clear text box
+  const handleCloseSceneTitleModal = () => {
+    if (isDirectingScene) return;
+    setSceneTitleInput('');
+    setIsSceneTitleModalOpen(false);
+  };
+
+  // Confirm scene title, persist to database & store, and direct user to director workspace
+  const handleConfirmDirectFirstScene = async () => {
     if (!selectedRoom) return;
 
+    setIsDirectingScene(true);
     const isMusicVideo = directMode === 'music_video';
-    const isModeChanged = selectedRoom.project_type !== directMode;
-    const isGenreChanged = isMusicVideo && selectedRoom.genre !== directGenre;
+    const trimmedTitle = sceneTitleInput.trim();
+    const sceneTitle = trimmedTitle || (isMusicVideo ? 'Music Video Scene 1' : 'Scene 1');
 
     const updatedRoom: StoryRoom = {
       ...selectedRoom,
+      current_scene_title: sceneTitle,
       project_type: directMode,
       duration_mode: isMusicVideo ? '2m' : '30s',
       genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
       status: 'in_progress', // Start directing right away!
     };
 
-    if (isModeChanged || isGenreChanged || selectedRoom.status === 'lobby') {
-      try {
-        await updateRoom(selectedRoom.id, {
-          project_type: directMode,
-          duration_mode: isMusicVideo ? '2m' : '30s',
-          genre: updatedRoom.genre,
-          status: 'in_progress',
-        });
-      } catch (err) {
-        console.warn('Failed to update room mode before directing:', err);
-      }
+    try {
+      await updateRoom(selectedRoom.id, {
+        project_type: directMode,
+        duration_mode: isMusicVideo ? '2m' : '30s',
+        genre: updatedRoom.genre,
+        status: 'in_progress',
+        current_scene_title: sceneTitle,
+      });
+    } catch (err) {
+      console.warn('Failed to update room mode before directing:', err);
+    } finally {
+      setIsDirectingScene(false);
+      setIsSceneTitleModalOpen(false);
+      setSceneTitleInput('');
+      // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
+      onOpenRoom(updatedRoom, true, 'CrewTab');
     }
-
-    // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
-    onOpenRoom(updatedRoom, true, 'CrewTab');
   };
 
   // Create room with Admin as only member
@@ -570,7 +621,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
                           ? styles.directFirstSceneBtnPink
                           : styles.directFirstSceneBtnCyan,
                       ]}
-                      onPress={handleDirectFirstScene}
+                      onPress={handleOpenDirectFirstSceneModal}
                       activeOpacity={0.8}
                     >
                       <Sparkles size={17} color="#FFF" />
@@ -763,6 +814,97 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ onOpenRoom, onOpenCreate
               )}
             </TouchableOpacity>
           </Animated.View>
+        </View>
+      </Modal>
+
+      {/* Scene Title Modal (Prompt before Directing First Scene) */}
+      <Modal
+        visible={isSceneTitleModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseSceneTitleModal}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.backdropBackground}
+            activeOpacity={1}
+            onPress={handleCloseSceneTitleModal}
+          />
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Clapperboard
+                  size={20}
+                  color={directMode === 'music_video' ? '#EC4899' : '#06B6D4'}
+                />
+                <Text style={styles.modalTitle}>Name Your Scene</Text>
+              </View>
+              <TouchableOpacity
+                onPress={handleCloseSceneTitleModal}
+                style={styles.modalCloseBtn}
+                activeOpacity={0.8}
+                disabled={isDirectingScene}
+              >
+                <X size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSub}>
+              Enter a title for this scene. It will be displayed at the top bar of your director workspace.
+            </Text>
+
+            {/* Scene Title Input */}
+            <Text style={styles.inputLabel}>Scene Title</Text>
+            <TextInput
+              style={[
+                styles.textInput,
+                directMode === 'music_video' ? styles.textInputFocusPink : styles.textInputFocusCyan,
+              ]}
+              placeholder={directMode === 'music_video' ? 'e.g. Neon Streets - Music Video' : 'e.g. The Alleyway Encounter'}
+              placeholderTextColor={THEME.colors.textDim}
+              value={sceneTitleInput}
+              onChangeText={setSceneTitleInput}
+              autoFocus
+              selectTextOnFocus
+              maxLength={60}
+              returnKeyType="done"
+              onSubmitEditing={handleConfirmDirectFirstScene}
+              editable={!isDirectingScene}
+            />
+
+            {/* Buttons Row */}
+            <View style={styles.modalButtonsRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={handleCloseSceneTitleModal}
+                disabled={isDirectingScene}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.modalConfirmBtn,
+                  directMode === 'music_video'
+                    ? styles.modalConfirmBtnPink
+                    : styles.modalConfirmBtnCyan,
+                ]}
+                onPress={handleConfirmDirectFirstScene}
+                disabled={isDirectingScene}
+                activeOpacity={0.8}
+              >
+                {isDirectingScene ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <>
+                    <Sparkles size={16} color="#FFF" />
+                    <Text style={styles.modalConfirmBtnText}>Direct Scene</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
       </Modal>
 
@@ -1712,5 +1854,52 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  modalButtonsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelBtnText: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modalConfirmBtn: {
+    flex: 1.6,
+    height: 44,
+    borderRadius: THEME.radius.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  modalConfirmBtnCyan: {
+    backgroundColor: '#06B6D4',
+  },
+  modalConfirmBtnPink: {
+    backgroundColor: '#EC4899',
+  },
+  modalConfirmBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  textInputFocusCyan: {
+    borderColor: 'rgba(6, 182, 212, 0.5)',
+  },
+  textInputFocusPink: {
+    borderColor: 'rgba(236, 72, 153, 0.5)',
   },
 });

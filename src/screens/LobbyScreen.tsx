@@ -122,7 +122,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               onPress={() => inviteViaIMessage(room, currentUser?.username)}
             >
               <MessageSquare size={18} color="#FFF" />
-              <Text style={styles.inviteBtnText}>iMessage / SMS</Text>
+              <Text style={styles.inviteBtnText}>iMessage</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

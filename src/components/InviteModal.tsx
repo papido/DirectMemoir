@@ -67,15 +67,6 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
           {/* Film Summary */}
           <View style={styles.filmCard}>
             <Text style={styles.filmTitle}>"{room.title}"</Text>
-            {room.project_type === 'music_video' ? (
-              <Text style={styles.filmGenre}>
-                {room.genre} • {room.bpm} BPM • {room.musical_key}
-              </Text>
-            ) : (
-              <Text style={[styles.filmGenre, { color: '#22D3EE' }]}>
-                🎬 30s Normal Scene (Voice & Lip-Sync)
-              </Text>
-            )}
             <View style={styles.codeRow}>
               <Text style={styles.codeLabel}>Room Code:</Text>
               <Text style={styles.codeValue}>{room.id.slice(0, 8)}</Text>
@@ -83,9 +74,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
           </View>
 
           <Text style={styles.sectionSubtitle}>
-            {room.project_type === 'music_video'
-              ? 'Direct invites will send friends the room link & movie genre:'
-              : 'Direct invites will send friends the room link & project details:'}
+            Direct invites will send friends the room link & project details:
           </Text>
 
           {/* WhatsApp Button */}
@@ -104,7 +93,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
             </View>
           </TouchableOpacity>
 
-          {/* iMessage / SMS Button */}
+          {/* iMessage Button */}
           <TouchableOpacity
             style={styles.iMessageBtn}
             onPress={handleIMessage}
@@ -115,7 +104,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
               <MessageSquare size={22} color="#FFF" />
             </View>
             <View style={styles.btnTextCol}>
-              <Text style={styles.btnTitle}>Invite via iMessage / SMS</Text>
+              <Text style={styles.btnTitle}>Invite via iMessage</Text>
               <Text style={styles.btnSub}>Send text message with direct tap link</Text>
             </View>
           </TouchableOpacity>

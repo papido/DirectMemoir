@@ -4,7 +4,7 @@
 take turns writing a story, lock in a shared musical genre, tempo, and key,
 generate a full soundtrack (via Suno / MiniMax Music), and produce a
 synchronized 30-second short film (via Fal.ai MiniMax API). Friends can be
-directly invited to the writers' room via **WhatsApp** or **iMessage / SMS**.
+directly invited to the writers' room via **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
 RLS, Storage, Realtime, and Deno Edge Functions). Monetization and in-app credit
@@ -21,8 +21,8 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
      progression, and genre-curated prompt inspirations.
 
 2. **Direct WhatsApp & iMessage Invites**:
-   - One-tap WhatsApp invites (`whatsapp://send?text=...`) and iMessage / SMS
-     invites (`sms:&body=...`).
+   - One-tap WhatsApp invites (`whatsapp://send?text=...`) and iMessage invites
+     (`sms:&body=...`).
    - Deep linking with custom URL scheme (`cinerelay://room/{id}`).
 
 3. **Visual Continuity & Sequential Frame Chaining**:
@@ -226,6 +226,6 @@ table.
 - Tapping **"Invite via WhatsApp"** opens WhatsApp with pre-formatted text
   containing the movie title, genre, tempo, musical key, and a one-tap deep link
   (`cinerelay://room/<roomId>`).
-- Tapping **"Invite via iMessage / SMS"** opens the native Messages app
-  pre-populated with the same invite message.
+- Tapping **"Invite via iMessage"** opens the native Messages app pre-populated
+  with the same invite message.
 - Clicking the deep link opens CineRelay directly to that room's lobby.

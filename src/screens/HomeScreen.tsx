@@ -10,7 +10,7 @@ import {
   Share,
   Alert,
 } from 'react-native';
-import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard } from 'lucide-react-native';
+import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
@@ -20,6 +20,7 @@ import { THEME } from '../constants/theme';
 
 interface HomeScreenProps {
   onOpenCreate: (initialMode?: ProjectType) => void;
+  onOpenCrew?: (initialMode?: ProjectType) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
   onOpenProfile?: () => void;
@@ -27,6 +28,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCreate,
+  onOpenCrew,
   onOpenRoom,
   onOpenPremiere,
   onOpenProfile,
@@ -169,10 +171,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <TouchableOpacity
             style={[styles.createBtn, selectedMode === 'music_video' && styles.createBtnPink]}
-            onPress={() => onOpenCreate(selectedMode)}
+            onPress={() => {
+              if (onOpenCrew) {
+                onOpenCrew(selectedMode);
+              } else {
+                onOpenCreate(selectedMode);
+              }
+            }}
             activeOpacity={0.8}
           >
-            <Plus size={18} color="#FFF" style={{ marginRight: 6 }} />
+            <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
             <Text style={styles.createBtnText}>
               {selectedMode === 'normal_scene' ? 'Start Normal Scene (30s)' : 'Start Music Video (2m)'}
             </Text>
@@ -232,7 +240,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
             >
               <MessageSquare size={15} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.actionBtnText}>iMessage / SMS</Text>
+              <Text style={styles.actionBtnText}>iMessage</Text>
             </TouchableOpacity>
           </View>
         </View>
