@@ -57,6 +57,7 @@ import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio 
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface StoryRoomScreenProps {
   room: StoryRoom;
@@ -98,26 +99,79 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [activeSlotForModal, setActiveSlotForModal] = useState<'A' | 'B' | null>(null);
   const [charModalVisible, setCharModalVisible] = useState(false);
 
+  const activeMovieId = room.movie_id || room.id;
+
   React.useEffect(() => {
-    const validA =
-      (room.character_a_url && room.character_a_url.trim()) ||
-      (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
-      null;
-    const validB =
-      (room.character_b_url && room.character_b_url.trim()) ||
-      (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-      null;
-    setCharA(validA);
-    setCharB(validB);
-    setDescA(room.character_a_desc || '');
-    setDescB(room.character_b_desc || '');
-    if (!room.character_a_url && !room.character_a_desc) {
-      setShot1Subject('');
+    let isMounted = true;
+
+    // Ensure current room is synced as activeRoom in roomStore
+    if (room) {
+      useRoomStore.setState({ activeRoom: room });
     }
-    if (!room.character_b_url && !room.character_b_desc) {
-      setShot2Subject('');
-    }
-  }, [room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images]);
+
+    const loadMovieSpecificChars = async () => {
+      try {
+        const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+        const stored = await AsyncStorage.getItem(movieCharKey);
+        if (stored && isMounted) {
+          const parsed = JSON.parse(stored);
+          if (parsed.character_a_url !== undefined) setCharA(parsed.character_a_url);
+          if (parsed.character_b_url !== undefined) setCharB(parsed.character_b_url);
+          if (parsed.character_a_desc !== undefined) {
+            setDescA(parsed.character_a_desc);
+            setShot1Subject(parsed.character_a_desc);
+          }
+          if (parsed.character_b_desc !== undefined) {
+            setDescB(parsed.character_b_desc);
+            setShot2Subject(parsed.character_b_desc);
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to load movie chars from async storage:', e);
+      }
+
+      try {
+        // Also check if this movie has cached turns in short movies storage
+        const shortMovieKey = `@cinerelay_short_movies_${room.id}`;
+        const storedMovies = await AsyncStorage.getItem(shortMovieKey);
+        if (storedMovies && isMounted) {
+          const movies: any[] = JSON.parse(storedMovies);
+          const targetMovie = movies.find((m) => m.id === activeMovieId);
+          if (targetMovie && Array.isArray(targetMovie.turns) && targetMovie.turns.length > 0) {
+            useRoomStore.setState({ turns: targetMovie.turns });
+          }
+        }
+      } catch (movieErr) {
+        console.warn('Failed to load movie turns:', movieErr);
+      }
+
+      if (isMounted) {
+        const validA =
+          (room.character_a_url && room.character_a_url.trim()) ||
+          (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
+          null;
+        const validB =
+          (room.character_b_url && room.character_b_url.trim()) ||
+          (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+          null;
+        setCharA(validA);
+        setCharB(validB);
+        setDescA(room.character_a_desc || '');
+        setDescB(room.character_b_desc || '');
+        if (!room.character_a_url && !room.character_a_desc) {
+          setShot1Subject('');
+        }
+        if (!room.character_b_url && !room.character_b_desc) {
+          setShot2Subject('');
+        }
+      }
+    };
+
+    loadMovieSpecificChars();
+    return () => {
+      isMounted = false;
+    };
+  }, [room.id, activeMovieId, room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
   const [shot1Subject, setShot1Subject] = useState(
@@ -147,10 +201,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
+  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
 
   const isMusicVideo = currentProjectType === 'music_video';
   const maxTurns = (isMusicVideo || room.duration_mode === '2m') ? 12 : 3;
-  const currentTurnIndex = turns.length + 1; // 1 to maxTurns
+  const currentTurnIndex = room.target_scene_index && room.target_scene_index >= 1
+    ? room.target_scene_index
+    : (turns.length + 1); // 1 to maxTurns
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
   const lastVideoScreenshot = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
 
@@ -328,46 +385,32 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     }
   };
 
-  const handleFillExampleHints = () => {
-    const c1Label = descA.trim() ? `Character 1 (${descA.trim()}).` : 'Character 1.';
-    const c2Label = descB.trim() ? `Character 2 (${descB.trim()}).` : 'Character 2.';
-
-    setShot1Subject(c1Label);
-    setShot1Camera('Close-up on Character 1, facing camera.');
-    setShot1Action('Character 1 speaks urgently, gesturing with their hands.');
-    if (!shot1AudioUrl) {
-      setShot1Dialogue('Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
-    }
-    setShot1Sound('Footsteps on wet pavement, distant sirens.');
-
-    setShot2Subject(c2Label);
-    setShot2Camera('Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.');
-    setShot2Action('Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.');
-    if (!shot2AudioUrl) {
-      setShot2Dialogue('Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
-    }
-    setShot2Sound('Sound of distant sirens rises.');
+  const expandCharacterShorthand = (text: string): string => {
+    if (!text) return text;
+    return text
+      .replace(/\b[Cc]1\b/g, 'Character 1')
+      .replace(/\b[Cc]2\b/g, 'Character 2');
   };
 
   const format10sPrompt = () => {
     const defaultS1 = descA.trim() ? `Character 1 (${descA.trim()}).` : 'Character 1.';
     const defaultS2 = descB.trim() ? `Character 2 (${descB.trim()}).` : 'Character 2.';
 
-    const s1Subject = shot1Subject.trim() || defaultS1;
-    const s1Camera = shot1Camera.trim() || 'Close-up on Character 1, facing camera.';
-    const s1Action = shot1Action.trim() || 'Character 1 speaks urgently, gesturing with their hands.';
+    const s1Subject = expandCharacterShorthand(shot1Subject.trim()) || defaultS1;
+    const s1Camera = expandCharacterShorthand(shot1Camera.trim()) || 'Close-up on Character 1, facing camera.';
+    const s1Action = expandCharacterShorthand(shot1Action.trim()) || 'Character 1 speaks urgently, gesturing with their hands.';
     const s1Dialogue = shot1AudioUrl
       ? 'Character 1 speaks urgently with attached reference voice audio.'
-      : (shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
-    const s1Sound = shot1Sound.trim() || 'Footsteps on wet pavement, distant sirens.';
+      : expandCharacterShorthand(shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
+    const s1Sound = expandCharacterShorthand(shot1Sound.trim()) || 'Footsteps on wet pavement, distant sirens.';
 
-    const s2Subject = shot2Subject.trim() || defaultS2;
-    const s2Camera = shot2Camera.trim() || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
-    const s2Action = shot2Action.trim() || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
+    const s2Subject = expandCharacterShorthand(shot2Subject.trim()) || defaultS2;
+    const s2Camera = expandCharacterShorthand(shot2Camera.trim()) || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
+    const s2Action = expandCharacterShorthand(shot2Action.trim()) || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
     const s2Dialogue = shot2AudioUrl
       ? 'Character 2 listens while attached reference voice audio continues off-screen.'
-      : (shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
-    const s2Sound = shot2Sound.trim() || 'Sound of distant sirens rises.';
+      : expandCharacterShorthand(shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
+    const s2Sound = expandCharacterShorthand(shot2Sound.trim()) || 'Sound of distant sirens rises.';
 
     return `[Shot 1: 00:00 - 00:05]
 Subject: ${s1Subject}
@@ -393,21 +436,21 @@ Sound: ${s2Sound}`;
     if (isNormalScene) {
       finalPrompt = format10sPrompt();
 
-      const s1Subject = shot1Subject.trim() || 'Character 1.';
-      const s1Camera = shot1Camera.trim() || 'Close-up on Character 1, facing camera.';
-      const s1Action = shot1Action.trim() || 'Character 1 speaks urgently, gesturing with their hands.';
+      const s1Subject = expandCharacterShorthand(shot1Subject.trim()) || 'Character 1.';
+      const s1Camera = expandCharacterShorthand(shot1Camera.trim()) || 'Close-up on Character 1, facing camera.';
+      const s1Action = expandCharacterShorthand(shot1Action.trim()) || 'Character 1 speaks urgently, gesturing with their hands.';
       const s1Dialogue = shot1AudioUrl
         ? '[Voice Audio Attached]'
-        : (shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
-      const s1Sound = shot1Sound.trim() || 'Footsteps on wet pavement, distant sirens.';
+        : expandCharacterShorthand(shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
+      const s1Sound = expandCharacterShorthand(shot1Sound.trim()) || 'Footsteps on wet pavement, distant sirens.';
 
-      const s2Subject = shot2Subject.trim() || 'Character 2.';
-      const s2Camera = shot2Camera.trim() || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
-      const s2Action = shot2Action.trim() || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
+      const s2Subject = expandCharacterShorthand(shot2Subject.trim()) || 'Character 2.';
+      const s2Camera = expandCharacterShorthand(shot2Camera.trim()) || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
+      const s2Action = expandCharacterShorthand(shot2Action.trim()) || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
       const s2Dialogue = shot2AudioUrl
         ? '[Voice Audio Attached]'
-        : (shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
-      const s2Sound = shot2Sound.trim() || 'Sound of distant sirens rises.';
+        : expandCharacterShorthand(shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
+      const s2Sound = expandCharacterShorthand(shot2Sound.trim()) || 'Sound of distant sirens rises.';
 
       shotData = {
         shot_1_subject: s1Subject,
@@ -425,10 +468,10 @@ Sound: ${s2Sound}`;
       };
     } else {
       if (!sceneText.trim()) return;
-      finalPrompt = sceneText.trim();
+      finalPrompt = expandCharacterShorthand(sceneText.trim());
     }
 
-    const ok = await submitTurn(finalPrompt, shotData);
+    const ok = await submitTurn(finalPrompt, shotData, room);
     if (ok) {
       setSceneText('');
       setShot1Subject('');
@@ -444,9 +487,8 @@ Sound: ${s2Sound}`;
       setShot2Sound('');
       setShot2AudioUrl(null);
 
-      if (currentTurnIndex >= maxTurns) {
-        onGenerationStarted();
-      }
+      // Always return back to Film Crew screen after submitting video prompt
+      onBack();
     }
   };
 
@@ -459,17 +501,19 @@ Sound: ${s2Sound}`;
 
   const handlePickFromCamera = async () => {
     try {
-      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      let permissionResult = await ImagePicker.getCameraPermissionsAsync();
+      if (!permissionResult.granted) {
+        permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      }
       if (!permissionResult.granted) {
         Alert.alert('Permission Required', 'Camera access is needed to capture reference photos.');
         return;
       }
 
-      setIsSwappingChar(true);
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
         aspect: [16, 9],
-        quality: 0.85,
+        quality: 0.65,
       });
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
@@ -477,25 +521,25 @@ Sound: ${s2Sound}`;
       }
     } catch (err: any) {
       console.warn('Camera photo error:', err);
-    } finally {
-      setIsSwappingChar(false);
     }
   };
 
   const handlePickFromGallery = async () => {
     try {
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      let permissionResult = await ImagePicker.getMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      }
       if (!permissionResult.granted) {
         Alert.alert('Permission Required', 'Photo library access is needed to pick reference art.');
         return;
       }
 
-      setIsSwappingChar(true);
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [16, 9],
-        quality: 0.85,
+        quality: 0.65,
       });
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
@@ -503,8 +547,6 @@ Sound: ${s2Sound}`;
       }
     } catch (err: any) {
       console.warn('Gallery picker error:', err);
-    } finally {
-      setIsSwappingChar(false);
     }
   };
 
@@ -514,23 +556,55 @@ Sound: ${s2Sound}`;
     setTempPhotoUri(null);
 
     try {
+      let updatedCharA = charA;
+      let updatedCharB = charB;
+      const updatedRefs = [...(room.reference_images || [])];
+
       if (slot === 'A') {
+        updatedCharA = null;
         setCharA(null);
-        const updatedRefs = [...(room.reference_images || [])];
         if (updatedRefs.length > 0) updatedRefs[0] = '';
-        await updateRoom(room.id, {
-          character_a_url: null,
-          reference_images: updatedRefs,
-        });
       } else {
+        updatedCharB = null;
         setCharB(null);
-        const updatedRefs = [...(room.reference_images || [])];
         if (updatedRefs.length > 1) updatedRefs[1] = '';
-        await updateRoom(room.id, {
-          character_b_url: null,
-          reference_images: updatedRefs,
-        });
       }
+
+      // Persist to movie-specific storage
+      const movieCharData = {
+        character_a_url: updatedCharA,
+        character_b_url: updatedCharB,
+        character_a_desc: descA,
+        character_b_desc: descB,
+        reference_images: updatedRefs,
+      };
+
+      await AsyncStorage.setItem(
+        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+        JSON.stringify(movieCharData)
+      );
+
+      // Sync into @cinerelay_short_movies_${room.id}
+      try {
+        const moviesKey = `@cinerelay_short_movies_${room.id}`;
+        const storedMovies = await AsyncStorage.getItem(moviesKey);
+        if (storedMovies) {
+          const list: any[] = JSON.parse(storedMovies);
+          const idx = list.findIndex((m) => m.id === activeMovieId);
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...movieCharData };
+            await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to update short movie list on remove photo:', err);
+      }
+
+      await updateRoom(room.id, {
+        character_a_url: updatedCharA,
+        character_b_url: updatedCharB,
+        reference_images: updatedRefs,
+      });
     } catch (err: any) {
       console.warn('Failed to immediately remove photo:', err);
     }
@@ -565,37 +639,74 @@ Sound: ${s2Sound}`;
         );
       }
 
+      let updatedCharA = charA;
+      let updatedCharB = charB;
+      let updatedDescA = descA;
+      let updatedDescB = descB;
+      const updatedRefs = [...(room.reference_images || [])];
+
       if (slot === 'A') {
+        updatedDescA = trimmed;
+        updatedCharA = finalPhotoUrl;
         setDescA(trimmed);
         setShot1Subject(trimmed);
         setCharA(finalPhotoUrl);
-        const updatedRefs = [...(room.reference_images || [])];
         if (finalPhotoUrl) {
           updatedRefs[0] = finalPhotoUrl;
         } else {
           updatedRefs[0] = '';
         }
-        await updateRoom(room.id, {
-          character_a_desc: trimmed,
-          character_a_url: finalPhotoUrl,
-          reference_images: updatedRefs,
-        });
       } else {
+        updatedDescB = trimmed;
+        updatedCharB = finalPhotoUrl;
         setDescB(trimmed);
         setShot2Subject(trimmed);
         setCharB(finalPhotoUrl);
-        const updatedRefs = [...(room.reference_images || [])];
         if (finalPhotoUrl) {
           updatedRefs[1] = finalPhotoUrl;
         } else {
           updatedRefs[1] = '';
         }
-        await updateRoom(room.id, {
-          character_b_desc: trimmed,
-          character_b_url: finalPhotoUrl,
-          reference_images: updatedRefs,
-        });
       }
+
+      const movieCharData = {
+        character_a_url: updatedCharA,
+        character_b_url: updatedCharB,
+        character_a_desc: updatedDescA,
+        character_b_desc: updatedDescB,
+        reference_images: updatedRefs,
+      };
+
+      // 1. Save to movie-specific storage
+      await AsyncStorage.setItem(
+        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+        JSON.stringify(movieCharData)
+      );
+
+      // 2. Sync to short movies array in AsyncStorage
+      try {
+        const moviesKey = `@cinerelay_short_movies_${room.id}`;
+        const storedMovies = await AsyncStorage.getItem(moviesKey);
+        if (storedMovies) {
+          const list: any[] = JSON.parse(storedMovies);
+          const idx = list.findIndex((m) => m.id === activeMovieId);
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...movieCharData };
+            await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to update short movie list on save character:', err);
+      }
+
+      // 3. Update active room for edge functions & video generation
+      await updateRoom(room.id, {
+        character_a_desc: updatedDescA,
+        character_a_url: updatedCharA,
+        character_b_desc: updatedDescB,
+        character_b_url: updatedCharB,
+        reference_images: updatedRefs,
+      });
 
       setCharModalVisible(false);
     } catch (err: any) {
@@ -691,7 +802,7 @@ Sound: ${s2Sound}`;
                     resizeMode="cover"
                   />
                   <View style={styles.charBadge}>
-                    <Text style={styles.charBadgeText}>Character 1</Text>
+                    <Text style={styles.charBadgeText}>C1</Text>
                   </View>
 
                   <View style={styles.charEditPill}>
@@ -724,7 +835,7 @@ Sound: ${s2Sound}`;
                     resizeMode="cover"
                   />
                   <View style={styles.charBadge}>
-                    <Text style={styles.charBadgeText}>Character 2</Text>
+                    <Text style={styles.charBadgeText}>C2</Text>
                   </View>
 
                   <View style={styles.charEditPill}>
@@ -814,10 +925,11 @@ Sound: ${s2Sound}`;
                         style={styles.playSceneBtn}
                         activeOpacity={0.8}
                         onPress={() => {
-                          const sceneAudio = turn.audio_segment_url || turn.shot_1_audio_url || room.final_song_url || null;
+                          const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
                           setPreviewVideoUrl(turn.clip_video_url || null);
                           setPreviewAudioUrl(sceneAudio);
                           setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                          setPreviewPrompt(turn.scene_text || null);
                         }}
                       >
                         <Play size={11} color="#FFF" fill="#FFF" />
@@ -840,13 +952,15 @@ Sound: ${s2Sound}`;
                       activeOpacity={0.9}
                       onPress={() => {
                         if (turn.clip_video_url) {
-                          const sceneAudio = turn.audio_segment_url || turn.shot_1_audio_url || room.final_song_url || null;
+                          const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
                           setPreviewVideoUrl(turn.clip_video_url);
                           setPreviewAudioUrl(sceneAudio);
                           setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                          setPreviewPrompt(turn.scene_text || null);
                         }
                       }}
                     >
+
                       <Image source={{ uri: previewThumb }} style={styles.sceneThumbImg} />
                       <View style={styles.sceneThumbOverlay}>
                         <View style={styles.thumbPlayIconCircle}>
@@ -916,7 +1030,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Subject</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Character 1."
+                  placeholder="C1, a sharp-eyed detective in a grey suit."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Subject}
                   onChangeText={setShot1Subject}
@@ -927,7 +1041,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Camera</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Close-up on Character 1, facing camera."
+                  placeholder="Close-up on C1, looking slightly upward, raindrops on shoulders."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Camera}
                   onChangeText={setShot1Camera}
@@ -938,7 +1052,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Action</Text>
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder="Character 1 speaks urgently, gesturing with their hands."
+                  placeholder="He raises his flashlight and scans the dark corridor."
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -972,7 +1086,7 @@ Sound: ${s2Sound}`;
                     styles.fieldInput,
                     styles.fieldInputMulti,
                   ]}
-                  placeholder={'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."'}
+                  placeholder={'C1 says: "There\'s fresh footprints leading into the vault."'}
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -985,7 +1099,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Sound</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Footsteps on wet pavement, distant sirens."
+                  placeholder="Rain hitting glass, distant thunder."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Sound}
                   onChangeText={setShot1Sound}
@@ -1008,7 +1122,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Subject</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Character 2."
+                  placeholder="C2, a mysterious woman in a red dress."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Subject}
                   onChangeText={setShot2Subject}
@@ -1019,7 +1133,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Camera</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights."
+                  placeholder="Hard cut to a medium over-the-shoulder reaction shot of C2."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Camera}
                   onChangeText={setShot2Camera}
@@ -1030,7 +1144,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Action</Text>
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder="Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement."
+                  placeholder="C2 listens silently, brow furrowed in disbelief, shaking her head slightly."
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -1064,7 +1178,7 @@ Sound: ${s2Sound}`;
                     styles.fieldInput,
                     styles.fieldInputMulti,
                   ]}
-                  placeholder={'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.'}
+                  placeholder={'Audio: C1\'s voice echoes: "...and we\'re not alone."'}
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -1077,7 +1191,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Sound</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="Sound of distant sirens rises."
+                  placeholder="Footsteps splashing in water."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Sound}
                   onChangeText={setShot2Sound}
@@ -1139,9 +1253,11 @@ Sound: ${s2Sound}`;
           videoUrl={previewVideoUrl}
           audioUrl={previewAudioUrl}
           title={previewSceneTitle}
+          prompt={previewPrompt}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewAudioUrl(null);
+            setPreviewPrompt(null);
           }}
         />
       )}
@@ -1162,7 +1278,7 @@ Sound: ${s2Sound}`;
               <View style={styles.pickerHeaderTitleRow}>
                 <UserCheck size={18} color="#EC4899" />
                 <Text style={styles.pickerTitle}>
-                  Character {activeSlotForModal === 'A' ? '1' : '2'} Casting
+                  Character {activeSlotForModal === 'A' ?'1 (C1)' : '2 (C2)'} Casting
                 </Text>
               </View>
               <TouchableOpacity onPress={handleDismissWithoutSaving} style={styles.closeBtn}>
@@ -1241,8 +1357,8 @@ Sound: ${s2Sound}`;
                 style={styles.charDescModalInput}
                 placeholder={
                   activeSlotForModal === 'A'
-                    ? 'Describe Character 1 appearance: face features, hair style & color, clothing/outfit, distinctive accessories, and overall aesthetic vibe...'
-                    : 'Describe Character 2 appearance: face features, hair style & color, clothing/outfit, distinctive accessories, and overall aesthetic vibe...'
+                    ? 'C1, a sharp-eyed detective in a grey suit'
+                    : 'C2, a mysterious woman in a red dress'
                 }
                 placeholderTextColor={THEME.colors.textDim}
                 value={tempDescText}
@@ -1746,6 +1862,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 10,
+    marginTop: 10,
   },
   disabledSubmitBtn: {
     opacity: 0.5,

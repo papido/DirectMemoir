@@ -1,5 +1,6 @@
 // CrewScreen: Directing crew hub, horizontal crew rooms icons, member row & video generation workspace
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -39,22 +40,12 @@ import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
 import { InviteModal } from '../components/InviteModal';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
-import { StoryRoom, ProjectType, DurationMode } from '../types';
+import { StoryRoom, ProjectType, DurationMode, ShortMovieItem } from '../types';
 import { THEME } from '../constants/theme';
 import { GENRES } from '../constants/music';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export interface ShortMovieItem {
-  id: string;
-  title: string;
-  project_type: ProjectType;
-  duration_mode: DurationMode;
-  genre?: string;
-  created_at: string;
-  final_video_url?: string | null;
-  master_video_url?: string | null;
-  turns?: any[];
-}
+export type { ShortMovieItem };
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 const CAROUSEL_CARD_WIDTH = 296;
@@ -144,6 +135,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
+  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
 
   // Direct first scene title modal state
   const [isSceneTitleModalOpen, setIsSceneTitleModalOpen] = useState(false);
@@ -156,61 +148,114 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   // Short Movies state
   const [shortMovies, setShortMovies] = useState<ShortMovieItem[]>([]);
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
+  const shortMoviesScrollRef = useRef<ScrollView>(null);
 
   // Load and cache short movies for the active crew room
-  useEffect(() => {
+  const loadShortMoviesForRoom = useCallback(async () => {
     if (!selectedRoom) return;
 
     const storageKey = `@cinerelay_short_movies_${selectedRoom.id}`;
-    AsyncStorage.getItem(storageKey)
-      .then((stored) => {
-        let list: ShortMovieItem[] = [];
-        if (stored) {
-          try {
-            list = JSON.parse(stored);
-          } catch (e) {
-            console.warn('Failed to parse cached short movies:', e);
-          }
+    try {
+      const stored = await AsyncStorage.getItem(storageKey);
+      let list: ShortMovieItem[] = [];
+      if (stored) {
+        try {
+          list = JSON.parse(stored);
+        } catch (e) {
+          console.warn('Failed to parse cached short movies:', e);
         }
+      }
 
-        const primaryTitle = selectedRoom.current_scene_title || selectedRoom.title || 'Movie 1';
-        const primaryMovie: ShortMovieItem = {
-          id: selectedRoom.id,
-          title: primaryTitle,
-          project_type: selectedRoom.project_type || 'normal_scene',
-          duration_mode: selectedRoom.duration_mode || '30s',
-          genre: selectedRoom.genre,
-          created_at: selectedRoom.created_at,
-          final_video_url: selectedRoom.final_video_url,
-          master_video_url: selectedRoom.master_video_url,
-        };
+      const primaryTitle = selectedRoom.current_scene_title || selectedRoom.title || 'Movie 1';
+      const isRoomFullyCompleted = selectedRoom.status === 'completed';
+      const primaryMovie: ShortMovieItem = {
+        id: selectedRoom.id,
+        title: primaryTitle,
+        project_type: selectedRoom.project_type || 'normal_scene',
+        duration_mode: selectedRoom.duration_mode || '30s',
+        genre: selectedRoom.genre,
+        created_at: selectedRoom.created_at,
+        final_video_url: isRoomFullyCompleted ? selectedRoom.final_video_url : null,
+        master_video_url: selectedRoom.master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
+        character_a_url: selectedRoom.character_a_url,
+        character_b_url: selectedRoom.character_b_url,
+        character_a_desc: selectedRoom.character_a_desc,
+        character_b_desc: selectedRoom.character_b_desc,
+        reference_images: selectedRoom.reference_images,
+      };
 
-        if (!list || list.length === 0) {
-          list = [primaryMovie];
+      if (!list || list.length === 0) {
+        list = [primaryMovie];
+      } else {
+        // If the list has an existing entry for this room ID, update it
+        const primaryIdx = list.findIndex((m) => m.id === selectedRoom.id);
+        if (primaryIdx >= 0) {
+          list[primaryIdx] = {
+            ...list[primaryIdx],
+            title: selectedRoom.current_scene_title || list[primaryIdx].title,
+            final_video_url: isRoomFullyCompleted ? (selectedRoom.final_video_url || list[primaryIdx].final_video_url) : list[primaryIdx].final_video_url,
+            master_video_url: selectedRoom.master_video_url || list[primaryIdx].master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
+            character_a_url: list[primaryIdx].character_a_url !== undefined ? list[primaryIdx].character_a_url : selectedRoom.character_a_url,
+            character_b_url: list[primaryIdx].character_b_url !== undefined ? list[primaryIdx].character_b_url : selectedRoom.character_b_url,
+            character_a_desc: list[primaryIdx].character_a_desc !== undefined ? list[primaryIdx].character_a_desc : selectedRoom.character_a_desc,
+            character_b_desc: list[primaryIdx].character_b_desc !== undefined ? list[primaryIdx].character_b_desc : selectedRoom.character_b_desc,
+            reference_images: list[primaryIdx].reference_images !== undefined ? list[primaryIdx].reference_images : selectedRoom.reference_images,
+            turns: list[primaryIdx].turns || [],
+          };
         } else {
-          // Update primary movie in list with latest room values
-          const primaryIdx = list.findIndex((m) => m.id === selectedRoom.id);
-          if (primaryIdx >= 0) {
-            list[primaryIdx] = {
-              ...list[primaryIdx],
-              title: selectedRoom.current_scene_title || list[primaryIdx].title,
-              final_video_url: selectedRoom.final_video_url || list[primaryIdx].final_video_url,
-              master_video_url: selectedRoom.master_video_url || list[primaryIdx].master_video_url,
+          // Check if there is already an entry with the same title or created as a distinct short movie
+          const sameTitleIdx = list.findIndex((m) => m.title?.trim().toLowerCase() === primaryTitle.trim().toLowerCase());
+          if (sameTitleIdx >= 0) {
+            // Update the existing entry with newest media from selectedRoom without duplicating
+            list[sameTitleIdx] = {
+              ...list[sameTitleIdx],
+              final_video_url: isRoomFullyCompleted ? (selectedRoom.final_video_url || list[sameTitleIdx].final_video_url) : list[sameTitleIdx].final_video_url,
+              master_video_url: selectedRoom.master_video_url || list[sameTitleIdx].master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
+              character_a_url: list[sameTitleIdx].character_a_url !== undefined ? list[sameTitleIdx].character_a_url : selectedRoom.character_a_url,
+              character_b_url: list[sameTitleIdx].character_b_url !== undefined ? list[sameTitleIdx].character_b_url : selectedRoom.character_b_url,
+              character_a_desc: list[sameTitleIdx].character_a_desc !== undefined ? list[sameTitleIdx].character_a_desc : selectedRoom.character_a_desc,
+              character_b_desc: list[sameTitleIdx].character_b_desc !== undefined ? list[sameTitleIdx].character_b_desc : selectedRoom.character_b_desc,
+              reference_images: list[sameTitleIdx].reference_images !== undefined ? list[sameTitleIdx].reference_images : selectedRoom.reference_images,
+              turns: list[sameTitleIdx].turns || [],
             };
           } else {
+            // Only prepend primaryMovie if list doesn't already contain other movies
             list = [primaryMovie, ...list];
           }
         }
+      }
 
-        setShortMovies(list);
-        if (!selectedMovieId || !list.some((m) => m.id === selectedMovieId)) {
-          setSelectedMovieId(list[0].id);
-        }
-      })
-      .catch((err) => {
-        console.warn('Failed to load short movies:', err);
+      // Deduplicate any entries with the same ID or same title
+      const seenIds = new Set<string>();
+      const seenTitles = new Set<string>();
+      list = list.filter((m) => {
+        if (seenIds.has(m.id)) return false;
+        const normalizedTitle = m.title?.trim().toLowerCase();
+        if (normalizedTitle && seenTitles.has(normalizedTitle)) return false;
+        seenIds.add(m.id);
+        if (normalizedTitle) seenTitles.add(normalizedTitle);
+        return true;
       });
-  }, [selectedRoom?.id, selectedRoom?.current_scene_title, selectedRoom?.final_video_url, selectedRoom?.master_video_url]);
+
+      setShortMovies(list);
+      setSelectedMovieId((prev) => {
+        if (prev && list.some((m) => m.id === prev)) return prev;
+        return list[0]?.id || null;
+      });
+    } catch (err) {
+      console.warn('Failed to load short movies:', err);
+    }
+  }, [selectedRoom?.id, selectedRoom?.final_video_url, selectedRoom?.master_video_url, selectedRoom?.current_scene_title, selectedRoom?.character_a_url, selectedRoom?.character_b_url, selectedRoom?.character_a_desc, selectedRoom?.character_b_desc, selectedRoom?.reference_images]);
+
+  useEffect(() => {
+    loadShortMoviesForRoom();
+  }, [loadShortMoviesForRoom]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadShortMoviesForRoom();
+    }, [loadShortMoviesForRoom])
+  );
 
   // Currently selected short movie
   const currentMovie: ShortMovieItem =
@@ -224,17 +269,49 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       created_at: selectedRoom?.created_at || new Date().toISOString(),
       final_video_url: selectedRoom?.final_video_url,
       master_video_url: selectedRoom?.master_video_url,
+      character_a_url: selectedRoom?.character_a_url,
+      character_b_url: selectedRoom?.character_b_url,
+      character_a_desc: selectedRoom?.character_a_desc,
+      character_b_desc: selectedRoom?.character_b_desc,
+      reference_images: selectedRoom?.reference_images,
     };
   const isSelectedMovieActiveRoom = Boolean(
     selectedRoom &&
       (currentMovie.id === selectedRoom.id ||
-        currentMovie.title === selectedRoom.current_scene_title ||
-        shortMovies.length <= 1)
+        (shortMovies.length === 1 && currentMovie.id === selectedRoom.id))
   );
-  const activeTurns = isSelectedMovieActiveRoom ? turns : (currentMovie.turns || []);
-  const activeFinalVideo = isSelectedMovieActiveRoom
-    ? (selectedRoom?.final_video_url || selectedRoom?.master_video_url)
-    : (currentMovie.final_video_url || currentMovie.master_video_url);
+  // Merge turns to ensure if either store turns or movie.turns has the clip for a scene, it's used accurately
+  const activeTurns = React.useMemo(() => {
+    const baseTurns = isSelectedMovieActiveRoom ? turns : (currentMovie.turns || []);
+    const fallbackTurns = isSelectedMovieActiveRoom ? (currentMovie.turns || []) : turns;
+    
+    // Index base turns by turn_index
+    const map = new Map<number, any>();
+    for (const t of fallbackTurns) {
+      if (t?.turn_index) map.set(t.turn_index, t);
+    }
+    for (const t of baseTurns) {
+      if (t?.turn_index) {
+        const existing = map.get(t.turn_index);
+        map.set(t.turn_index, { ...existing, ...t, clip_video_url: t.clip_video_url || existing?.clip_video_url });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+  }, [isSelectedMovieActiveRoom, turns, currentMovie.turns]);
+  const requiredScenes = (currentMovie.project_type || selectedRoom?.project_type) === 'music_video' ? 12 : 3;
+  const allScenesCompleted = activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= requiredScenes;
+  const isRoomOrMovieCompleted = isSelectedMovieActiveRoom
+    ? selectedRoom?.status === 'completed'
+    : Boolean(currentMovie.final_video_url || currentMovie.master_video_url);
+
+  // activeFinalVideo is ONLY valid when all scenes are done and the final video is actually stitched
+  const rawFinalVideo = isSelectedMovieActiveRoom
+    ? (selectedRoom?.master_video_url || (selectedRoom?.status === 'completed' ? selectedRoom?.final_video_url : null))
+    : (currentMovie.master_video_url || currentMovie.final_video_url);
+
+  // If rawFinalVideo is identical to any single intermediate scene clip, it's not the final 3-scene stitch unless all scenes are completed!
+  const isStitchDistinctFromPartialScene = allScenesCompleted && isRoomOrMovieCompleted;
+  const activeFinalVideo = isStitchDistinctFromPartialScene ? rawFinalVideo : null;
   const activeFinalSong = isSelectedMovieActiveRoom ? selectedRoom?.final_song_url : null;
 
   // Fetch user rooms from database on mount or when user changes
@@ -383,28 +460,68 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
   // Confirm movie title, persist to database & store, create new short movie, and direct user to director workspace
   const handleConfirmDirectFirstScene = async () => {
-    if (!selectedRoom) return;
+    if (!selectedRoom || isDirectingScene) return;
 
     setIsDirectingScene(true);
     const isMusicVideo = directMode === 'music_video';
     const trimmedTitle = sceneTitleInput.trim();
     const sceneTitle = trimmedTitle || (isMusicVideo ? `Music Video ${shortMovies.length + 1}` : `Short Movie ${shortMovies.length + 1}`);
 
-    const newMovieId = 'movie_' + Date.now();
-    const newMovie: ShortMovieItem = {
-      id: newMovieId,
-      title: sceneTitle,
-      project_type: directMode,
-      duration_mode: isMusicVideo ? '2m' : '30s',
-      genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
-      created_at: new Date().toISOString(),
-      final_video_url: null,
-      master_video_url: null,
-    };
+    const isSingleDefaultMovie =
+      shortMovies.length === 1 &&
+      shortMovies[0]?.id === selectedRoom.id &&
+      (!shortMovies[0]?.final_video_url && !shortMovies[0]?.master_video_url) &&
+      (!turns || turns.length === 0) &&
+      (!selectedRoom.current_scene_title || selectedRoom.current_scene_title === selectedRoom.title || selectedRoom.current_scene_title === 'Movie 1');
 
-    const updatedMovies = [...shortMovies, newMovie];
+    let updatedMovies: ShortMovieItem[];
+    let activeMovieId: string;
+
+    if (isSingleDefaultMovie) {
+      // Re-use and configure the initial blank placeholder movie
+      activeMovieId = selectedRoom.id;
+      const updatedFirstMovie: ShortMovieItem = {
+        ...(shortMovies[0] || {}),
+        id: selectedRoom.id,
+        title: sceneTitle,
+        project_type: directMode,
+        duration_mode: isMusicVideo ? '2m' : '30s',
+        genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
+        created_at: shortMovies[0]?.created_at || selectedRoom.created_at || new Date().toISOString(),
+        final_video_url: null,
+        master_video_url: null,
+        character_a_url: shortMovies[0]?.character_a_url !== undefined ? shortMovies[0]?.character_a_url : selectedRoom.character_a_url,
+        character_b_url: shortMovies[0]?.character_b_url !== undefined ? shortMovies[0]?.character_b_url : selectedRoom.character_b_url,
+        character_a_desc: shortMovies[0]?.character_a_desc !== undefined ? shortMovies[0]?.character_a_desc : selectedRoom.character_a_desc,
+        character_b_desc: shortMovies[0]?.character_b_desc !== undefined ? shortMovies[0]?.character_b_desc : selectedRoom.character_b_desc,
+        reference_images: shortMovies[0]?.reference_images !== undefined ? shortMovies[0]?.reference_images : selectedRoom.reference_images,
+      };
+      updatedMovies = [updatedFirstMovie];
+    } else {
+      // User is adding a NEW short movie to the crew room alongside existing ones!
+      // Put new movie at the most left (index 0) of the list with fresh independent character slots
+      activeMovieId = 'movie_' + Date.now();
+      const newMovie: ShortMovieItem = {
+        id: activeMovieId,
+        title: sceneTitle,
+        project_type: directMode,
+        duration_mode: isMusicVideo ? '2m' : '30s',
+        genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
+        created_at: new Date().toISOString(),
+        final_video_url: null,
+        master_video_url: null,
+        character_a_url: null,
+        character_b_url: null,
+        character_a_desc: '',
+        character_b_desc: '',
+        reference_images: [],
+      };
+      updatedMovies = [newMovie, ...shortMovies];
+    }
+
     setShortMovies(updatedMovies);
-    setSelectedMovieId(newMovieId);
+    setSelectedMovieId(activeMovieId);
+    shortMoviesScrollRef.current?.scrollTo({ x: 0, animated: true });
 
     try {
       await AsyncStorage.setItem(
@@ -412,21 +529,24 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         JSON.stringify(updatedMovies)
       );
     } catch (e) {
-      console.warn('Failed to save new short movie:', e);
+      console.warn('Failed to save short movies:', e);
     }
+
+    const movieToLaunch = updatedMovies.find((m) => m.id === activeMovieId) || updatedMovies[0];
 
     const updatedRoom: StoryRoom = {
       ...selectedRoom,
+      movie_id: activeMovieId,
       current_scene_title: sceneTitle,
       project_type: directMode,
       duration_mode: isMusicVideo ? '2m' : '30s',
       genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
       status: 'in_progress', // Start directing right away!
-      character_a_url: null,
-      character_b_url: null,
-      character_a_desc: '',
-      character_b_desc: '',
-      reference_images: [],
+      character_a_url: movieToLaunch.character_a_url ?? null,
+      character_b_url: movieToLaunch.character_b_url ?? null,
+      character_a_desc: movieToLaunch.character_a_desc ?? '',
+      character_b_desc: movieToLaunch.character_b_desc ?? '',
+      reference_images: movieToLaunch.reference_images ?? [],
     };
 
     try {
@@ -436,11 +556,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         genre: updatedRoom.genre,
         status: 'in_progress',
         current_scene_title: sceneTitle,
-        character_a_url: null,
-        character_b_url: null,
-        character_a_desc: '',
-        character_b_desc: '',
-        reference_images: [],
+        character_a_url: updatedRoom.character_a_url,
+        character_b_url: updatedRoom.character_b_url,
+        character_a_desc: updatedRoom.character_a_desc,
+        character_b_desc: updatedRoom.character_b_desc,
+        reference_images: updatedRoom.reference_images,
       });
     } catch (err) {
       console.warn('Failed to update room mode before directing:', err);
@@ -684,6 +804,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                 {/* Horizontal Scroll View for Short Movies below Short movies title */}
                 <View style={styles.shortMoviesPickerContainer}>
                   <ScrollView
+                    ref={shortMoviesScrollRef}
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.shortMoviesPickerScroll}
@@ -745,20 +866,34 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   {Array.from({ length: (currentMovie.project_type || selectedRoom.project_type) === 'music_video' ? 12 : 3 }, (_, i) => i + 1).map((sceneNum) => {
                     const turn = activeTurns.find((t) => t.turn_index === sceneNum);
                     const hasClipVideo = Boolean(turn?.clip_video_url);
-                    const thumbUrl = turn?.last_frame_url || (sceneNum === 1 ? (selectedRoom.character_a_url || selectedRoom.reference_images?.[0]) : null);
+                    const movieCharA = currentMovie.character_a_url !== undefined
+                      ? currentMovie.character_a_url
+                      : (currentMovie.id === selectedRoom.id ? selectedRoom.character_a_url : null);
+                    const movieRef0 = (currentMovie.reference_images && currentMovie.reference_images[0]) || (currentMovie.id === selectedRoom.id ? selectedRoom.reference_images?.[0] : null);
+                    const thumbUrl = turn?.last_frame_url || (sceneNum === 1 ? (movieCharA || movieRef0) : null);
                     const isVoiceAttached = Boolean(turn?.shot_1_audio_url || turn?.shot_2_audio_url);
-                    const isCurrentActiveTurn = activeTurns.length === sceneNum - 1;
                     const isCompleted = Boolean(turn);
+                    const isCurrentActiveTurn = !isCompleted && (sceneNum === 1 || activeTurns.some((t) => t.turn_index === sceneNum - 1));
 
-                    let sceneTitleDisplay = `Scene ${sceneNum}`;
-                    if (sceneNum === 1 && currentMovie.title) {
-                      sceneTitleDisplay = `Scene 1: ${currentMovie.title}`;
-                    } else if (turn?.shot_1_action) {
-                      sceneTitleDisplay = `Scene ${sceneNum}: ${turn.shot_1_action}`;
-                    }
+                    const moviePrefix = currentMovie.title ? `${currentMovie.title.trim()} ` : '';
+                    let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
+
+                    const handlePreviewScene = () => {
+                      if (!hasClipVideo) return;
+                      const audio = turn?.audio_segment_url || turn?.shot_1_audio_url || activeFinalSong || null;
+                      setPreviewVideoUrl(turn?.clip_video_url || null);
+                      setPreviewAudioUrl(audio);
+                      setPreviewTitle(`${moviePrefix}Scene ${sceneNum} (10s Cut)`);
+                      setPreviewPrompt(turn?.scene_text || null);
+                    };
 
                     return (
-                      <View key={sceneNum} style={styles.carouselSceneCard}>
+                      <TouchableOpacity
+                        key={sceneNum}
+                        style={styles.carouselSceneCard}
+                        activeOpacity={hasClipVideo ? 0.92 : 1}
+                        onPress={hasClipVideo ? handlePreviewScene : undefined}
+                      >
                         {/* Top Header */}
                         <View style={styles.carouselCardHeader}>
                           <View style={styles.sceneNumberBadge}>
@@ -769,12 +904,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               <TouchableOpacity
                                 style={styles.playClipBtn}
                                 activeOpacity={0.8}
-                                onPress={() => {
-                                  const audio = turn?.audio_segment_url || turn?.shot_1_audio_url || activeFinalSong || null;
-                                  setPreviewVideoUrl(turn?.clip_video_url || null);
-                                  setPreviewAudioUrl(audio);
-                                  setPreviewTitle(`Scene ${sceneNum} (10s Cut)`);
-                                }}
+                                onPress={handlePreviewScene}
                               >
                                 <Play size={10} color="#FFF" fill="#FFF" />
                                 <Text style={styles.playClipBtnText}>Watch (10s)</Text>
@@ -813,12 +943,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                           <TouchableOpacity
                             style={styles.carouselThumbWrap}
                             activeOpacity={0.9}
-                            onPress={() => {
-                              const audio = turn?.audio_segment_url || turn?.shot_1_audio_url || activeFinalSong || null;
-                              setPreviewVideoUrl(turn?.clip_video_url || null);
-                              setPreviewAudioUrl(audio);
-                              setPreviewTitle(`Scene ${sceneNum} (10s Cut)`);
-                            }}
+                            onPress={handlePreviewScene}
                           >
                             {thumbUrl ? (
                               <Image source={{ uri: thumbUrl }} style={styles.carouselThumbImg} />
@@ -848,12 +973,44 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               if (sceneNum === 1 && !currentMovie.title) {
                                 handleOpenDirectFirstSceneModal();
                               } else {
+                                const targetCharA = currentMovie.character_a_url !== undefined
+                                  ? currentMovie.character_a_url
+                                  : (currentMovie.id === selectedRoom.id ? selectedRoom.character_a_url : null);
+                                const targetCharB = currentMovie.character_b_url !== undefined
+                                  ? currentMovie.character_b_url
+                                  : (currentMovie.id === selectedRoom.id ? selectedRoom.character_b_url : null);
+                                const targetDescA = currentMovie.character_a_desc !== undefined
+                                  ? currentMovie.character_a_desc
+                                  : (currentMovie.id === selectedRoom.id ? (selectedRoom.character_a_desc || '') : '');
+                                const targetDescB = currentMovie.character_b_desc !== undefined
+                                  ? currentMovie.character_b_desc
+                                  : (currentMovie.id === selectedRoom.id ? (selectedRoom.character_b_desc || '') : '');
+                                const targetRefs = currentMovie.reference_images !== undefined
+                                  ? currentMovie.reference_images
+                                  : (currentMovie.id === selectedRoom.id ? (selectedRoom.reference_images || []) : []);
+
+                                updateRoom(selectedRoom.id, {
+                                  character_a_url: targetCharA,
+                                  character_b_url: targetCharB,
+                                  character_a_desc: targetDescA,
+                                  character_b_desc: targetDescB,
+                                  reference_images: targetRefs,
+                                  current_scene_title: currentMovie.title,
+                                }).catch((err) => console.warn('Sync room chars error:', err));
+
                                 onOpenRoom({
                                   ...selectedRoom,
+                                  movie_id: currentMovie.id,
+                                  target_scene_index: sceneNum,
                                   current_scene_title: currentMovie.title,
                                   project_type: currentMovie.project_type || selectedRoom.project_type,
                                   duration_mode: currentMovie.duration_mode || selectedRoom.duration_mode,
                                   genre: currentMovie.genre || selectedRoom.genre,
+                                  character_a_url: targetCharA,
+                                  character_b_url: targetCharB,
+                                  character_a_desc: targetDescA,
+                                  character_b_desc: targetDescB,
+                                  reference_images: targetRefs,
                                 }, true, 'CrewTab');
                               }
                             }}
@@ -894,116 +1051,90 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             <Text style={styles.voiceAttachedTagText}>Actor Voice Attached</Text>
                           </View>
                         )}
-                      </View>
+                      </TouchableOpacity>
                     );
                   })}
 
-                  {/* Final Stitch Card (Completing the 3 Scenes into a 30s Master Cut) */}
-                  <View style={styles.carouselFinalStitchCard}>
-                    <View style={styles.carouselCardHeader}>
-                      <View style={styles.finalStitchBadge}>
-                        <Film size={10} color="#10B981" />
-                        <Text style={styles.finalStitchBadgeText}>FINAL STITCH (30s)</Text>
-                      </View>
-                      {activeFinalVideo ? (
-                        <View style={styles.completedPill}>
-                          <CheckCircle size={11} color="#10B981" />
-                          <Text style={styles.completedPillText}>Ready</Text>
-                        </View>
-                      ) : activeTurns.length >= 3 ? (
-                        <View style={styles.generatingClipBadge}>
-                          <ActivityIndicator size="small" color="#F59E0B" />
-                          <Text style={styles.generatingClipText}>Stitching</Text>
-                        </View>
-                      ) : (
-                        <View style={styles.lockedBadge}>
-                          <Text style={styles.lockedBadgeText}>{activeTurns.length}/3 Scenes</Text>
-                        </View>
-                      )}
-                    </View>
+                  {/* Final Stitch Card (Empty pending placeholder until final stitch video is ready) */}
+                  {(() => {
+                    const handlePreviewMasterCut = () => {
+                      if (!activeFinalVideo) return;
+                      setPreviewVideoUrl(activeFinalVideo);
+                      setPreviewAudioUrl(activeFinalSong || null);
+                      setPreviewTitle(`${currentMovie.title} (Final 30s Stitch)`);
+                      const sceneSummary = activeTurns.map((t, i) => `Scene ${i + 1}:\n${t.scene_text || 'No script'}`).join('\n\n');
+                      setPreviewPrompt(sceneSummary || `Master cut combining all scenes of ${currentMovie.title}.`);
+                    };
 
-                    <Text style={styles.carouselSceneTitle} numberOfLines={1}>
-                      Final Stitch: {currentMovie.title}
-                    </Text>
-                    <Text style={styles.carouselSceneAuthor} numberOfLines={1}>
-                      {activeFinalVideo
-                        ? '30s stitched cut ready to watch'
-                        : 'Auto-stitched after Scene 3 completion'}
-                    </Text>
-
-                    {activeFinalVideo ? (
+                    return (
                       <TouchableOpacity
-                        style={styles.carouselThumbWrap}
-                        activeOpacity={0.9}
-                        onPress={() => {
-                          setPreviewVideoUrl(activeFinalVideo || null);
-                          setPreviewAudioUrl(activeFinalSong || null);
-                          setPreviewTitle(`${currentMovie.title} (Final 30s Stitch)`);
-                        }}
+                        style={styles.carouselFinalStitchCard}
+                        activeOpacity={activeFinalVideo ? 0.92 : 1}
+                        onPress={activeFinalVideo ? handlePreviewMasterCut : undefined}
                       >
-                        <Image
-                          source={{
-                            uri:
-                              activeTurns[2]?.last_frame_url ||
-                              activeTurns[1]?.last_frame_url ||
-                              activeTurns[0]?.last_frame_url ||
-                              selectedRoom.character_a_url ||
-                              'https://images.unsplash.com/photo-1485846234645-a62644f84728?w=800&auto=format&fit=crop&q=80',
-                          }}
-                          style={styles.carouselThumbImg}
-                        />
-                        <View style={styles.thumbOverlay}>
-                          <View style={styles.thumbPlayCircleGreen}>
-                            <Play size={14} color="#FFF" fill="#FFF" />
+                        <View style={styles.carouselCardHeader}>
+                          <View style={styles.finalStitchBadge}>
+                            <Film size={10} color="#10B981" />
+                            <Text style={styles.finalStitchBadgeText}>FINAL STITCH (30s)</Text>
                           </View>
-                          <Text style={styles.thumbText}>Play Master Cut (30s)</Text>
+                          {activeFinalVideo ? (
+                            <View style={styles.completedPill}>
+                              <CheckCircle size={11} color="#10B981" />
+                              <Text style={styles.completedPillText}>Ready</Text>
+                            </View>
+                          ) : (
+                            <View style={styles.lockedBadge}>
+                              <Text style={styles.lockedBadgeText}>{activeTurns.length}/3 Scenes</Text>
+                            </View>
+                          )}
                         </View>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={styles.carouselStitchPendingBox}>
-                        <View style={styles.stitchProgressRow}>
-                          {[1, 2, 3].map((s) => {
-                            const isDone = activeTurns.length >= s;
-                            return (
-                              <View key={s} style={[styles.stitchStepDot, isDone && styles.stitchStepDotDone]}>
-                                <Text style={[styles.stitchStepText, isDone && styles.stitchStepTextDone]}>
-                                  {isDone ? `✓ S${s}` : `S${s}`}
-                                </Text>
-                              </View>
-                            );
-                          })}
-                        </View>
-                        <Text style={styles.stitchPendingTitle}>
-                          {activeTurns.length >= 3 ? 'AI Stitching in Progress' : 'Master Cut Unlocks at Scene 3'}
-                        </Text>
-                        <Text style={styles.stitchPendingSub}>
-                          {activeTurns.length >= 3
-                            ? 'Fal.ai MiniMax AI stitching video'
-                            : `${3 - Math.min(activeTurns.length, 3)} scenes left to complete final stitch`}
-                        </Text>
-                      </View>
-                    )}
 
-                    <TouchableOpacity
-                      style={[
-                        styles.watchMasterBtn,
-                        !activeFinalVideo && styles.watchMasterBtnDisabled,
-                      ]}
-                      disabled={!activeFinalVideo}
-                      onPress={() => onOpenRoom({
-                        ...selectedRoom,
-                        current_scene_title: currentMovie.title,
-                      })}
-                      activeOpacity={0.8}
-                    >
-                      <Play size={12} color="#FFF" fill="#FFF" />
-                      <Text style={styles.watchMasterBtnText}>
-                        {activeFinalVideo
-                          ? 'Premiere Master Cut'
-                          : 'Stitching after Scene 3'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
+                        <Text style={styles.carouselSceneTitle} numberOfLines={1}>
+                          Final Stitch: {currentMovie.title}
+                        </Text>
+                        <Text style={styles.carouselSceneAuthor} numberOfLines={1}>
+                          {activeFinalVideo
+                            ? '30s stitched cut ready to watch'
+                            : 'Auto-stitched after Scene 3 completion'}
+                        </Text>
+
+                        {activeFinalVideo ? (
+                          <TouchableOpacity
+                            style={styles.carouselThumbWrap}
+                            activeOpacity={0.9}
+                            onPress={handlePreviewMasterCut}
+                          >
+                            <Image
+                              source={{
+                                uri:
+                                  activeTurns[2]?.last_frame_url ||
+                                  activeTurns[1]?.last_frame_url ||
+                                  activeTurns[0]?.last_frame_url ||
+                                  currentMovie.character_a_url ||
+                                  (currentMovie.id === selectedRoom.id ? selectedRoom.character_a_url : null) ||
+                                  'https://images.unsplash.com/photo-1485846234645-a62644f84728?w=800&auto=format&fit=crop&q=80',
+                              }}
+                              style={styles.carouselThumbImg}
+                            />
+                            <View style={styles.thumbOverlay}>
+                              <View style={styles.thumbPlayCircleGreen}>
+                                <Play size={14} color="#FFF" fill="#FFF" />
+                              </View>
+                              <Text style={styles.thumbText}>Play Master Cut (30s)</Text>
+                            </View>
+                          </TouchableOpacity>
+                        ) : (
+                          <View style={styles.carouselStitchPendingBox}>
+                            <Film size={28} color="rgba(16, 185, 129, 0.4)" />
+                            <Text style={styles.stitchPendingTitle}>Final Stitch Empty</Text>
+                            <Text style={styles.stitchPendingSub}>
+                              Unlocks and stitches after all 3 scenes are completed
+                            </Text>
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })()}
                 </ScrollView>
               </View>
             </View>
@@ -1298,9 +1429,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           videoUrl={previewVideoUrl}
           audioUrl={previewAudioUrl}
           title={previewTitle}
+          prompt={previewPrompt}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewAudioUrl(null);
+            setPreviewPrompt(null);
           }}
         />
       )}

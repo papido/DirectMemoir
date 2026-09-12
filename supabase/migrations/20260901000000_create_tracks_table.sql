@@ -64,10 +64,13 @@ create trigger on_tracks_updated
 alter publication supabase_realtime add table public.tracks;
 
 -- 6. Storage bucket policies for tracks and stems
+drop policy if exists "Public tracks and stems are viewable by all" on storage.objects;
 create policy "Public tracks and stems are viewable by all"
 on storage.objects for select
 using (bucket_id = 'story-media');
 
+drop policy if exists "Authenticated users and service role can upload tracks and stems" on storage.objects;
 create policy "Authenticated users and service role can upload tracks and stems"
 on storage.objects for insert
 with check (bucket_id = 'story-media');
+

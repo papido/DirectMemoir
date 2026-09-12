@@ -33,9 +33,10 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const videoSource =
+  const rawVideoUrl =
     room.final_video_url ||
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+    'https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4';
+  const videoSource = rawVideoUrl;
   const audioSource =
     room.final_song_url ||
     'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';

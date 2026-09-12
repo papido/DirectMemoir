@@ -94,17 +94,20 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   const handlePickFromGallery = async () => {
     setPickerModalVisible(false);
     try {
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      let permissionResult = await ImagePicker.getMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      }
       if (!permissionResult.granted) {
         Alert.alert('Permission Required', 'Photo library access is needed to pick reference art.');
         return;
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [16, 9],
-        quality: 0.85,
+        quality: 0.65,
       });
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {

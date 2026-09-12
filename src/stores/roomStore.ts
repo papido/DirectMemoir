@@ -37,8 +37,8 @@ interface RoomState {
   loadRoomDetails: (roomId: string) => Promise<void>;
   subscribeToRoom: (roomId: string) => void;
   unsubscribeFromRoom: () => void;
-  submitTurn: (sceneText: string, shotData?: Partial<StoryTurn>) => Promise<boolean>;
-  startMediaGeneration: (roomId?: string, blockIndex?: number, isFinal?: boolean, turnIndex?: number) => Promise<void>;
+  submitTurn: (sceneText: string, shotData?: Partial<StoryTurn>, targetRoom?: StoryRoom) => Promise<boolean>;
+  startMediaGeneration: (roomId?: string, blockIndex?: number, isFinal?: boolean, turnIndex?: number, roomData?: StoryRoom, turnsData?: StoryTurn[]) => Promise<void>;
   updateRoom: (roomId: string, updates: Partial<StoryRoom>) => Promise<void>;
   deleteRoom: (roomId: string) => Promise<boolean>;
   resetActiveRoom: () => void;
@@ -390,8 +390,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    submitTurn: async (sceneText: string, shotData?: Partial<StoryTurn>) => {
-      const { activeRoom, turns } = get();
+    submitTurn: async (sceneText: string, shotData?: Partial<StoryTurn>, targetRoom?: StoryRoom) => {
+      const activeRoom = targetRoom || get().activeRoom;
+      const { turns } = get();
       const user = useAuthStore.getState().user;
       if (!activeRoom || !user) return false;
 
@@ -400,24 +401,30 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const maxTurns = (activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m') ? 12 : 3;
 
-        const { data: rpcRes, error } = await supabase.rpc('advance_room_turn', {
-          p_room_id: activeRoom.id,
-          p_scene_text: sceneText,
-          p_shot_1_subject: shotData?.shot_1_subject || null,
-          p_shot_1_camera: shotData?.shot_1_camera || null,
-          p_shot_1_action: shotData?.shot_1_action || null,
-          p_shot_1_dialogue: shotData?.shot_1_dialogue || null,
-          p_shot_1_sound: shotData?.shot_1_sound || null,
-          p_shot_1_audio_url: shotData?.shot_1_audio_url || null,
-          p_shot_2_subject: shotData?.shot_2_subject || null,
-          p_shot_2_camera: shotData?.shot_2_camera || null,
-          p_shot_2_action: shotData?.shot_2_action || null,
-          p_shot_2_dialogue: shotData?.shot_2_dialogue || null,
-          p_shot_2_sound: shotData?.shot_2_sound || null,
-          p_shot_2_audio_url: shotData?.shot_2_audio_url || null,
-        });
+        // Try advancing turn in Supabase if room exists
+        try {
+          await supabase.rpc('advance_room_turn', {
+            p_room_id: activeRoom.id,
+            p_scene_text: sceneText,
+            p_shot_1_subject: shotData?.shot_1_subject || null,
+            p_shot_1_camera: shotData?.shot_1_camera || null,
+            p_shot_1_action: shotData?.shot_1_action || null,
+            p_shot_1_dialogue: shotData?.shot_1_dialogue || null,
+            p_shot_1_sound: shotData?.shot_1_sound || null,
+            p_shot_1_audio_url: shotData?.shot_1_audio_url || null,
+            p_shot_2_subject: shotData?.shot_2_subject || null,
+            p_shot_2_camera: shotData?.shot_2_camera || null,
+            p_shot_2_action: shotData?.shot_2_action || null,
+            p_shot_2_dialogue: shotData?.shot_2_dialogue || null,
+            p_shot_2_sound: shotData?.shot_2_sound || null,
+            p_shot_2_audio_url: shotData?.shot_2_audio_url || null,
+          });
+        } catch (rpcErr) {
+          console.warn('advance_room_turn RPC warning (continuing with local orchestration):', rpcErr);
+        }
 
-        const turnIndex = turns.length + 1;
+        const explicitSceneIndex = targetRoom?.target_scene_index;
+        const turnIndex = (explicitSceneIndex && explicitSceneIndex >= 1) ? explicitSceneIndex : (turns.length + 1);
         const newTurn: StoryTurn = {
           id: 'turn_' + Math.random().toString(36).substring(2, 9),
           room_id: activeRoom.id,
@@ -429,17 +436,19 @@ export const useRoomStore = create<RoomState>((set, get) => {
           ...shotData,
         };
 
-        const updatedTurns = [...turns, newTurn];
+        // If turn with this turn_index already exists, replace it, otherwise append
+        const existingTurnIdx = turns.findIndex((t) => t.turn_index === turnIndex);
+        let updatedTurns: StoryTurn[];
+        if (existingTurnIdx >= 0) {
+          updatedTurns = [...turns];
+          updatedTurns[existingTurnIdx] = newTurn;
+        } else {
+          updatedTurns = [...turns, newTurn].sort((a, b) => a.turn_index - b.turn_index);
+        }
 
         const isMusicVideo = activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m';
         const isFinalCompletion = updatedTurns.length >= maxTurns;
-        const currentTurnNumber = updatedTurns.length;
-
-        // Both normal scenes (3 scenes x 10s = 30s) and music videos (12 scenes x 10s = 2m)
-        // render a 10s video clip immediately after each prompt turn!
-        // At the final turn (Turn 3 for 30s normal scenes, Turn 12 for 2m music video),
-        // all 10s clips are stitched together into the master film.
-        const shouldTriggerGeneration = true;
+        const currentTurnNumber = turnIndex;
 
         const nextStatus = isFinalCompletion ? 'generating_media' : 'in_progress';
 
@@ -450,14 +459,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
           current_turn_user_id: isFinalCompletion ? null : user.id,
         };
 
-        set({
+        set((state) => ({
           activeRoom: updatedRoom,
+          userRooms: state.userRooms.map((r) => (r.id === activeRoom.id ? updatedRoom : r)),
           turns: updatedTurns,
-        });
+        }));
 
-        if (shouldTriggerGeneration) {
-          get().startMediaGeneration(activeRoom.id, Math.ceil(currentTurnNumber / 3), isFinalCompletion, currentTurnNumber);
-        }
+        get().startMediaGeneration(
+          activeRoom.id,
+          Math.ceil(currentTurnNumber / 3),
+          isFinalCompletion,
+          currentTurnNumber,
+          updatedRoom,
+          updatedTurns
+        );
 
         return true;
       } catch (err: any) {
@@ -468,14 +483,22 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    startMediaGeneration: async (roomId?: string, blockIndex = 1, isFinal = false, turnIndex?: number) => {
-      const { activeRoom } = get();
+    startMediaGeneration: async (
+      roomId?: string,
+      blockIndex = 1,
+      isFinal = false,
+      turnIndex?: number,
+      roomData?: StoryRoom,
+      turnsData?: StoryTurn[]
+    ) => {
+      const activeRoom = roomData || (roomId ? get().userRooms.find((r) => r.id === roomId) : null) || get().activeRoom;
       const targetRoomId = roomId || activeRoom?.id;
       if (!targetRoomId) return;
 
+      const currentTurns = turnsData || get().turns;
       const hasImages = (activeRoom?.reference_images && activeRoom.reference_images.length > 0);
       const isMusicVideo = activeRoom?.project_type === 'music_video' || activeRoom?.duration_mode === '2m';
-      const sceneNum = turnIndex || (get().turns.length || 1);
+      const sceneNum = turnIndex || (currentTurns.length || 1);
       const totalScenes = isMusicVideo ? 12 : 3;
 
       set({
@@ -505,45 +528,68 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
       // Stage 2 -> 3: Video Generation & Frame Chaining
       setTimeout(() => {
-        set({
-          generationStage: 3,
-          generationProgress: isMusicVideo
-            ? `[Scene ${sceneNum}/${totalScenes}] Rendering 10s video with frame continuity (Fal.ai MiniMax)...`
-            : `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai MiniMax)...`,
-        });
+        if (get().isGenerating) {
+          set({
+            generationStage: 3,
+            generationProgress: isMusicVideo
+              ? `[Scene ${sceneNum}/${totalScenes}] Rendering 10s video with frame continuity (Fal.ai)...`
+              : `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai)...`,
+          });
+        }
       }, 5000);
 
-      // Stage 3 -> 4: Master Cut or Scene Finalizing
+      // Stage 3 -> 4: Motion & Detail Synthesis
       setTimeout(() => {
-        set({
-          generationStage: 4,
-          generationProgress: isFinal
-            ? (isMusicVideo
-                ? 'Stitching all twelve 10s clips into final 2-minute master film with full soundtrack...'
-                : 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...')
-            : `Finalizing 10s clip for Scene ${sceneNum}...`,
-        });
-      }, 8000);
+        if (get().isGenerating) {
+          set({
+            generationStage: 4,
+            generationProgress: isFinal
+              ? (isMusicVideo
+                  ? 'Stitching all twelve 10s clips into final 2-minute master film with full soundtrack...'
+                  : 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...')
+              : `[Scene ${sceneNum}/${totalScenes}] Synthesizing cinematic motion & lighting...`,
+          });
+        }
+      }, 15000);
+
+      setTimeout(() => {
+        if (get().isGenerating) {
+          set({
+            generationProgress: `[Scene ${sceneNum}/${totalScenes}] Finalizing 10s video stream & saving to storage...`,
+          });
+        }
+      }, 30000);
 
       // Edge Function call in parallel
       try {
-        const edgePromise = invokeOrchestrateMedia(targetRoomId, blockIndex, false, turnIndex);
+        const edgePromise = invokeOrchestrateMedia(
+          targetRoomId,
+          blockIndex,
+          false,
+          turnIndex,
+          activeRoom,
+          currentTurns
+        );
 
         setTimeout(async () => {
           const edgeData = await edgePromise;
 
           const defaultAudio = 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';
-          const defaultVideo = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+          const defaultVideo = 'https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4';
 
           const currentClipVideo = edgeData?.blockVideoUrl || defaultVideo;
-          const existingBlocks = get().activeRoom?.block_video_urls || [];
+          const targetRoom = (get().activeRoom?.id === targetRoomId ? get().activeRoom : null) ||
+            get().userRooms.find((r) => r.id === targetRoomId) ||
+            activeRoom;
+
+          const existingBlocks = targetRoom?.block_video_urls || [];
           const updatedBlocks = [...existingBlocks];
           const slotIdx = sceneNum - 1;
           updatedBlocks[slotIdx] = currentClipVideo;
 
           // Update turns locally with the clip video url for this scene (both normal scenes and music videos)
-          const currentTurns = get().turns;
-          const updatedTurns = currentTurns.map((t) => {
+          const allTurns = (get().activeRoom?.id === targetRoomId ? get().turns : currentTurns);
+          const updatedTurns = allTurns.map((t) => {
             if (t.turn_index === sceneNum) {
               return {
                 ...t,
@@ -555,19 +601,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
           });
 
           const finalizedRoom: StoryRoom = {
-            ...(get().activeRoom || {} as StoryRoom),
+            ...(targetRoom || {} as StoryRoom),
             status: isFinal ? 'completed' : 'in_progress',
-            final_song_url: edgeData?.finalSongUrl || get().activeRoom?.final_song_url || defaultAudio,
+            final_song_url: edgeData?.finalSongUrl || targetRoom?.final_song_url || defaultAudio,
             final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : currentClipVideo,
-            master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : get().activeRoom?.master_video_url,
+            master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : targetRoom?.master_video_url,
             block_video_urls: updatedBlocks,
-            last_frame_url: edgeData?.lastFrameUrl || get().activeRoom?.last_frame_url,
+            last_frame_url: edgeData?.lastFrameUrl || targetRoom?.last_frame_url,
             current_block_index: sceneNum,
           };
 
           set((state) => ({
-            activeRoom: finalizedRoom,
-            turns: updatedTurns,
+            activeRoom: state.activeRoom?.id === targetRoomId ? finalizedRoom : state.activeRoom,
+            userRooms: state.userRooms.map((r) => (r.id === targetRoomId ? finalizedRoom : r)),
+            turns: state.activeRoom?.id === targetRoomId ? updatedTurns : state.turns,
             isGenerating: false,
             generationStage: 0,
             generationProgress: '',
@@ -575,6 +622,28 @@ export const useRoomStore = create<RoomState>((set, get) => {
               ? [finalizedRoom, ...state.completedFilms.filter((f) => f.id !== finalizedRoom.id)]
               : state.completedFilms,
           }));
+
+          // Sync into short movies storage for CrewScreen
+          try {
+            const shortMovieKey = `@cinerelay_short_movies_${targetRoomId}`;
+            const stored = await AsyncStorage.getItem(shortMovieKey);
+            if (stored) {
+              const movies: any[] = JSON.parse(stored);
+              const targetMovieId = finalizedRoom.movie_id || targetRoomId;
+              const idx = movies.findIndex((m) => m.id === targetMovieId);
+              if (idx >= 0) {
+                movies[idx] = {
+                  ...movies[idx],
+                  final_video_url: finalizedRoom.final_video_url,
+                  master_video_url: finalizedRoom.master_video_url,
+                  turns: updatedTurns,
+                };
+                await AsyncStorage.setItem(shortMovieKey, JSON.stringify(movies));
+              }
+            }
+          } catch (storageErr) {
+            console.warn('Failed to sync short movies video url:', storageErr);
+          }
         }, 11000);
       } catch (err) {
         console.warn('Generation orchestration error:', err);

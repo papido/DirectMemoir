@@ -99,8 +99,27 @@ export interface StoryRoom {
   video_expires_at?: string | null;
   video_expired?: boolean;
   current_scene_title?: string | null;
+  movie_id?: string | null;
+  target_scene_index?: number;
   created_at: string;
   members_count?: number;
+}
+
+export interface ShortMovieItem {
+  id: string;
+  title: string;
+  project_type: ProjectType;
+  duration_mode: DurationMode;
+  genre?: string;
+  created_at: string;
+  final_video_url?: string | null;
+  master_video_url?: string | null;
+  turns?: any[];
+  character_a_url?: string | null;
+  character_b_url?: string | null;
+  character_a_desc?: string | null;
+  character_b_desc?: string | null;
+  reference_images?: string[];
 }
 
 export interface StoryTurn {
