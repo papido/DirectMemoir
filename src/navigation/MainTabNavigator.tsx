@@ -1,6 +1,6 @@
-// MainTabNavigator: Sleek Cinema-styled Bottom Tab Bar (Home, Crew, Profile)
 import React from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Home, Users, User } from 'lucide-react-native';
 import { HomeScreen } from '../screens/HomeScreen';
@@ -30,11 +30,25 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
   onOpenPremiere,
   onOpenProfileModal,
 }) => {
+  const insets = useSafeAreaInsets();
+  // Apple HIG safe area: on devices with Home Indicator, insets.bottom is typically 34pt.
+  // On devices without Home Indicator (iPhone SE / iPad), insets.bottom is 0pt.
+  const bottomInset = insets.bottom > 0 ? insets.bottom : (Platform.OS === 'ios' ? 12 : 6);
+  // Apple standard content height is 52pt (exceeds 44pt minimum touch target requirement) + bottom inset
+  const tabBarHeight = 52 + bottomInset;
+
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: [
+          styles.tabBar,
+          {
+            height: tabBarHeight,
+            paddingBottom: bottomInset,
+            paddingTop: 6,
+          },
+        ],
         tabBarActiveTintColor: THEME.colors.primaryLight,
         tabBarInactiveTintColor: THEME.colors.textDim,
         tabBarLabelStyle: styles.tabBarLabel,
@@ -109,9 +123,6 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
-    height: Platform.OS === 'ios' ? 80 : 60,
-    paddingTop: 3,
-    paddingBottom: Platform.OS === 'ios' ? 22 : 6,
     elevation: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },

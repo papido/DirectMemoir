@@ -43,6 +43,7 @@ import { ScenePreviewModal } from '../components/ScenePreviewModal';
 import { StoryRoom, ProjectType, DurationMode, ShortMovieItem } from '../types';
 import { THEME } from '../constants/theme';
 import { GENRES } from '../constants/music';
+import { extractLastFrameFromVideo } from '../services/videoFrame';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type { ShortMovieItem };
@@ -68,7 +69,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     activeRoom,
     members,
     turns,
+    isGenerating,
     loadRoomDetails,
+    subscribeToRoom,
     createRoom,
     updateRoom,
     deleteRoom,
@@ -133,6 +136,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
   // Scene preview modal state
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewShot1Url, setPreviewShot1Url] = useState<string | null>(null);
+  const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
@@ -166,7 +171,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         }
       }
 
-      const primaryTitle = selectedRoom.current_scene_title || selectedRoom.title || 'Movie 1';
+      const primaryTitle = selectedRoom.title || 'Movie 1';
       const isRoomFullyCompleted = selectedRoom.status === 'completed';
       const primaryMovie: ShortMovieItem = {
         id: selectedRoom.id,
@@ -175,6 +180,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         duration_mode: selectedRoom.duration_mode || '30s',
         genre: selectedRoom.genre,
         created_at: selectedRoom.created_at,
+        block_video_urls: selectedRoom.block_video_urls || [],
         final_video_url: isRoomFullyCompleted ? selectedRoom.final_video_url : null,
         master_video_url: selectedRoom.master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
         character_a_url: selectedRoom.character_a_url,
@@ -182,6 +188,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         character_a_desc: selectedRoom.character_a_desc,
         character_b_desc: selectedRoom.character_b_desc,
         reference_images: selectedRoom.reference_images,
+        turns: [],
       };
 
       if (!list || list.length === 0) {
@@ -190,9 +197,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         // If the list has an existing entry for this room ID, update it
         const primaryIdx = list.findIndex((m) => m.id === selectedRoom.id);
         if (primaryIdx >= 0) {
+          const existingTurns = list[primaryIdx].turns || [];
+          const currentBlocks = (selectedRoom.block_video_urls && selectedRoom.block_video_urls.length > 0)
+            ? selectedRoom.block_video_urls
+            : (list[primaryIdx].block_video_urls || []);
+          const mergedTurns = existingTurns.map((et: any) => {
+            const blockUrl = currentBlocks[et.turn_index - 1];
+            return {
+              ...et,
+              clip_video_url: et.clip_video_url || blockUrl || null,
+            };
+          });
           list[primaryIdx] = {
             ...list[primaryIdx],
-            title: selectedRoom.current_scene_title || list[primaryIdx].title,
+            title: list[primaryIdx].title || selectedRoom.title || 'Movie 1',
+            block_video_urls: currentBlocks,
             final_video_url: isRoomFullyCompleted ? (selectedRoom.final_video_url || list[primaryIdx].final_video_url) : list[primaryIdx].final_video_url,
             master_video_url: selectedRoom.master_video_url || list[primaryIdx].master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
             character_a_url: list[primaryIdx].character_a_url !== undefined ? list[primaryIdx].character_a_url : selectedRoom.character_a_url,
@@ -200,41 +219,36 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
             character_a_desc: list[primaryIdx].character_a_desc !== undefined ? list[primaryIdx].character_a_desc : selectedRoom.character_a_desc,
             character_b_desc: list[primaryIdx].character_b_desc !== undefined ? list[primaryIdx].character_b_desc : selectedRoom.character_b_desc,
             reference_images: list[primaryIdx].reference_images !== undefined ? list[primaryIdx].reference_images : selectedRoom.reference_images,
-            turns: list[primaryIdx].turns || [],
+            turns: mergedTurns,
           };
-        } else {
-          // Check if there is already an entry with the same title or created as a distinct short movie
-          const sameTitleIdx = list.findIndex((m) => m.title?.trim().toLowerCase() === primaryTitle.trim().toLowerCase());
-          if (sameTitleIdx >= 0) {
-            // Update the existing entry with newest media from selectedRoom without duplicating
-            list[sameTitleIdx] = {
-              ...list[sameTitleIdx],
-              final_video_url: isRoomFullyCompleted ? (selectedRoom.final_video_url || list[sameTitleIdx].final_video_url) : list[sameTitleIdx].final_video_url,
-              master_video_url: selectedRoom.master_video_url || list[sameTitleIdx].master_video_url || (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
-              character_a_url: list[sameTitleIdx].character_a_url !== undefined ? list[sameTitleIdx].character_a_url : selectedRoom.character_a_url,
-              character_b_url: list[sameTitleIdx].character_b_url !== undefined ? list[sameTitleIdx].character_b_url : selectedRoom.character_b_url,
-              character_a_desc: list[sameTitleIdx].character_a_desc !== undefined ? list[sameTitleIdx].character_a_desc : selectedRoom.character_a_desc,
-              character_b_desc: list[sameTitleIdx].character_b_desc !== undefined ? list[sameTitleIdx].character_b_desc : selectedRoom.character_b_desc,
-              reference_images: list[sameTitleIdx].reference_images !== undefined ? list[sameTitleIdx].reference_images : selectedRoom.reference_images,
-              turns: list[sameTitleIdx].turns || [],
-            };
-          } else {
-            // Only prepend primaryMovie if list doesn't already contain other movies
-            list = [primaryMovie, ...list];
-          }
         }
+        // If primaryIdx < 0, do NOT inject primaryMovie back into the list if movies already exist!
+        // This prevents re-creating a movie titled with the room name (e.g. 'Eaty') every time the app reloads.
       }
 
-      // Deduplicate any entries with the same ID or same title
+      // Deduplicate strictly by movie id and sanitize invalid final stitches on uncompleted movies
       const seenIds = new Set<string>();
-      const seenTitles = new Set<string>();
       list = list.filter((m) => {
         if (seenIds.has(m.id)) return false;
-        const normalizedTitle = m.title?.trim().toLowerCase();
-        if (normalizedTitle && seenTitles.has(normalizedTitle)) return false;
         seenIds.add(m.id);
-        if (normalizedTitle) seenTitles.add(normalizedTitle);
         return true;
+      }).map((m) => {
+        // For any short movie other than the primary room, verify completion status
+        if (m.id !== selectedRoom.id) {
+          const reqScenes = m.project_type === 'music_video' ? 12 : 3;
+          const movieTurns = Array.isArray(m.turns) ? m.turns : [];
+          const movieBlocks = Array.isArray(m.block_video_urls) ? m.block_video_urls : [];
+          const doneClips = movieTurns.filter((t, idx) => Boolean(t.clip_video_url || movieBlocks[idx])).length;
+          // If all scenes aren't done, it cannot have a final master stitch
+          if (doneClips < reqScenes) {
+            return {
+              ...m,
+              final_video_url: null,
+              master_video_url: null,
+            };
+          }
+        }
+        return m;
       });
 
       setShortMovies(list);
@@ -245,7 +259,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     } catch (err) {
       console.warn('Failed to load short movies:', err);
     }
-  }, [selectedRoom?.id, selectedRoom?.final_video_url, selectedRoom?.master_video_url, selectedRoom?.current_scene_title, selectedRoom?.character_a_url, selectedRoom?.character_b_url, selectedRoom?.character_a_desc, selectedRoom?.character_b_desc, selectedRoom?.reference_images]);
+  }, [selectedRoom?.id, selectedRoom?.final_video_url, selectedRoom?.master_video_url, selectedRoom?.title, selectedRoom?.character_a_url, selectedRoom?.character_b_url, selectedRoom?.character_a_desc, selectedRoom?.character_b_desc, selectedRoom?.reference_images, selectedRoom?.block_video_urls]);
 
   useEffect(() => {
     loadShortMoviesForRoom();
@@ -262,56 +276,83 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     shortMovies.find((m) => m.id === selectedMovieId) ||
     shortMovies[0] || {
       id: selectedRoom?.id || 'default_movie',
-      title: selectedRoom?.current_scene_title || selectedRoom?.title || 'Movie 1',
+      title: selectedRoom?.title || 'Movie 1',
       project_type: selectedRoom?.project_type || 'normal_scene',
       duration_mode: selectedRoom?.duration_mode || '30s',
       genre: selectedRoom?.genre,
       created_at: selectedRoom?.created_at || new Date().toISOString(),
-      final_video_url: selectedRoom?.final_video_url,
-      master_video_url: selectedRoom?.master_video_url,
+      final_video_url: null,
+      master_video_url: null,
       character_a_url: selectedRoom?.character_a_url,
       character_b_url: selectedRoom?.character_b_url,
       character_a_desc: selectedRoom?.character_a_desc,
       character_b_desc: selectedRoom?.character_b_desc,
       reference_images: selectedRoom?.reference_images,
+      turns: [],
     };
   const isSelectedMovieActiveRoom = Boolean(
     selectedRoom &&
       (currentMovie.id === selectedRoom.id ||
         (shortMovies.length === 1 && currentMovie.id === selectedRoom.id))
   );
-  // Merge turns to ensure if either store turns or movie.turns has the clip for a scene, it's used accurately
+
+  // Merge turns strictly for the primary room movie. Independent short movies must strictly use their own turns!
   const activeTurns = React.useMemo(() => {
-    const baseTurns = isSelectedMovieActiveRoom ? turns : (currentMovie.turns || []);
-    const fallbackTurns = isSelectedMovieActiveRoom ? (currentMovie.turns || []) : turns;
+    const roomBlocks = Array.isArray(selectedRoom?.block_video_urls) ? selectedRoom?.block_video_urls : [];
+    const movieBlocks = Array.isArray(currentMovie?.block_video_urls) ? currentMovie?.block_video_urls : [];
+
+    if (!isSelectedMovieActiveRoom) {
+      // Independent short movie: ONLY use this movie's own turns, never fall back to room turns!
+      const movieTurns = Array.isArray(currentMovie.turns) ? currentMovie.turns : [];
+      return [...movieTurns]
+        .map((t) => {
+          const fallback = movieBlocks[t.turn_index - 1] || null;
+          return {
+            ...t,
+            clip_video_url: t.clip_video_url || fallback,
+          };
+        })
+        .sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+    }
+
+    // Primary room movie: merge roomStore turns with cached movie turns
+    const movieTurns = Array.isArray(currentMovie.turns) ? currentMovie.turns : [];
+    const baseTurns = Array.isArray(turns) ? turns : [];
     
-    // Index base turns by turn_index
     const map = new Map<number, any>();
-    for (const t of fallbackTurns) {
-      if (t?.turn_index) map.set(t.turn_index, t);
+    for (const t of movieTurns) {
+      if (t?.turn_index) {
+        const fallback = movieBlocks[t.turn_index - 1] || roomBlocks[t.turn_index - 1] || null;
+        map.set(t.turn_index, { ...t, clip_video_url: t.clip_video_url || fallback });
+      }
     }
     for (const t of baseTurns) {
       if (t?.turn_index) {
         const existing = map.get(t.turn_index);
-        map.set(t.turn_index, { ...existing, ...t, clip_video_url: t.clip_video_url || existing?.clip_video_url });
+        const fallback = roomBlocks[t.turn_index - 1] || movieBlocks[t.turn_index - 1] || null;
+        map.set(t.turn_index, {
+          ...existing,
+          ...t,
+          clip_video_url: t.clip_video_url || existing?.clip_video_url || fallback,
+        });
       }
     }
     return Array.from(map.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
-  }, [isSelectedMovieActiveRoom, turns, currentMovie.turns]);
+  }, [isSelectedMovieActiveRoom, turns, currentMovie.turns, selectedRoom?.block_video_urls, currentMovie?.block_video_urls]);
+
   const requiredScenes = (currentMovie.project_type || selectedRoom?.project_type) === 'music_video' ? 12 : 3;
   const allScenesCompleted = activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= requiredScenes;
   const isRoomOrMovieCompleted = isSelectedMovieActiveRoom
-    ? selectedRoom?.status === 'completed'
-    : Boolean(currentMovie.final_video_url || currentMovie.master_video_url);
+    ? (selectedRoom?.status === 'completed' && allScenesCompleted)
+    : Boolean((currentMovie.final_video_url || currentMovie.master_video_url) && allScenesCompleted);
 
   // activeFinalVideo is ONLY valid when all scenes are done and the final video is actually stitched
   const rawFinalVideo = isSelectedMovieActiveRoom
     ? (selectedRoom?.master_video_url || (selectedRoom?.status === 'completed' ? selectedRoom?.final_video_url : null))
     : (currentMovie.master_video_url || currentMovie.final_video_url);
 
-  // If rawFinalVideo is identical to any single intermediate scene clip, it's not the final 3-scene stitch unless all scenes are completed!
-  const isStitchDistinctFromPartialScene = allScenesCompleted && isRoomOrMovieCompleted;
-  const activeFinalVideo = isStitchDistinctFromPartialScene ? rawFinalVideo : null;
+  // Only display master cut if all scenes are truly completed
+  const activeFinalVideo = (allScenesCompleted && isRoomOrMovieCompleted) ? rawFinalVideo : null;
   const activeFinalSong = isSelectedMovieActiveRoom ? selectedRoom?.final_song_url : null;
 
   // Fetch user rooms from database on mount or when user changes
@@ -326,12 +367,123 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     }
   }, [userRooms, selectedRoomId]);
 
-  // Load selected room turns, members, and details
+  // Load selected room turns, members, and details & subscribe to real-time events
   useEffect(() => {
     if (selectedRoom?.id) {
       loadRoomDetails(selectedRoom.id);
+      subscribeToRoom(selectedRoom.id);
     }
   }, [selectedRoom?.id]);
+
+  const isAnySceneRendering = activeTurns.some((t) => Boolean(t) && !t.clip_video_url) || isGenerating;
+
+  // Poll room details & short movies cache while any scene is generating to guarantee instant UI transition
+  useEffect(() => {
+    if (!selectedRoom?.id || !isAnySceneRendering) return;
+
+    const interval = setInterval(() => {
+      loadShortMoviesForRoom();
+      loadRoomDetails(selectedRoom.id);
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [selectedRoom?.id, isAnySceneRendering, loadShortMoviesForRoom]);
+
+  // When generation state changes (e.g. completes), immediately reload short movies and room details
+  useEffect(() => {
+    if (!isGenerating && selectedRoom?.id) {
+      loadShortMoviesForRoom();
+      loadRoomDetails(selectedRoom.id);
+    }
+  }, [isGenerating, selectedRoom?.id, loadShortMoviesForRoom]);
+
+  // Synchronize roomStore turns changes into the primary room's short movie cache
+  useEffect(() => {
+    if (!selectedRoom?.id || turns.length === 0) return;
+
+    setShortMovies((prev) => {
+      if (prev.length === 0) return prev;
+      let hasChanges = false;
+      const targetMovieId = activeRoom?.movie_id || selectedRoom.id;
+
+      const updated = prev.map((m) => {
+        if (m.id === targetMovieId) {
+          const currentTurns = m.turns || [];
+          const mergedTurns = turns.map((st) => {
+            const match = currentTurns.find((mt) => mt.turn_index === st.turn_index);
+            return {
+              ...match,
+              ...st,
+              clip_video_url: st.clip_video_url || match?.clip_video_url,
+              last_frame_url: st.last_frame_url || match?.last_frame_url,
+            };
+          });
+
+          const prevClips = currentTurns.map((t) => t.clip_video_url || '').join(',');
+          const nextClips = mergedTurns.map((t) => t.clip_video_url || '').join(',');
+          if (prevClips !== nextClips || currentTurns.length !== mergedTurns.length) {
+            hasChanges = true;
+            return { ...m, turns: mergedTurns };
+          }
+        }
+        return m;
+      });
+
+      if (hasChanges) {
+        AsyncStorage.setItem(
+          `@cinerelay_short_movies_${selectedRoom.id}`,
+          JSON.stringify(updated)
+        ).catch(() => {});
+        return updated;
+      }
+      return prev;
+    });
+  }, [turns, selectedRoom?.id, activeRoom?.movie_id]);
+
+  // Auto-extract real video frame for any turn that has a clip but has missing/placeholder last_frame_url
+  useEffect(() => {
+    if (!selectedRoom?.id) return;
+    const turnsNeedingFrame = activeTurns.filter(
+      (t) => t.clip_video_url && (!t.last_frame_url || t.last_frame_url.includes('unsplash.com'))
+    );
+    if (turnsNeedingFrame.length === 0) return;
+
+    turnsNeedingFrame.forEach(async (t) => {
+      try {
+        const frame = await extractLastFrameFromVideo(t.clip_video_url!, selectedRoom.id, t.turn_index);
+        if (frame) {
+          // Update in shortMovies state and AsyncStorage
+          setShortMovies((prev) => {
+            const updated = prev.map((m) => {
+              if (m.id === currentMovie.id) {
+                const updatedTurns = (m.turns || []).map((mt) =>
+                  mt.turn_index === t.turn_index ? { ...mt, last_frame_url: frame } : mt
+                );
+                return { ...m, turns: updatedTurns };
+              }
+              return m;
+            });
+            AsyncStorage.setItem(
+              `@cinerelay_short_movies_${selectedRoom.id}`,
+              JSON.stringify(updated)
+            ).catch(() => {});
+            return updated;
+          });
+
+          // Also update roomStore turns if viewing the active room
+          if (isSelectedMovieActiveRoom) {
+            useRoomStore.setState((s) => ({
+              turns: s.turns.map((st) =>
+                st.turn_index === t.turn_index ? { ...st, last_frame_url: frame } : st
+              ),
+            }));
+          }
+        }
+      } catch (err) {
+        console.warn('Auto frame extraction error in CrewScreen:', err);
+      }
+    });
+  }, [activeTurns.length, selectedRoom?.id, currentMovie.id, isSelectedMovieActiveRoom]);
 
   const handleSelectRoom = (roomId: string) => {
     setSelectedRoomId(roomId);
@@ -471,8 +623,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       shortMovies.length === 1 &&
       shortMovies[0]?.id === selectedRoom.id &&
       (!shortMovies[0]?.final_video_url && !shortMovies[0]?.master_video_url) &&
-      (!turns || turns.length === 0) &&
-      (!selectedRoom.current_scene_title || selectedRoom.current_scene_title === selectedRoom.title || selectedRoom.current_scene_title === 'Movie 1');
+      (!shortMovies[0]?.turns || shortMovies[0].turns.length === 0);
 
     let updatedMovies: ShortMovieItem[];
     let activeMovieId: string;
@@ -498,6 +649,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       };
       updatedMovies = [updatedFirstMovie];
     } else {
+      // If there's an untouched blank placeholder titled after the room (e.g. 'Eaty') with no turns or clips, remove it so it doesn't linger as a ghost movie
+      const cleanExistingMovies = shortMovies.filter((m) => {
+        const isUntouchedRoomPlaceholder =
+          m.id === selectedRoom.id &&
+          (!m.turns || m.turns.length === 0) &&
+          (!m.block_video_urls || m.block_video_urls.length === 0) &&
+          !m.final_video_url &&
+          !m.master_video_url;
+        return !isUntouchedRoomPlaceholder;
+      });
+
       // User is adding a NEW short movie to the crew room alongside existing ones!
       // Put new movie at the most left (index 0) of the list with fresh independent character slots
       activeMovieId = 'movie_' + Date.now();
@@ -515,8 +677,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         character_a_desc: '',
         character_b_desc: '',
         reference_images: [],
+        turns: [],
       };
-      updatedMovies = [newMovie, ...shortMovies];
+      updatedMovies = [newMovie, ...cleanExistingMovies];
     }
 
     setShortMovies(updatedMovies);
@@ -568,6 +731,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       setIsDirectingScene(false);
       setIsSceneTitleModalOpen(false);
       setSceneTitleInput('');
+      // Reset roomStore turns to this movie's turns so previous movie's scenes don't leak
+      useRoomStore.setState({ turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [] });
       // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
       onOpenRoom(updatedRoom, true, 'CrewTab');
     }
@@ -865,15 +1030,29 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   {/* Render Scenes: Scene 1, Scene 2, Scene 3 */}
                   {Array.from({ length: (currentMovie.project_type || selectedRoom.project_type) === 'music_video' ? 12 : 3 }, (_, i) => i + 1).map((sceneNum) => {
                     const turn = activeTurns.find((t) => t.turn_index === sceneNum);
-                    const hasClipVideo = Boolean(turn?.clip_video_url);
+                    const blockFallback = (isSelectedMovieActiveRoom ? selectedRoom?.block_video_urls?.[sceneNum - 1] : null) || currentMovie?.block_video_urls?.[sceneNum - 1] || null;
+                    const resolvedClip = turn?.clip_video_url || blockFallback || null;
+                    const hasClipVideo = Boolean(resolvedClip);
                     const movieCharA = currentMovie.character_a_url !== undefined
                       ? currentMovie.character_a_url
                       : (currentMovie.id === selectedRoom.id ? selectedRoom.character_a_url : null);
                     const movieRef0 = (currentMovie.reference_images && currentMovie.reference_images[0]) || (currentMovie.id === selectedRoom.id ? selectedRoom.reference_images?.[0] : null);
-                    const thumbUrl = turn?.last_frame_url || (sceneNum === 1 ? (movieCharA || movieRef0) : null);
+                    const rawTurnFrame = turn?.last_frame_url;
+                    const hasRealTurnFrame = rawTurnFrame && !rawTurnFrame.includes('unsplash.com');
+                    const thumbUrl = hasRealTurnFrame ? rawTurnFrame : (sceneNum === 1 ? (movieCharA || movieRef0) : null);
                     const isVoiceAttached = Boolean(turn?.shot_1_audio_url || turn?.shot_2_audio_url);
-                    const isCompleted = Boolean(turn);
-                    const isCurrentActiveTurn = !isCompleted && (sceneNum === 1 || activeTurns.some((t) => t.turn_index === sceneNum - 1));
+                    const isCompleted = Boolean(turn || resolvedClip);
+
+                    // Check if previous scene has generated video clip so subsequent scene only unlocks when previous is generated
+                    const prevTurnIndex = sceneNum - 1;
+                    const prevTurn = activeTurns.find((t) => t.turn_index === prevTurnIndex);
+                    const prevBlockFallback = (isSelectedMovieActiveRoom ? selectedRoom?.block_video_urls?.[prevTurnIndex - 1] : null) || currentMovie?.block_video_urls?.[prevTurnIndex - 1] || null;
+                    const prevTurnClip = prevTurn?.clip_video_url || prevBlockFallback || null;
+                    const isPrevSceneGenerated = sceneNum === 1 || Boolean(prevTurnClip);
+                    const isPrevSceneRendering = sceneNum > 1 && Boolean(prevTurn && !prevTurnClip);
+
+                    // Current active turn must have previous scene generated and not be completed itself
+                    const isCurrentActiveTurn = !isCompleted && isPrevSceneGenerated;
 
                     const moviePrefix = currentMovie.title ? `${currentMovie.title.trim()} ` : '';
                     let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
@@ -881,7 +1060,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     const handlePreviewScene = () => {
                       if (!hasClipVideo) return;
                       const audio = turn?.audio_segment_url || turn?.shot_1_audio_url || activeFinalSong || null;
-                      setPreviewVideoUrl(turn?.clip_video_url || null);
+                      setPreviewVideoUrl(resolvedClip);
+                      setPreviewShot1Url(turn?.shot_1_video_url || resolvedClip || null);
+                      setPreviewShot2Url(turn?.shot_2_video_url || null);
                       setPreviewAudioUrl(audio);
                       setPreviewTitle(`${moviePrefix}Scene ${sceneNum} (10s Cut)`);
                       setPreviewPrompt(turn?.scene_text || null);
@@ -935,7 +1116,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             ? `Directed by @${turn.author_profile.username}`
                             : (isCurrentActiveTurn
                                 ? 'Ready for production'
-                                : `Unlocks after Scene ${sceneNum - 1}`)}
+                                : (isPrevSceneRendering
+                                    ? `Rendering Scene ${sceneNum - 1}... Unlocks when ready`
+                                    : `Unlocks after Scene ${sceneNum - 1}`))}
                         </Text>
 
                         {/* Video Generated Area Below Scene Title */}
@@ -998,6 +1181,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                                   current_scene_title: currentMovie.title,
                                 }).catch((err) => console.warn('Sync room chars error:', err));
 
+                                // Reset roomStore turns to this movie's turns so another movie's scenes don't leak
+                                useRoomStore.setState({ turns: Array.isArray(currentMovie.turns) ? currentMovie.turns : [] });
+
                                 onOpenRoom({
                                   ...selectedRoom,
                                   movie_id: currentMovie.id,
@@ -1030,10 +1216,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                         ) : (
                           <View style={styles.carouselLockedBox}>
                             <View style={styles.carouselLockedIconWrap}>
-                              <Lock size={16} color={THEME.colors.textDim} />
+                              {isPrevSceneRendering ? (
+                                <ActivityIndicator size="small" color="#F59E0B" />
+                              ) : (
+                                <Lock size={16} color={THEME.colors.textDim} />
+                              )}
                             </View>
                             <Text style={styles.carouselLockedText}>
-                              Scene {sceneNum} Unlocks After Scene {sceneNum - 1}
+                              {isPrevSceneRendering
+                                ? `Scene ${sceneNum} Unlocks When Scene ${sceneNum - 1} Video Is Ready`
+                                : `Scene ${sceneNum} Unlocks After Scene ${sceneNum - 1}`}
                             </Text>
                           </View>
                         )}
@@ -1427,11 +1619,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       {previewVideoUrl && (
         <ScenePreviewModal
           videoUrl={previewVideoUrl}
+          shot1VideoUrl={previewShot1Url}
+          shot2VideoUrl={previewShot2Url}
           audioUrl={previewAudioUrl}
           title={previewTitle}
           prompt={previewPrompt}
           onClose={() => {
             setPreviewVideoUrl(null);
+            setPreviewShot1Url(null);
+            setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
             setPreviewPrompt(null);
           }}

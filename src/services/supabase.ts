@@ -171,16 +171,8 @@ export async function invokeOrchestrateMedia(
     }
     return data;
   } catch (err: any) {
-    console.warn('Edge function invoke error, using simulated local orchestration:', err);
-    // Graceful fallback for local development without live backend deployment
-    return {
-      success: true,
-      roomId,
-      blockIndex,
-      turnIndex,
-      simulated: true,
-      message: 'Simulated generation completed successfully'
-    };
+    console.error('🔴 [orchestrate-media] Edge function invoke error:', err);
+    throw err;
   }
 }
 

@@ -40,6 +40,8 @@ import {
   ImageIcon,
   ImagePlus,
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -54,6 +56,7 @@ import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio } from '../services/supabase';
+import { extractLastFrameFromVideo } from '../services/videoFrame';
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
@@ -71,7 +74,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onGenerationStarted,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const { turns, submitTurn, updateRoom, isLoading } = useRoomStore();
+  const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } = useRoomStore();
   const [sceneText, setSceneText] = useState('');
   const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
     room.project_type || 'normal_scene'
@@ -104,9 +107,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   React.useEffect(() => {
     let isMounted = true;
 
-    // Ensure current room is synced as activeRoom in roomStore
-    if (room) {
+    // Ensure current room is synced as activeRoom in roomStore & subscribed to real-time events
+    if (room?.id) {
       useRoomStore.setState({ activeRoom: room });
+      subscribeToRoom(room.id);
     }
 
     const loadMovieSpecificChars = async () => {
@@ -137,9 +141,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         if (storedMovies && isMounted) {
           const movies: any[] = JSON.parse(storedMovies);
           const targetMovie = movies.find((m) => m.id === activeMovieId);
-          if (targetMovie && Array.isArray(targetMovie.turns) && targetMovie.turns.length > 0) {
-            useRoomStore.setState({ turns: targetMovie.turns });
+          if (targetMovie) {
+            useRoomStore.setState({ turns: Array.isArray(targetMovie.turns) ? targetMovie.turns : [] });
+          } else if (activeMovieId !== room.id) {
+            useRoomStore.setState({ turns: [] });
           }
+        } else if (activeMovieId !== room.id) {
+          useRoomStore.setState({ turns: [] });
         }
       } catch (movieErr) {
         console.warn('Failed to load movie turns:', movieErr);
@@ -199,9 +207,29 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewShot1Url, setPreviewShot1Url] = useState<string | null>(null);
+  const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
+  const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
+
+  // Autofill placeholder hints into shot inputs
+  const handleFillHintShot1 = () => {
+    setShot1Subject("C1, wearing a black suit.");
+    setShot1Camera("Close-up on C1, looking slightly upward, raindrops on shoulders.");
+    setShot1Action("He raises his flashlight and scans the dark corridor.");
+    setShot1Dialogue('C1 says: "There\'s fresh footprints leading into the vault."');
+    setShot1Sound("Rain hitting glass, distant thunder.");
+  };
+
+  const handleFillHintShot2 = () => {
+    setShot2Subject("C2, wearing a white t-shirt.");
+    setShot2Camera("Hard cut to a medium over-the-shoulder reaction shot of C2.");
+    setShot2Action("C2 listens silently, brow furrowed in disbelief, shaking her head slightly.");
+    setShot2Dialogue('Audio: C1\'s voice echoes: "...and we\'re not alone."');
+    setShot2Sound("Footsteps splashing in water.");
+  };
 
   const isMusicVideo = currentProjectType === 'music_video';
   const maxTurns = (isMusicVideo || room.duration_mode === '2m') ? 12 : 3;
@@ -209,7 +237,33 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     ? room.target_scene_index
     : (turns.length + 1); // 1 to maxTurns
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
-  const lastVideoScreenshot = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
+
+  const [runtimeLastFrame, setRuntimeLastFrame] = useState<string | null>(null);
+
+  // Auto-extract real last frame from previous scene's video clip if missing or placeholder
+  React.useEffect(() => {
+    const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+    if (lastTurn?.clip_video_url) {
+      const isPlaceholder = !lastTurn.last_frame_url || lastTurn.last_frame_url.includes('unsplash.com');
+      if (isPlaceholder) {
+        extractLastFrameFromVideo(lastTurn.clip_video_url, room.id, lastTurn.turn_index).then((frame) => {
+          if (frame) {
+            setRuntimeLastFrame(frame);
+            const currentTurns = useRoomStore.getState().turns;
+            const updated = currentTurns.map((t) =>
+              t.id === lastTurn.id || t.turn_index === lastTurn.turn_index
+                ? { ...t, last_frame_url: frame }
+                : t
+            );
+            useRoomStore.setState({ turns: updated });
+          }
+        });
+      }
+    }
+  }, [turns.length, room.id]);
+
+  const rawLastFrame = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
+  const lastVideoScreenshot = runtimeLastFrame || (rawLastFrame && !rawLastFrame.includes('unsplash.com') ? rawLastFrame : null);
 
   // Toggle production format when directing Scene 1
   const handleToggleProjectType = async (newType: ProjectType) => {
@@ -471,7 +525,16 @@ Sound: ${s2Sound}`;
       finalPrompt = expandCharacterShorthand(sceneText.trim());
     }
 
-    const ok = await submitTurn(finalPrompt, shotData, room);
+    const updatedRoom: StoryRoom = {
+      ...room,
+      character_a_url: charA !== undefined ? charA : room.character_a_url,
+      character_b_url: charB !== undefined ? charB : room.character_b_url,
+      character_a_desc: descA !== undefined ? descA : room.character_a_desc,
+      character_b_desc: descB !== undefined ? descB : room.character_b_desc,
+      reference_images: [charA, charB].filter(Boolean) as string[],
+    };
+
+    const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
     if (ok) {
       setSceneText('');
       setShot1Subject('');
@@ -902,77 +965,106 @@ Sound: ${s2Sound}`;
           )}
         </View>
 
-        {/* Previous Scenes Storyboard History */}
+        {/* Previous Scenes Storyboard History - Collapsible Dropdown */}
         {turns.length > 0 && (
           <View style={styles.scriptHistorySection}>
-            <Text style={styles.historyHeading}>SCREENPLAY SO FAR</Text>
-            {turns.map((turn, index) => {
-              const hasVideo = Boolean(turn.clip_video_url);
-              const previewThumb = turn.last_frame_url;
-
-              return (
-                <View key={turn.id} style={styles.scriptCard}>
-                  <View style={styles.scriptHeader}>
-                    <View style={styles.scriptHeaderLeft}>
-                      <Text style={styles.scriptSceneNumber}>SCENE {index + 1} (10s)</Text>
-                      <Text style={styles.scriptAuthor}>
-                        By @{turn.author_profile?.username || 'Writer'}
-                      </Text>
-                    </View>
-
-                    {hasVideo ? (
-                      <TouchableOpacity
-                        style={styles.playSceneBtn}
-                        activeOpacity={0.8}
-                        onPress={() => {
-                          const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
-                          setPreviewVideoUrl(turn.clip_video_url || null);
-                          setPreviewAudioUrl(sceneAudio);
-                          setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
-                          setPreviewPrompt(turn.scene_text || null);
-                        }}
-                      >
-                        <Play size={11} color="#FFF" fill="#FFF" />
-                        <Text style={styles.playSceneBtnText}>Play (10s)</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={styles.generatingClipBadge}>
-                        <ActivityIndicator size="small" color="#F59E0B" />
-                        <Text style={styles.generatingClipText}>Rendering 10s Video</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <Text style={styles.scriptBody}>{turn.scene_text}</Text>
-
-                  {/* Optional thumbnail strip if last frame was rendered */}
-                  {previewThumb && (
-                    <TouchableOpacity
-                      style={styles.sceneThumbWrap}
-                      activeOpacity={0.9}
-                      onPress={() => {
-                        if (turn.clip_video_url) {
-                          const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
-                          setPreviewVideoUrl(turn.clip_video_url);
-                          setPreviewAudioUrl(sceneAudio);
-                          setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
-                          setPreviewPrompt(turn.scene_text || null);
-                        }
-                      }}
-                    >
-
-                      <Image source={{ uri: previewThumb }} style={styles.sceneThumbImg} />
-                      <View style={styles.sceneThumbOverlay}>
-                        <View style={styles.thumbPlayIconCircle}>
-                          <Play size={14} color="#FFF" fill="#FFF" />
-                        </View>
-                        <Text style={styles.sceneThumbText}>Watch Scene {index + 1} (10s)</Text>
-                      </View>
-                    </TouchableOpacity>
-                  )}
+            <TouchableOpacity
+              style={styles.historyDropdownToggle}
+              activeOpacity={0.8}
+              onPress={() => setIsScreenplayExpanded((prev) => !prev)}
+            >
+              <View style={styles.historyDropdownLeft}>
+                <Film size={14} color="#8B5CF6" />
+                <Text style={styles.historyHeading}>SCREENPLAY SO FAR</Text>
+                <View style={styles.historyCountBadge}>
+                  <Text style={styles.historyCountBadgeText}>
+                    {turns.length} {turns.length === 1 ? 'Scene' : 'Scenes'}
+                  </Text>
                 </View>
-              );
-            })}
+              </View>
+              <View style={styles.historyChevronCircle}>
+                {isScreenplayExpanded ? (
+                  <ChevronUp size={16} color="#A78BFA" />
+                ) : (
+                  <ChevronDown size={16} color="#A78BFA" />
+                )}
+              </View>
+            </TouchableOpacity>
+
+            {isScreenplayExpanded && (
+              <View style={styles.scriptHistoryList}>
+                {turns.map((turn, index) => {
+                  const hasVideo = Boolean(turn.clip_video_url);
+                  const previewThumb = turn.last_frame_url;
+
+                  return (
+                    <View key={turn.id} style={styles.scriptCard}>
+                      <View style={styles.scriptHeader}>
+                        <View style={styles.scriptHeaderLeft}>
+                          <Text style={styles.scriptSceneNumber}>SCENE {index + 1} (10s)</Text>
+                          <Text style={styles.scriptAuthor}>
+                            By @{turn.author_profile?.username || 'Writer'}
+                          </Text>
+                        </View>
+
+                        {hasVideo ? (
+                          <TouchableOpacity
+                            style={styles.playSceneBtn}
+                            activeOpacity={0.8}
+                            onPress={() => {
+                              const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
+                              setPreviewVideoUrl(turn.clip_video_url || null);
+                              setPreviewShot1Url(turn.shot_1_video_url || turn.clip_video_url || null);
+                              setPreviewShot2Url(turn.shot_2_video_url || null);
+                              setPreviewAudioUrl(sceneAudio);
+                              setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                              setPreviewPrompt(turn.scene_text || null);
+                            }}
+                          >
+                            <Play size={11} color="#FFF" fill="#FFF" />
+                            <Text style={styles.playSceneBtnText}>Play (10s)</Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <View style={styles.generatingClipBadge}>
+                            <ActivityIndicator size="small" color="#F59E0B" />
+                            <Text style={styles.generatingClipText}>Rendering 10s Video</Text>
+                          </View>
+                        )}
+                      </View>
+
+                      <Text style={styles.scriptBody}>{turn.scene_text}</Text>
+
+                      {/* Optional thumbnail strip if last frame was rendered */}
+                      {previewThumb && (
+                        <TouchableOpacity
+                          style={styles.sceneThumbWrap}
+                          activeOpacity={0.9}
+                          onPress={() => {
+                            if (turn.clip_video_url) {
+                              const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
+                              setPreviewVideoUrl(turn.clip_video_url);
+                              setPreviewShot1Url(turn.shot_1_video_url || turn.clip_video_url || null);
+                              setPreviewShot2Url(turn.shot_2_video_url || null);
+                              setPreviewAudioUrl(sceneAudio);
+                              setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
+                              setPreviewPrompt(turn.scene_text || null);
+                            }
+                          }}
+                        >
+                          <Image source={{ uri: previewThumb }} style={styles.sceneThumbImg} />
+                          <View style={styles.sceneThumbOverlay}>
+                            <View style={styles.thumbPlayIconCircle}>
+                              <Play size={14} color="#FFF" fill="#FFF" />
+                            </View>
+                            <Text style={styles.sceneThumbText}>Watch Scene {index + 1} (10s)</Text>
+                          </View>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         )}
 
@@ -1020,8 +1112,18 @@ Sound: ${s2Sound}`;
               {/* ========================================================= */}
               <View style={styles.shotCard}>
                 <View style={styles.shotTitleRow}>
-                  <View style={styles.shotPill}>
-                    <Text style={styles.shotPillText}>SHOT 1</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={styles.shotPill}>
+                      <Text style={styles.shotPillText}>SHOT 1</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.fillHintBtn}
+                      onPress={handleFillHintShot1}
+                      activeOpacity={0.7}
+                    >
+                      <Sparkles size={11} color="#FACC15" />
+                      <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                    </TouchableOpacity>
                   </View>
                   <Text style={styles.shotTimestamp}>00:00 - 00:05 (5s)</Text>
                 </View>
@@ -1030,7 +1132,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Subject</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="C1, a sharp-eyed detective in a grey suit."
+                  placeholder="C1, wearing a black suit."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot1Subject}
                   onChangeText={setShot1Subject}
@@ -1112,8 +1214,18 @@ Sound: ${s2Sound}`;
               {/* ========================================================= */}
               <View style={[styles.shotCard, { marginTop: 16 }]}>
                 <View style={styles.shotTitleRow}>
-                  <View style={[styles.shotPill, { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
-                    <Text style={[styles.shotPillText, { color: '#22D3EE' }]}>SHOT 2</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={[styles.shotPill, { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
+                      <Text style={[styles.shotPillText, { color: '#22D3EE' }]}>SHOT 2</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.fillHintBtn}
+                      onPress={handleFillHintShot2}
+                      activeOpacity={0.7}
+                    >
+                      <Sparkles size={11} color="#FACC15" />
+                      <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                    </TouchableOpacity>
                   </View>
                   <Text style={styles.shotTimestamp}>00:05 - 00:10 (5s)</Text>
                 </View>
@@ -1122,7 +1234,7 @@ Sound: ${s2Sound}`;
                 <Text style={styles.fieldLabel}>Subject</Text>
                 <TextInput
                   style={styles.fieldInput}
-                  placeholder="C2, a mysterious woman in a red dress."
+                  placeholder="C2, wearing a white t-shirt."
                   placeholderTextColor={THEME.colors.textDim}
                   value={shot2Subject}
                   onChangeText={setShot2Subject}
@@ -1251,11 +1363,15 @@ Sound: ${s2Sound}`;
       {previewVideoUrl && (
         <ScenePreviewModal
           videoUrl={previewVideoUrl}
+          shot1VideoUrl={previewShot1Url}
+          shot2VideoUrl={previewShot2Url}
           audioUrl={previewAudioUrl}
           title={previewSceneTitle}
           prompt={previewPrompt}
           onClose={() => {
             setPreviewVideoUrl(null);
+            setPreviewShot1Url(null);
+            setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
             setPreviewPrompt(null);
           }}
@@ -1357,8 +1473,8 @@ Sound: ${s2Sound}`;
                 style={styles.charDescModalInput}
                 placeholder={
                   activeSlotForModal === 'A'
-                    ? 'C1, a sharp-eyed detective in a grey suit'
-                    : 'C2, a mysterious woman in a red dress'
+                    ? 'C1, wearing a black suit'
+                    : 'C2, wearing a white t-shirt'
                 }
                 placeholderTextColor={THEME.colors.textDim}
                 value={tempDescText}
@@ -1777,12 +1893,51 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 16,
   },
+  historyDropdownToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: THEME.radius.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  historyDropdownLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   historyHeading: {
-    color: THEME.colors.textMuted,
+    color: '#FFF',
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1,
-    marginBottom: 8,
+    letterSpacing: 0.8,
+  },
+  historyCountBadge: {
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+  },
+  historyCountBadgeText: {
+    color: '#C4B5FD',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  historyChevronCircle: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scriptHistoryList: {
+    marginTop: 10,
   },
   scriptCard: {
     width: '100%',
@@ -1955,6 +2110,23 @@ const styles = StyleSheet.create({
     color: THEME.colors.textDim,
     fontSize: 11,
     fontWeight: '600',
+  },
+  fillHintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(234, 179, 8, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(234, 179, 8, 0.4)',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+    gap: 4,
+  },
+  fillHintBtnText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
   fieldLabelRow: {
     flexDirection: 'row',

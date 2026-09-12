@@ -14,8 +14,20 @@ interface TurnData {
   turn_index: number;
   scene_text: string;
   user_id: string;
+  shot_1_subject?: string;
+  shot_1_camera?: string;
+  shot_1_action?: string;
+  shot_1_dialogue?: string;
+  shot_1_sound?: string;
   shot_1_audio_url?: string;
+  shot_1_video_url?: string;
+  shot_2_subject?: string;
+  shot_2_camera?: string;
+  shot_2_action?: string;
+  shot_2_dialogue?: string;
+  shot_2_sound?: string;
   shot_2_audio_url?: string;
+  shot_2_video_url?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -212,7 +224,20 @@ Deno.serve(async (req: Request) => {
 
     if (isNormalScene) {
       console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates directly`);
-      videoPrompts = currentBlockTurns.map((t: TurnData) => expandShorthand(t.scene_text));
+      videoPrompts = currentBlockTurns.map((t: TurnData) => {
+        const expanded = expandShorthand(t.scene_text);
+        if (hasCharacters) {
+          const char1Anchor = characterA
+            ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
+            : "";
+          const charDescriptions = [
+            charADesc ? `Character 1 appearance: ${charADesc}` : "",
+            charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
+          ].filter(Boolean).join(". ");
+          return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${expanded}`.trim();
+        }
+        return expanded;
+      });
       generatedLyrics = currentBlockTurns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
     } else {
       // Prior scenes context for narrative & camera continuity
@@ -231,10 +256,10 @@ Deno.serve(async (req: Request) => {
       }
 
       const characterSystemGuidance = hasCharacters
-        ? `Image 1 is Character A and Image 2 is Character B.${charDescContext}
-Maintain the exact identity and visual consistency of both characters across the video.
+        ? `The starting reference image is Character 1 (lead character).${charDescContext}
+Maintain the exact identity, face, and visual consistency of Character 1 from the starting reference image throughout the video.
 Preserve facial features, hairstyle, clothing, body proportions, and overall appearance.`
-        : `Lead Characters: Character A (Vocalist 1) and Character B (Vocalist 2). Maintain identical visual features across all video cuts.`;
+        : `Lead Characters: Character 1 and Character 2. Maintain identical visual features across all video cuts.`;
 
       if (openAiKey && !forceMock) {
         try {
@@ -253,7 +278,7 @@ Preserve facial features, hairstyle, clothing, body proportions, and overall app
                   content: `You are an elite cinematic music video director and lyricist.
 Given the current story scene (Scene ${targetTurnNumber} of 12 in a 2-minute music video):
 1. "lyrics": Array of poetic song lyrics (1 item for this 10-second scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
-2. "video_prompts": Array of detailed cinematic video prompts (1 item for this 10-second scene) formatted for Fal.ai MiniMax H3 Max, ensuring natural camera movement connecting from the prior scene.
+2. "video_prompts": Array of detailed cinematic video prompts (1 item for this 10-second scene) formatted for Fal.ai MiniMax H3 Max Turbo, ensuring natural camera movement connecting from the prior scene.
 ${characterSystemGuidance}
 Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
                 },
@@ -288,9 +313,12 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
         videoPrompts = currentBlockTurns.map((t: TurnData) => {
           if (hasCharacters) {
-            return `Image 1 is Character A and Image 2 is Character B. ${charDescContext} Maintain the exact identity and visual consistency of both characters across the video. Character A and Character B are ${t.scene_text}. Cinematic lighting, natural movement, realistic facial expressions.`;
+            const char1Anchor = characterA
+              ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
+              : "";
+            return `${char1Anchor} ${charDescContext} Character 1 and Character 2 are ${expandShorthand(t.scene_text)}. Cinematic lighting, natural movement, realistic facial expressions.`.trim();
           }
-          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character A and Character B are ${t.scene_text}. 35mm lens, smooth camera movement.`;
+          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character 1 and Character 2 are ${expandShorthand(t.scene_text)}. 35mm lens, smooth camera movement.`;
         });
       }
     }
@@ -327,7 +355,9 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
     const clipVideoUrls: string[] = [];
     const lastFrameUrls: string[] = [];
-    
+    let shot1RenderedUrl: string | null = null;
+    let shot2RenderedUrl: string | null = null;
+
     // Continuity frame: condition on prior turn's last frame or room's last_frame_url
     let previousLastFrameUrl: string | null = room.last_frame_url || null;
     if (targetTurnNumber > 1) {
@@ -342,18 +372,101 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       falKeyLength: falKey ? falKey.length : 0,
     };
 
+    // Helper: Execute a single Fal.ai MiniMax video generation task
+    const renderFalMinimaxClip = async (params: {
+      prompt: string;
+      imageUrl: string | null;
+      duration: number;
+      label: string;
+    }): Promise<string> => {
+      const { prompt, imageUrl, duration, label } = params;
+      const hasImg = Boolean(imageUrl && (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")));
+
+      const endpoint = hasImg
+        ? "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/image-to-video"
+        : "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/text-to-video";
+
+      const reqBody: Record<string, any> = hasImg
+        ? {
+            prompt,
+            image_url: imageUrl,
+            duration,
+            resolution: "768P",
+            aspect_ratio: "16:9",
+            prompt_expansion_mode: "balanced",
+          }
+        : {
+            prompt,
+            duration,
+            resolution: "768P",
+            aspect_ratio: "16:9",
+            prompt_expansion_mode: "balanced",
+          };
+
+      console.log(`[Fal.ai] Submitting ${label} (${duration}s) to ${endpoint}...`);
+      const queueRes = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Authorization": `Key ${falKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(reqBody),
+      });
+
+      if (!queueRes.ok) {
+        const errText = await queueRes.text();
+        console.error(`[Fal.ai] ${label} queue submission failed: ${errText}`);
+        throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} failed (${queueRes.status}): ${errText}`);
+      }
+
+      const queueData = await queueRes.json();
+      const statusUrl = queueData.status_url;
+
+      let attempts = 0;
+      let renderedUrl = "";
+      while (attempts < 25) {
+        await new Promise((r) => setTimeout(r, 5000));
+        const pollRes = await fetch(statusUrl, {
+          headers: { "Authorization": `Key ${falKey}` },
+        });
+        if (pollRes.ok) {
+          const pollData = await pollRes.json();
+          if (pollData.status === "COMPLETED") {
+            const resultUrl = pollData.response_url || queueData.response_url || statusUrl.replace(/\/status$/, "");
+            const resultRes = await fetch(resultUrl, {
+              headers: { "Authorization": `Key ${falKey}` },
+            });
+            if (resultRes.ok) {
+              const resultData = await resultRes.json();
+              renderedUrl = resultData.video?.url ||
+                            resultData.output?.video?.url ||
+                            (resultData.videos && resultData.videos[0]?.url) ||
+                            resultData.url ||
+                            "";
+              if (renderedUrl) {
+                console.log(`[Fal.ai] ${label} video ready: ${renderedUrl}`);
+                break;
+              }
+            }
+          } else if (pollData.status === "FAILED") {
+            console.error(`[Fal.ai] ${label} task failed on Fal.ai:`, pollData.error);
+            throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} failed: ${JSON.stringify(pollData.error || "Unknown error")}`);
+          }
+        }
+        attempts++;
+      }
+
+      if (!renderedUrl) {
+        throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} produced no video URL. Generation canceled.`);
+      }
+
+      return renderedUrl;
+    };
+
     for (let i = 0; i < currentBlockTurns.length; i++) {
       const overallSceneIdx = isMusicVideo ? targetTurnNumber : startTurnIdx + i + 1;
       let clipUrl = "";
-      let lastFrameUrl = "";
-
-      let startImageUrl: string | null = null;
-
-      if (overallSceneIdx === 1) {
-        startImageUrl = characterA || null;
-      } else {
-        startImageUrl = previousLastFrameUrl || characterA || null;
-      }
+      let lastFrameUrl: string | null = null;
 
       // Audio conditioning
       const characterVoiceAudios = [currentBlockTurns[i]?.shot_1_audio_url, currentBlockTurns[i]?.shot_2_audio_url].filter(Boolean) as string[];
@@ -362,237 +475,122 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         ? characterVoiceAudios[0]
         : (currentSegment?.vocal_segment_url || currentSegment?.audio_segment_url || finalSongUrl);
 
-      console.log(`[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}, Start Image: ${startImageUrl}`);
+      console.log(`[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}`);
 
-      // Call fal.ai Video Generation with bounded polling and fast AI fallback
       if (falKey && !forceMock) {
-        try {
-          const hasStartImage = Boolean(startImageUrl && (startImageUrl.startsWith("http://") || startImageUrl.startsWith("https://")));
-          
-          // 1. Primary Model: MiniMax H3 Max Turbo (Official Fal.ai H3 Max variant for high-throughput 10s video)
-          const primaryEndpoint = hasStartImage
-            ? "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/image-to-video"
-            : "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/text-to-video";
+        if (isNormalScene) {
+          // =========================================================================
+          // 2-SHOT DIRECTED SCENE: Shot 1 (5s, Character 1) + Shot 2 (5s, Character 2)
+          // =========================================================================
+          const t = currentBlockTurns[i];
 
-          const primaryBody: Record<string, any> = hasStartImage
-            ? {
-                prompt: videoPrompts[i],
-                image_url: startImageUrl,
-                duration: 10,
-                resolution: "768P",
-                aspect_ratio: "16:9",
-                prompt_expansion_mode: "balanced",
-              }
-            : {
-                prompt: videoPrompts[i],
-                duration: 10,
-                resolution: "768P",
-                aspect_ratio: "16:9",
-                prompt_expansion_mode: "balanced",
-              };
+          // Shot 1 prompt (5s) anchored to Character 1
+          const char1Anchor = characterA
+            ? "The person shown in the starting reference image is Character 1 (lead character). Maintain Character 1's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the shot."
+            : "";
+          const s1Subject = t.shot_1_subject || "Character 1";
+          const s1Camera = t.shot_1_camera || "Medium close-up facing camera";
+          const s1Action = t.shot_1_action || "Speaks urgently with expressive gestures";
+          const s1Dialogue = t.shot_1_dialogue || "";
+          const shot1Prompt = `${char1Anchor} ${charADesc ? `(Character 1 description: ${charADesc})` : ""}\nSubject: ${expandShorthand(s1Subject)}. Camera: ${expandShorthand(s1Camera)}. Action: ${expandShorthand(s1Action)}. Dialogue: ${expandShorthand(s1Dialogue)}. 5-second cinematic film cut.`.trim();
 
-          lastFalDebug.endpoint = primaryEndpoint;
-          lastFalDebug.requestBody = primaryBody;
+          // Shot 2 prompt (5s) anchored to Character 2
+          const char2Anchor = characterB
+            ? "The person shown in the starting reference image is Character 2. Maintain Character 2's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the shot."
+            : "";
+          const s2Subject = t.shot_2_subject || "Character 2";
+          const s2Camera = t.shot_2_camera || "Tight reaction shot";
+          const s2Action = t.shot_2_action || "Listens attentively and reacts emotionally";
+          const s2Dialogue = t.shot_2_dialogue || "";
+          const shot2Prompt = `${char2Anchor} ${charBDesc ? `(Character 2 description: ${charBDesc})` : ""}\nSubject: ${expandShorthand(s2Subject)}. Camera: ${expandShorthand(s2Camera)}. Action: ${expandShorthand(s2Action)}. Dialogue: ${expandShorthand(s2Dialogue)}. 5-second cinematic film cut.`.trim();
 
-          console.log(`[Fal.ai] Submitting primary request to MiniMax H3 Max Turbo (${primaryEndpoint})...`);
-          let queueRes = await fetch(primaryEndpoint, {
-            method: "POST",
-            headers: {
-              "Authorization": `Key ${falKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(primaryBody),
+          console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 2 shots concurrently with Fal.ai MiniMax:`);
+          console.log(`- Shot 1 (5s): Character 1 photo -> ${characterA || "none"}`);
+          console.log(`- Shot 2 (5s): Character 2 photo -> ${characterB || "none"}`);
+
+          const [s1Url, s2Url] = await Promise.all([
+            renderFalMinimaxClip({
+              prompt: shot1Prompt,
+              imageUrl: characterA || null,
+              duration: 5,
+              label: `Scene ${overallSceneIdx} Shot 1 (Character 1)`
+            }),
+            renderFalMinimaxClip({
+              prompt: shot2Prompt,
+              imageUrl: characterB || characterA || null,
+              duration: 5,
+              label: `Scene ${overallSceneIdx} Shot 2 (Character 2)`
+            }),
+          ]);
+
+          shot1RenderedUrl = s1Url;
+          shot2RenderedUrl = s2Url;
+          clipUrl = s1Url; // Default primary clip reference
+        } else {
+          // Music Video: 10s clip with visual continuity
+          let startImageUrl: string | null = null;
+          if (overallSceneIdx === 1) {
+            startImageUrl = characterA || null;
+          } else {
+            startImageUrl = previousLastFrameUrl || characterA || null;
+          }
+
+          clipUrl = await renderFalMinimaxClip({
+            prompt: videoPrompts[i],
+            imageUrl: startImageUrl,
+            duration: 10,
+            label: `Music Video Scene ${overallSceneIdx}`
           });
-
-          // If alias URL needed, retry with minimax/h3-max-turbo
-          if (!queueRes.ok) {
-            const aliasEndpoint = hasStartImage
-              ? "https://queue.fal.run/minimax/h3-max-turbo/image-to-video"
-              : "https://queue.fal.run/minimax/h3-max-turbo/text-to-video";
-            console.log(`[Fal.ai] Retrying with alias endpoint: ${aliasEndpoint}`);
-            queueRes = await fetch(aliasEndpoint, {
-              method: "POST",
-              headers: {
-                "Authorization": `Key ${falKey}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(primaryBody),
-            });
-            if (queueRes.ok) {
-              lastFalDebug.endpoint = aliasEndpoint;
-            }
-          }
-
-          lastFalDebug.queueStatus = queueRes.status;
-
-          if (queueRes.ok) {
-            const queueData = await queueRes.json();
-            const statusUrl = queueData.status_url;
-            lastFalDebug.statusUrl = statusUrl;
-
-            // Poll MiniMax H3 Max Turbo for up to 55 seconds (11 attempts * 5s)
-            let attempts = 0;
-            const pollHistory: string[] = [];
-            while (attempts < 11) {
-              await new Promise((r) => setTimeout(r, 5000));
-              const pollRes = await fetch(statusUrl, {
-                headers: { "Authorization": `Key ${falKey}` },
-              });
-              if (pollRes.ok) {
-                const pollData = await pollRes.json();
-                pollHistory.push(`attempt_${attempts + 1}: ${pollData.status}`);
-                if (pollData.status === "COMPLETED") {
-                  lastFalDebug.pollData = pollData;
-                  const resultUrl = pollData.response_url || queueData.response_url || statusUrl.replace(/\/status$/, "");
-                  const resultRes = await fetch(resultUrl, {
-                    headers: { "Authorization": `Key ${falKey}` },
-                  });
-                  if (resultRes.ok) {
-                    const resultData = await resultRes.json();
-                    clipUrl = resultData.video?.url ||
-                              resultData.output?.video?.url ||
-                              (resultData.videos && resultData.videos[0]?.url) ||
-                              resultData.url ||
-                              "";
-                    if (clipUrl) {
-                      lastFalDebug.completed = true;
-                      lastFalDebug.videoUrl = clipUrl;
-                      lastFalDebug.modelUsed = "minimax-h3-max-turbo";
-                      console.log(`[Fal.ai] MiniMax H3 Max Turbo video ready: ${clipUrl}`);
-                      break;
-                    }
-                  }
-                } else if (pollData.status === "FAILED") {
-                  console.warn("[Fal.ai] MiniMax H3 Max Turbo failed, falling back to Seedance Pro Fast");
-                  break;
-                }
-              }
-              attempts++;
-            }
-            lastFalDebug.pollHistory = pollHistory;
-          }
-
-          // 2. Secondary Fallback: Seedance 1.0 Pro Fast
-          if (!clipUrl) {
-            console.log(`[Fal.ai] Dispatching to secondary generator (Seedance 1.0 Pro Fast)...`);
-            const fallbackEndpoint = hasStartImage
-              ? "https://queue.fal.run/fal-ai/bytedance/seedance/v1/pro/fast/image-to-video"
-              : "https://queue.fal.run/fal-ai/bytedance/seedance/v1/pro/fast/text-to-video";
-
-            const fallbackBody: Record<string, any> = hasStartImage
-              ? {
-                  prompt: videoPrompts[i],
-                  image_url: startImageUrl,
-                  duration: "10",
-                  resolution: "720p",
-                  aspect_ratio: "16:9",
-                }
-              : {
-                  prompt: videoPrompts[i],
-                  duration: "10",
-                  resolution: "720p",
-                  aspect_ratio: "16:9",
-                };
-
-            lastFalDebug.fallbackEndpoint = fallbackEndpoint;
-            const fallbackRes = await fetch(fallbackEndpoint, {
-              method: "POST",
-              headers: {
-                "Authorization": `Key ${falKey}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(fallbackBody),
-            });
-
-            lastFalDebug.fallbackStatus = fallbackRes.status;
-
-            if (fallbackRes.ok) {
-              const fbData = await fallbackRes.json();
-              const fbStatusUrl = fbData.status_url;
-
-              // Poll Seedance for up to 50 seconds (10 attempts * 5s)
-              let fbAttempts = 0;
-              while (fbAttempts < 10) {
-                await new Promise((r) => setTimeout(r, 5000));
-                const pRes = await fetch(fbStatusUrl, {
-                  headers: { "Authorization": `Key ${falKey}` },
-                });
-                if (pRes.ok) {
-                  const pData = await pRes.json();
-                  if (pData.status === "COMPLETED") {
-                    const resUrl = pData.response_url || fbData.response_url || fbStatusUrl.replace(/\/status$/, "");
-                    const rRes = await fetch(resUrl, {
-                      headers: { "Authorization": `Key ${falKey}` },
-                    });
-                    if (rRes.ok) {
-                      const rData = await rRes.json();
-                      clipUrl = rData.video?.url ||
-                                rData.output?.video?.url ||
-                                (rData.videos && rData.videos[0]?.url) ||
-                                rData.url ||
-                                "";
-                      if (clipUrl) {
-                        lastFalDebug.completed = true;
-                        lastFalDebug.videoUrl = clipUrl;
-                        lastFalDebug.modelUsed = "seedance-pro-fast";
-                        console.log(`[Fal.ai] Seedance Pro Fast video ready: ${clipUrl}`);
-                        break;
-                      }
-                    }
-                  } else if (pData.status === "FAILED") {
-                    break;
-                  }
-                }
-                fbAttempts++;
-              }
-            } else {
-              lastFalDebug.fallbackError = await fallbackRes.text();
-            }
-          }
-        } catch (err) {
-          lastFalDebug.catchError = (err as Error).message;
-          console.warn(`Fal.ai render warning for scene ${overallSceneIdx}:`, err);
         }
       }
 
-
-
-      // High-quality fallback samples if needed
+      // If no video clip was produced, cancel generation immediately (no fallback)
       if (!clipUrl) {
-        const sampleClips = [
-          "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4",
-        ];
-        clipUrl = sampleClips[(overallSceneIdx - 1) % sampleClips.length];
+        const failureReason = "No video clip URL returned by fal-ai/minimax-h3-turbo/max-turbo";
+        console.error(`[orchestrate-media] Canceling video generation: ${failureReason}`);
+        throw new Error(`Video generation canceled: ${failureReason}`);
       }
 
-      const sampleFrames = [
-        "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1511447333015-45b65e60f6d5?w=800&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&auto=format&fit=crop&q=80",
-      ];
-      lastFrameUrl = sampleFrames[(overallSceneIdx - 1) % sampleFrames.length];
+      // Continuity frame: preserve prior frame or let client extract exact final frame from clip
+      lastFrameUrl = previousLastFrameUrl || null;
       previousLastFrameUrl = lastFrameUrl;
 
       clipVideoUrls.push(clipUrl);
-      lastFrameUrls.push(lastFrameUrl);
+      if (lastFrameUrl) {
+        lastFrameUrls.push(lastFrameUrl);
+      }
 
-      // Save 10-second clip, last frame, and matching audio segment directly to this story turn
+      // Save 5s shots, clip, last frame, and matching audio segment directly to this story turn
       if (isUuid) {
-        const turnId = currentBlockTurns[i].id;
-        if (turnId && !turnId.startsWith("turn_")) {
-          try {
+        const turnId = currentBlockTurns[i]?.id;
+        const turnIdx = currentBlockTurns[i]?.turn_index || overallSceneIdx;
+        try {
+          const updatePayload: Record<string, any> = {
+            clip_video_url: clipUrl,
+            last_frame_url: lastFrameUrl,
+            audio_segment_url: segmentVocalAudioUrl || finalSongUrl,
+          };
+          if (shot1RenderedUrl) {
+            updatePayload.shot_1_video_url = shot1RenderedUrl;
+          }
+          if (shot2RenderedUrl) {
+            updatePayload.shot_2_video_url = shot2RenderedUrl;
+          }
+
+          if (turnId && !turnId.startsWith("turn_")) {
             await supabase
               .from("story_turns")
-              .update({
-                clip_video_url: clipUrl,
-                last_frame_url: lastFrameUrl,
-                audio_segment_url: segmentVocalAudioUrl || finalSongUrl,
-              })
+              .update(updatePayload)
               .eq("id", turnId);
-          } catch (e) {
-            console.warn("[orchestrate-media] Turn video update warning:", e);
+          } else {
+            await supabase
+              .from("story_turns")
+              .update(updatePayload)
+              .eq("room_id", roomId)
+              .eq("turn_index", turnIdx);
           }
+        } catch (e) {
+          console.warn("[orchestrate-media] Turn video update warning:", e);
         }
       }
     }
@@ -809,6 +807,8 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         totalScenes,
         isFinalCompletion,
         blockVideoUrl: storedVideoUrl,
+        shot1VideoUrl: shot1RenderedUrl || undefined,
+        shot2VideoUrl: shot2RenderedUrl || undefined,
         masterVideoUrl: isFinalCompletion ? masterVideoUrl : undefined,
         allBlockUrls: updatedBlockUrls,
         lastFrameUrl: finalLastFrameUrl,

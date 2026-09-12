@@ -120,6 +120,7 @@ export interface ShortMovieItem {
   character_a_desc?: string | null;
   character_b_desc?: string | null;
   reference_images?: string[];
+  block_video_urls?: string[] | null;
 }
 
 export interface StoryTurn {
@@ -139,12 +140,14 @@ export interface StoryTurn {
   shot_1_dialogue?: string | null;
   shot_1_sound?: string | null;
   shot_1_audio_url?: string | null;
+  shot_1_video_url?: string | null;
   shot_2_subject?: string | null;
   shot_2_camera?: string | null;
   shot_2_action?: string | null;
   shot_2_dialogue?: string | null;
   shot_2_sound?: string | null;
   shot_2_audio_url?: string | null;
+  shot_2_video_url?: string | null;
   created_at: string;
   author_profile?: UserProfile;
 }

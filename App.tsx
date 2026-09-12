@@ -1,6 +1,7 @@
 // CineRelay: Main Application Entry & Native Stack Navigation
 import React, { useEffect } from 'react';
 import { StyleSheet, View, ActivityIndicator } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
@@ -104,9 +105,10 @@ export default function App() {
   }
 
   return (
-    <View style={styles.container}>
-      <StatusBar style="light" />
-      <NavigationContainer ref={navigationRef}>
+    <SafeAreaProvider>
+      <View style={styles.container}>
+        <StatusBar style="light" />
+        <NavigationContainer ref={navigationRef}>
         <Stack.Navigator
           initialRouteName="MainTabs"
           screenOptions={{
@@ -246,7 +248,8 @@ export default function App() {
         onSwitchAccount={() => setIsProfileOpen(false)}
       />
     </View>
-  );
+  </SafeAreaProvider>
+);
 }
 
 const styles = StyleSheet.create({
