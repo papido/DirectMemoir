@@ -33,12 +33,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   onClose,
 }) => {
   const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
-  const hasMultipleShots = Boolean(shot1VideoUrl && shot2VideoUrl);
-  const [activeShot, setActiveShot] = useState<'shot1' | 'shot2'>('shot1');
-
-  const activeVideoUrl = (hasMultipleShots && activeShot === 'shot2')
-    ? (shot2VideoUrl || videoUrl)
-    : (shot1VideoUrl || videoUrl);
+  const activeVideoUrl = videoUrl || shot1VideoUrl || shot2VideoUrl || '';
 
   const player = useVideoPlayer(activeVideoUrl, (p) => {
     p.loop = true;
@@ -121,7 +116,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               <View style={previewStyles.badgePill}>
                 <Play size={12} color="#8B5CF6" fill="#8B5CF6" />
                 <Text style={previewStyles.badgeText}>
-                  {hasMultipleShots ? '2-SHOT SCENE' : '10-SECOND SCENE CUT'}
+                  10-SECOND SCENE CUT
                 </Text>
               </View>
               <TouchableOpacity
@@ -135,47 +130,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             </View>
 
             <Text style={previewStyles.modalTitle}>{title}</Text>
-
-            {/* 2-Shot Switcher Pills */}
-            {hasMultipleShots && (
-              <View style={previewStyles.shotSelectorRow}>
-                <TouchableOpacity
-                  style={[
-                    previewStyles.shotPill,
-                    activeShot === 'shot1' && previewStyles.shotPillActiveCyan,
-                  ]}
-                  activeOpacity={0.8}
-                  onPress={() => setActiveShot('shot1')}
-                >
-                  <Text
-                    style={[
-                      previewStyles.shotPillText,
-                      activeShot === 'shot1' && previewStyles.shotPillTextActiveCyan,
-                    ]}
-                  >
-                    Shot 1: Character 1 (5s)
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    previewStyles.shotPill,
-                    activeShot === 'shot2' && previewStyles.shotPillActiveAmber,
-                  ]}
-                  activeOpacity={0.8}
-                  onPress={() => setActiveShot('shot2')}
-                >
-                  <Text
-                    style={[
-                      previewStyles.shotPillText,
-                      activeShot === 'shot2' && previewStyles.shotPillTextActiveAmber,
-                    ]}
-                  >
-                    Shot 2: Character 2 (5s)
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
 
             <View style={previewStyles.videoContainer}>
               <VideoView
@@ -255,42 +209,6 @@ const previewStyles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     marginBottom: 8,
-  },
-  shotSelectorRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  shotPill: {
-    flex: 1,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
-    borderRadius: THEME.radius.sm,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-  },
-  shotPillActiveCyan: {
-    backgroundColor: 'rgba(6, 182, 212, 0.18)',
-    borderColor: '#06B6D4',
-  },
-  shotPillActiveAmber: {
-    backgroundColor: 'rgba(245, 158, 11, 0.18)',
-    borderColor: '#F59E0B',
-  },
-  shotPillText: {
-    color: 'rgba(255, 255, 255, 0.65)',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  shotPillTextActiveCyan: {
-    color: '#06B6D4',
-    fontWeight: '800',
-  },
-  shotPillTextActiveAmber: {
-    color: '#F59E0B',
-    fontWeight: '800',
   },
   videoContainer: {
     width: '100%',

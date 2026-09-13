@@ -312,6 +312,19 @@ export const useRoomStore = create<RoomState>((set, get) => {
           .eq('room_id', roomId);
 
         if (room) {
+          const currentActiveRoom = get().activeRoom;
+          const isViewingIndependentMovie = Boolean(
+            currentActiveRoom?.movie_id && currentActiveRoom.movie_id !== roomId
+          );
+
+          if (isViewingIndependentMovie) {
+            set({
+              activeRoom: { ...room, movie_id: currentActiveRoom?.movie_id },
+              members: members || [],
+            });
+            return;
+          }
+
           const roomBlocks = Array.isArray(room.block_video_urls) ? room.block_video_urls : [];
           const currentStoreTurns = get().turns;
           const mergedTurns = (turns || []).map((dbTurn) => {
@@ -319,16 +332,26 @@ export const useRoomStore = create<RoomState>((set, get) => {
               (mt) => mt.id === dbTurn.id || (dbTurn.turn_index && mt.turn_index === dbTurn.turn_index)
             );
             const blockClip = roomBlocks[dbTurn.turn_index - 1] || null;
+            // CRITICAL: Prioritize in-memory clip URLs since orchestrateMedia writes them to
+            // Zustand synchronously but may not have written them to DB yet
             return {
               ...dbTurn,
-              clip_video_url: dbTurn.clip_video_url || memTurn?.clip_video_url || blockClip || null,
-              last_frame_url: dbTurn.last_frame_url || memTurn?.last_frame_url || null,
+              clip_video_url: memTurn?.clip_video_url || dbTurn.clip_video_url || blockClip || null,
+              last_frame_url: memTurn?.last_frame_url || dbTurn.last_frame_url || null,
             };
           });
 
+          // Also add any turns from store that are missing in DB (e.g. just submitted but DB hasn't processed yet)
+          for (const memTurn of currentStoreTurns) {
+            if (memTurn?.turn_index && !mergedTurns.find((mt) => mt.turn_index === memTurn.turn_index)) {
+              mergedTurns.push(memTurn);
+            }
+          }
+          mergedTurns.sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+
           const frames = mergedTurns.map((t) => t.last_frame_url).filter(Boolean) as string[];
           set({
-            activeRoom: room,
+            activeRoom: { ...room, movie_id: currentActiveRoom?.movie_id },
             turns: mergedTurns,
             members: members || [],
             extractedFrames: frames,
@@ -382,7 +405,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               userRooms: state.userRooms.map((r) => (r.id === roomId ? { ...r, ...updated } : r)),
             }));
 
-            if (updated.status === 'generating_media') {
+            if (updated.status === 'generating_media' && !get().isGenerating) {
               get().startMediaGeneration(roomId);
             }
           }
@@ -399,13 +422,27 @@ export const useRoomStore = create<RoomState>((set, get) => {
             } else {
               const updatedTurn = payload.new as StoryTurn;
               set((state) => {
+                // If currently viewing an independent movie, do not overwrite with room-level turn events
+                if (state.activeRoom?.movie_id && state.activeRoom.movie_id !== roomId) {
+                  return state;
+                }
+
                 const existingIdx = state.turns.findIndex(
                   (t) => t.id === updatedTurn.id || (updatedTurn.turn_index && t.turn_index === updatedTurn.turn_index)
                 );
                 let newTurns: StoryTurn[];
                 if (existingIdx >= 0) {
+                  const existing = state.turns[existingIdx];
                   newTurns = [...state.turns];
-                  newTurns[existingIdx] = { ...newTurns[existingIdx], ...updatedTurn };
+                  newTurns[existingIdx] = {
+                    ...existing,
+                    ...updatedTurn,
+                    clip_video_url: updatedTurn.clip_video_url || existing.clip_video_url || null,
+                    shot_1_video_url: updatedTurn.shot_1_video_url || existing.shot_1_video_url || null,
+                    shot_2_video_url: updatedTurn.shot_2_video_url || existing.shot_2_video_url || null,
+                    last_frame_url: updatedTurn.last_frame_url || existing.last_frame_url || null,
+                    author_profile: updatedTurn.author_profile || existing.author_profile,
+                  };
                 } else {
                   newTurns = [...state.turns, updatedTurn];
                 }
@@ -436,26 +473,30 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const maxTurns = (activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m') ? 12 : 3;
 
-        // Try advancing turn in Supabase if room exists
-        try {
-          await supabase.rpc('advance_room_turn', {
-            p_room_id: activeRoom.id,
-            p_scene_text: sceneText,
-            p_shot_1_subject: shotData?.shot_1_subject || null,
-            p_shot_1_camera: shotData?.shot_1_camera || null,
-            p_shot_1_action: shotData?.shot_1_action || null,
-            p_shot_1_dialogue: shotData?.shot_1_dialogue || null,
-            p_shot_1_sound: shotData?.shot_1_sound || null,
-            p_shot_1_audio_url: shotData?.shot_1_audio_url || null,
-            p_shot_2_subject: shotData?.shot_2_subject || null,
-            p_shot_2_camera: shotData?.shot_2_camera || null,
-            p_shot_2_action: shotData?.shot_2_action || null,
-            p_shot_2_dialogue: shotData?.shot_2_dialogue || null,
-            p_shot_2_sound: shotData?.shot_2_sound || null,
-            p_shot_2_audio_url: shotData?.shot_2_audio_url || null,
-          });
-        } catch (rpcErr) {
-          console.warn('advance_room_turn RPC warning (continuing with local orchestration):', rpcErr);
+        const isPrimaryRoomMovie = !activeRoom.movie_id || activeRoom.movie_id === activeRoom.id;
+
+        // Try advancing turn in Supabase if room exists and this is the primary room movie
+        if (isPrimaryRoomMovie) {
+          try {
+            await supabase.rpc('advance_room_turn', {
+              p_room_id: activeRoom.id,
+              p_scene_text: sceneText,
+              p_shot_1_subject: shotData?.shot_1_subject || null,
+              p_shot_1_camera: shotData?.shot_1_camera || null,
+              p_shot_1_action: shotData?.shot_1_action || null,
+              p_shot_1_dialogue: shotData?.shot_1_dialogue || null,
+              p_shot_1_sound: shotData?.shot_1_sound || null,
+              p_shot_1_audio_url: shotData?.shot_1_audio_url || null,
+              p_shot_2_subject: shotData?.shot_2_subject || null,
+              p_shot_2_camera: shotData?.shot_2_camera || null,
+              p_shot_2_action: shotData?.shot_2_action || null,
+              p_shot_2_dialogue: shotData?.shot_2_dialogue || null,
+              p_shot_2_sound: shotData?.shot_2_sound || null,
+              p_shot_2_audio_url: shotData?.shot_2_audio_url || null,
+            });
+          } catch (rpcErr) {
+            console.warn('advance_room_turn RPC warning (continuing with local orchestration):', rpcErr);
+          }
         }
 
         const explicitSceneIndex = targetRoom?.target_scene_index;
@@ -471,14 +512,35 @@ export const useRoomStore = create<RoomState>((set, get) => {
           ...shotData,
         };
 
+        // Recover prior turns from storage or targetRoom if turns array is missing Scene 1
+        const priorTurns = [...turns];
+        if (turnIndex > 1 && !priorTurns.some((t) => t.turn_index === 1)) {
+          try {
+            const shortMovieKey = `@cinerelay_short_movies_${activeRoom.id}`;
+            const stored = await AsyncStorage.getItem(shortMovieKey);
+            if (stored) {
+              const movies: any[] = JSON.parse(stored);
+              const targetMovieId = activeRoom.movie_id || activeRoom.id;
+              const movie = movies.find((m) => m.id === targetMovieId);
+              if (movie && Array.isArray(movie.turns)) {
+                for (const mt of movie.turns) {
+                  if (mt?.turn_index && !priorTurns.some((pt) => pt.turn_index === mt.turn_index)) {
+                    priorTurns.push(mt);
+                  }
+                }
+              }
+            }
+          } catch (_e) {}
+        }
+
         // If turn with this turn_index already exists, replace it, otherwise append
-        const existingTurnIdx = turns.findIndex((t) => t.turn_index === turnIndex);
+        const existingTurnIdx = priorTurns.findIndex((t) => t.turn_index === turnIndex);
         let updatedTurns: StoryTurn[];
         if (existingTurnIdx >= 0) {
-          updatedTurns = [...turns];
+          updatedTurns = [...priorTurns];
           updatedTurns[existingTurnIdx] = newTurn;
         } else {
-          updatedTurns = [...turns, newTurn].sort((a, b) => a.turn_index - b.turn_index);
+          updatedTurns = [...priorTurns, newTurn].sort((a, b) => a.turn_index - b.turn_index);
         }
 
         const isMusicVideo = activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m';
@@ -492,6 +554,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
           status: nextStatus,
           current_block_index: currentTurnNumber,
           current_turn_user_id: isFinalCompletion ? null : user.id,
+          character_a_url: targetRoom?.character_a_url || activeRoom.character_a_url || null,
+          character_b_url: targetRoom?.character_b_url || activeRoom.character_b_url || null,
+          character_a_desc: targetRoom?.character_a_desc || activeRoom.character_a_desc || '',
+          character_b_desc: targetRoom?.character_b_desc || activeRoom.character_b_desc || '',
+          reference_images: (targetRoom?.reference_images && targetRoom.reference_images.length > 0)
+            ? targetRoom.reference_images
+            : (activeRoom.reference_images || []),
         };
 
         set((state) => ({
@@ -500,7 +569,25 @@ export const useRoomStore = create<RoomState>((set, get) => {
           turns: updatedTurns,
         }));
 
-        // Immediately sync updated turns to short movie item in AsyncStorage
+        // Sync character info and status to story_rooms in Supabase for cross-member/device consistency
+        if (activeRoom.id && !activeRoom.id.startsWith('room_')) {
+          try {
+            const charUpdate: Record<string, any> = {
+              status: nextStatus,
+              current_block_index: currentTurnNumber,
+            };
+            if (updatedRoom.character_a_url !== undefined) charUpdate.character_a_url = updatedRoom.character_a_url;
+            if (updatedRoom.character_b_url !== undefined) charUpdate.character_b_url = updatedRoom.character_b_url;
+            if (updatedRoom.character_a_desc !== undefined) charUpdate.character_a_desc = updatedRoom.character_a_desc;
+            if (updatedRoom.character_b_desc !== undefined) charUpdate.character_b_desc = updatedRoom.character_b_desc;
+            if (updatedRoom.reference_images !== undefined) charUpdate.reference_images = updatedRoom.reference_images;
+            await supabase.from('story_rooms').update(charUpdate).eq('id', activeRoom.id);
+          } catch (charSyncErr) {
+            console.warn('Failed to sync character info to story_rooms:', charSyncErr);
+          }
+        }
+
+        // Immediately sync updated turns and character details to short movie item in AsyncStorage
         try {
           const shortMovieKey = `@cinerelay_short_movies_${activeRoom.id}`;
           const stored = await AsyncStorage.getItem(shortMovieKey);
@@ -512,6 +599,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
               movies[idx] = {
                 ...movies[idx],
                 turns: updatedTurns,
+                character_a_url: updatedRoom.character_a_url !== undefined ? updatedRoom.character_a_url : movies[idx].character_a_url,
+                character_b_url: updatedRoom.character_b_url !== undefined ? updatedRoom.character_b_url : movies[idx].character_b_url,
+                character_a_desc: updatedRoom.character_a_desc !== undefined ? updatedRoom.character_a_desc : movies[idx].character_a_desc,
+                character_b_desc: updatedRoom.character_b_desc !== undefined ? updatedRoom.character_b_desc : movies[idx].character_b_desc,
+                reference_images: updatedRoom.reference_images !== undefined ? updatedRoom.reference_images : movies[idx].reference_images,
               };
               await AsyncStorage.setItem(shortMovieKey, JSON.stringify(movies));
             }
@@ -641,29 +733,59 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const shot1Video = edgeData?.shot1VideoUrl || currentClipVideo;
         const shot2Video = edgeData?.shot2VideoUrl || null;
 
-        // Extract real last frame from the rendered video clip
-        let realFrameUrl: string | null = null;
+        // Extract screenshot of the last second (~9.5s) of this generated scene video
+        // This will be chained as the starting reference photo for the subsequent scene!
+        let extractedLastFrame: string | null = null;
         try {
-          // If Shot 2 was generated, extract last frame from Shot 2 (since it ends the scene)
-          const frameSourceVideo = shot2Video || currentClipVideo;
-          realFrameUrl = await extractLastFrameFromVideo(frameSourceVideo, targetRoomId, sceneNum);
+          console.log(`📸 [roomStore] Extracting last-second screenshot of Scene ${sceneNum} video:`, currentClipVideo);
+          extractedLastFrame = await extractLastFrameFromVideo(currentClipVideo, targetRoomId, sceneNum);
+          console.log(`📸 [roomStore] Scene ${sceneNum} last frame captured:`, extractedLastFrame);
         } catch (frameErr) {
-          console.warn('Real last frame extraction warning:', frameErr);
+          console.warn(`[roomStore] Failed to extract last frame for Scene ${sceneNum}:`, frameErr);
         }
 
         const targetRoom = (get().activeRoom?.id === targetRoomId ? get().activeRoom : null) ||
           get().userRooms.find((r) => r.id === targetRoomId) ||
           activeRoom;
 
-        const resolvedLastFrame = realFrameUrl || edgeData?.lastFrameUrl || targetRoom?.last_frame_url || null;
+        // Assemble updatedBlocks with 1-to-1 index matching, sanitizing any corrupted slot 0 duplicates
+        const rawTargetBlocks = Array.isArray(targetRoom?.block_video_urls) ? targetRoom.block_video_urls : [];
+        const rawActiveBlocks = Array.isArray(activeRoom?.block_video_urls) ? activeRoom.block_video_urls : [];
+        const rawEdgeBlocks = Array.isArray(edgeData?.allBlockUrls) ? edgeData.allBlockUrls : [];
 
-        const existingBlocks = targetRoom?.block_video_urls || [];
-        const updatedBlocks = [...existingBlocks];
         const slotIdx = sceneNum - 1;
-        updatedBlocks[slotIdx] = currentClipVideo;
+        const maxLen = Math.max(rawTargetBlocks.length, rawActiveBlocks.length, rawEdgeBlocks.length, 3);
+        const existingBlocks: string[] = [];
 
-        // Update turns locally with the clip video url, individual shot video urls, and real extracted last frame
-        const allTurns = (get().activeRoom?.id === targetRoomId ? get().turns : currentTurns);
+        for (let i = 0; i < maxLen; i++) {
+          const tBlock = rawTargetBlocks[i];
+          const aBlock = rawActiveBlocks[i];
+          const eBlock = rawEdgeBlocks[i];
+
+          // Discard corrupted duplicate entries where slot > 0 copies slot 0
+          const isTargetDup = i > 0 && tBlock && tBlock === rawTargetBlocks[0];
+          const isActiveDup = i > 0 && aBlock && aBlock === rawActiveBlocks[0];
+          const isEdgeDup = i > 0 && eBlock && eBlock === rawEdgeBlocks[0];
+
+          existingBlocks[i] =
+            (!isTargetDup && tBlock) ||
+            (!isActiveDup && aBlock) ||
+            (i !== slotIdx && !isEdgeDup && eBlock) ||
+            '';
+        }
+
+        // Preserve previous turns' individual clip URLs
+        currentTurns.forEach((t) => {
+          if (t?.turn_index && t.clip_video_url && t.turn_index !== sceneNum) {
+            existingBlocks[t.turn_index - 1] = t.clip_video_url;
+          }
+        });
+
+        existingBlocks[slotIdx] = currentClipVideo;
+        const updatedBlocks: string[] = [...existingBlocks].map((b) => b || '');
+
+        // Update turns locally with the clip video url, individual shot video urls, and extracted last-frame screenshot
+        const allTurns = (turnsData && turnsData.length > 0) ? turnsData : currentTurns;
         const updatedTurns = allTurns.map((t) => {
           if (t.turn_index === sceneNum) {
             return {
@@ -671,42 +793,41 @@ export const useRoomStore = create<RoomState>((set, get) => {
               clip_video_url: currentClipVideo,
               shot_1_video_url: shot1Video,
               shot_2_video_url: shot2Video,
-              last_frame_url: resolvedLastFrame || t.last_frame_url,
+              last_frame_url: extractedLastFrame || t.last_frame_url || null,
             };
           }
           return t;
         });
 
-        // Only persist to story_rooms in Supabase if this is the primary room movie
-        if (targetRoomId && !targetRoomId.startsWith('room_') && isPrimaryRoomMovie) {
+        // Persist to story_rooms and story_turns in Supabase if valid UUID room
+        if (targetRoomId && !targetRoomId.startsWith('room_')) {
           try {
-            // 1. Update story_rooms with updated block_video_urls array
-            await supabase
-              .from('story_rooms')
-              .update({
-                block_video_urls: updatedBlocks,
-                final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : currentClipVideo,
-                master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : targetRoom?.master_video_url,
-                last_frame_url: resolvedLastFrame || targetRoom?.last_frame_url,
-              })
-              .eq('id', targetRoomId);
+            if (isPrimaryRoomMovie) {
+              await supabase
+                .from('story_rooms')
+                .update({
+                  block_video_urls: updatedBlocks,
+                  final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.final_video_url || null),
+                  master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.master_video_url || null),
+                  ...(extractedLastFrame ? { last_frame_url: extractedLastFrame } : {}),
+                })
+                .eq('id', targetRoomId);
+            }
 
-            // 2. Also attempt updating story_turns directly
+            // Always update story_turns directly for the scene
             const updatePayload: Record<string, any> = {
               clip_video_url: currentClipVideo,
               shot_1_video_url: shot1Video,
               shot_2_video_url: shot2Video,
+              ...(extractedLastFrame ? { last_frame_url: extractedLastFrame } : {}),
             };
-            if (resolvedLastFrame) {
-              updatePayload.last_frame_url = resolvedLastFrame;
-            }
             await supabase
               .from('story_turns')
               .update(updatePayload)
               .eq('room_id', targetRoomId)
               .eq('turn_index', sceneNum);
           } catch (syncErr) {
-            console.warn('Supabase turn clip & frame sync warning:', syncErr);
+            console.warn('Supabase turn clip sync warning:', syncErr);
           }
         }
 
@@ -714,21 +835,21 @@ export const useRoomStore = create<RoomState>((set, get) => {
           ...(targetRoom || {} as StoryRoom),
           status: isFinal ? 'completed' : 'in_progress',
           final_song_url: edgeData?.finalSongUrl || targetRoom?.final_song_url || defaultAudio,
-          final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : currentClipVideo,
-          master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : targetRoom?.master_video_url,
-          block_video_urls: isPrimaryRoomMovie ? updatedBlocks : targetRoom?.block_video_urls,
-          last_frame_url: resolvedLastFrame || targetRoom?.last_frame_url,
+          final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.final_video_url || null),
+          master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.master_video_url || null),
+          block_video_urls: updatedBlocks,
           current_block_index: sceneNum,
+          last_frame_url: extractedLastFrame || targetRoom?.last_frame_url || null,
         };
 
         set((state) => ({
-          activeRoom: state.activeRoom?.id === targetRoomId
-            ? { ...finalizedRoom, movie_id: targetMovieId }
-            : state.activeRoom,
+          activeRoom: {
+            ...((state.activeRoom?.id === targetRoomId ? state.activeRoom : finalizedRoom) || finalizedRoom),
+            ...finalizedRoom,
+            movie_id: targetMovieId,
+          },
           userRooms: state.userRooms.map((r) => (r.id === targetRoomId ? finalizedRoom : r)),
-          turns: state.activeRoom?.id === targetRoomId
-            ? updatedTurns
-            : state.turns,
+          turns: updatedTurns,
           isGenerating: false,
           generationStage: 0,
           generationProgress: '',
@@ -741,22 +862,50 @@ export const useRoomStore = create<RoomState>((set, get) => {
         try {
           const shortMovieKey = `@cinerelay_short_movies_${targetRoomId}`;
           const stored = await AsyncStorage.getItem(shortMovieKey);
+          let movies: any[] = [];
           if (stored) {
-            const movies: any[] = JSON.parse(stored);
-            const idx = movies.findIndex((m) => m.id === targetMovieId);
-            if (idx >= 0) {
-              const prevBlocks = Array.isArray(movies[idx].block_video_urls) ? movies[idx].block_video_urls : [];
-              const newBlocks = [...prevBlocks];
-              newBlocks[slotIdx] = currentClipVideo;
-              movies[idx] = {
-                ...movies[idx],
-                block_video_urls: newBlocks,
-                final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].final_video_url || null),
-                master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].master_video_url || null),
-                turns: updatedTurns,
-              };
-              await AsyncStorage.setItem(shortMovieKey, JSON.stringify(movies));
+            try {
+              movies = JSON.parse(stored);
+            } catch (_pe) {
+              movies = [];
             }
+          }
+          let idx = movies.findIndex((m) => m.id === targetMovieId);
+          if (idx < 0 && movies.length === 1 && targetMovieId === targetRoomId) {
+            idx = 0;
+          }
+          if (idx >= 0) {
+            const newBlocks = [...updatedBlocks];
+            newBlocks[slotIdx] = currentClipVideo;
+
+            // Merge turns without dropping any prior turn clips
+            const prevTurns = Array.isArray(movies[idx].turns) ? movies[idx].turns : [];
+            const turnMap = new Map<number, StoryTurn>();
+            for (const pt of prevTurns) {
+              if (pt?.turn_index) turnMap.set(pt.turn_index, pt);
+            }
+            for (const ut of updatedTurns) {
+              if (ut?.turn_index) {
+                const existing = turnMap.get(ut.turn_index);
+                turnMap.set(ut.turn_index, {
+                  ...(existing || {}),
+                  ...ut,
+                  clip_video_url: ut.clip_video_url || existing?.clip_video_url || newBlocks[ut.turn_index - 1] || null,
+                  last_frame_url: ut.last_frame_url || existing?.last_frame_url || (ut.turn_index === sceneNum ? extractedLastFrame : null) || null,
+                });
+              }
+            }
+            const fullyMergedTurns = Array.from(turnMap.values()).sort((a, b) => a.turn_index - b.turn_index);
+
+            movies[idx] = {
+              ...movies[idx],
+              block_video_urls: newBlocks,
+              final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].final_video_url || null),
+              master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].master_video_url || null),
+              turns: fullyMergedTurns,
+              last_frame_url: extractedLastFrame || movies[idx].last_frame_url || null,
+            };
+            await AsyncStorage.setItem(shortMovieKey, JSON.stringify(movies));
           }
         } catch (storageErr) {
           console.warn('Failed to sync short movies video url:', storageErr);

@@ -121,6 +121,7 @@ export interface ShortMovieItem {
   character_b_desc?: string | null;
   reference_images?: string[];
   block_video_urls?: string[] | null;
+  last_frame_url?: string | null;
 }
 
 export interface StoryTurn {

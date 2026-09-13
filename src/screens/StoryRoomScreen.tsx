@@ -114,20 +114,25 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     }
 
     const loadMovieSpecificChars = async () => {
+      let loadedFromStorage = false;
       try {
         const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
         const stored = await AsyncStorage.getItem(movieCharKey);
         if (stored && isMounted) {
           const parsed = JSON.parse(stored);
-          if (parsed.character_a_url !== undefined) setCharA(parsed.character_a_url);
-          if (parsed.character_b_url !== undefined) setCharB(parsed.character_b_url);
+          if (parsed.character_a_url !== undefined && parsed.character_a_url !== null) {
+            setCharA(parsed.character_a_url);
+            loadedFromStorage = true;
+          }
+          if (parsed.character_b_url !== undefined && parsed.character_b_url !== null) {
+            setCharB(parsed.character_b_url);
+            loadedFromStorage = true;
+          }
           if (parsed.character_a_desc !== undefined) {
             setDescA(parsed.character_a_desc);
-            setShot1Subject(parsed.character_a_desc);
           }
           if (parsed.character_b_desc !== undefined) {
             setDescB(parsed.character_b_desc);
-            setShot2Subject(parsed.character_b_desc);
           }
         }
       } catch (e) {
@@ -135,25 +140,70 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       }
 
       try {
-        // Also check if this movie has cached turns in short movies storage
+        // Ensure activeRoom has movie_id set properly
+        useRoomStore.setState((s) => ({
+          activeRoom: s.activeRoom ? { ...s.activeRoom, movie_id: activeMovieId } : s.activeRoom,
+        }));
+
+        const currentStoreTurns = useRoomStore.getState().turns;
         const shortMovieKey = `@cinerelay_short_movies_${room.id}`;
         const storedMovies = await AsyncStorage.getItem(shortMovieKey);
+
         if (storedMovies && isMounted) {
           const movies: any[] = JSON.parse(storedMovies);
           const targetMovie = movies.find((m) => m.id === activeMovieId);
+
           if (targetMovie) {
-            useRoomStore.setState({ turns: Array.isArray(targetMovie.turns) ? targetMovie.turns : [] });
-          } else if (activeMovieId !== room.id) {
-            useRoomStore.setState({ turns: [] });
+            if (!loadedFromStorage) {
+              if (targetMovie.character_a_url) setCharA(targetMovie.character_a_url);
+              if (targetMovie.character_b_url) setCharB(targetMovie.character_b_url);
+              if (targetMovie.character_a_desc) setDescA(targetMovie.character_a_desc);
+              if (targetMovie.character_b_desc) setDescB(targetMovie.character_b_desc);
+              if (targetMovie.character_a_url || targetMovie.character_b_url) {
+                loadedFromStorage = true;
+              }
+            }
+
+            const movieTurns = Array.isArray(targetMovie.turns) ? targetMovie.turns : [];
+            const turnMap = new Map<number, StoryTurn>();
+            // Add turns from targetMovie
+            for (const mt of movieTurns) {
+              if (mt && mt.turn_index) {
+                turnMap.set(mt.turn_index, mt);
+              }
+            }
+            // Merge with currentStoreTurns to guarantee no scene turns or last frame screenshots are lost
+            for (const st of currentStoreTurns) {
+              if (st && st.turn_index) {
+                const existing = turnMap.get(st.turn_index);
+                turnMap.set(st.turn_index, {
+                  ...(existing || {}),
+                  ...st,
+                  clip_video_url: st.clip_video_url || existing?.clip_video_url || null,
+                  last_frame_url: st.last_frame_url || existing?.last_frame_url || null,
+                });
+              }
+            }
+            // For any turn that already had last_frame_url in targetMovie, ensure it wasn't overwritten by a turn with null
+            for (const mt of movieTurns) {
+              if (mt && mt.turn_index && mt.last_frame_url) {
+                const current = turnMap.get(mt.turn_index);
+                if (current && !current.last_frame_url) {
+                  turnMap.set(mt.turn_index, { ...current, last_frame_url: mt.last_frame_url });
+                }
+              }
+            }
+            if (turnMap.size > 0) {
+              const merged = Array.from(turnMap.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+              useRoomStore.setState({ turns: merged });
+            }
           }
-        } else if (activeMovieId !== room.id) {
-          useRoomStore.setState({ turns: [] });
         }
       } catch (movieErr) {
         console.warn('Failed to load movie turns:', movieErr);
       }
 
-      if (isMounted) {
+      if (isMounted && !loadedFromStorage) {
         const validA =
           (room.character_a_url && room.character_a_url.trim()) ||
           (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
@@ -162,16 +212,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           (room.character_b_url && room.character_b_url.trim()) ||
           (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
           null;
-        setCharA(validA);
-        setCharB(validB);
-        setDescA(room.character_a_desc || '');
-        setDescB(room.character_b_desc || '');
-        if (!room.character_a_url && !room.character_a_desc) {
-          setShot1Subject('');
-        }
-        if (!room.character_b_url && !room.character_b_desc) {
-          setShot2Subject('');
-        }
+        if (validA) setCharA(validA);
+        if (validB) setCharB(validB);
+        if (room.character_a_desc) setDescA(room.character_a_desc);
+        if (room.character_b_desc) setDescB(room.character_b_desc);
       }
     };
 
@@ -182,9 +226,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   }, [room.id, activeMovieId, room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
-  const [shot1Subject, setShot1Subject] = useState(
-    room.character_a_desc?.trim() || ''
-  );
+  const [shot1Subject, setShot1Subject] = useState('');
   const [shot1Camera, setShot1Camera] = useState('');
   const [shot1Action, setShot1Action] = useState('');
   const [shot1Dialogue, setShot1Dialogue] = useState('');
@@ -192,9 +234,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [shot1AudioUrl, setShot1AudioUrl] = useState<string | null>(null);
 
   // Shot 2 Directed Inputs (00:05 - 00:10)
-  const [shot2Subject, setShot2Subject] = useState(
-    room.character_b_desc?.trim() || ''
-  );
+  const [shot2Subject, setShot2Subject] = useState('');
   const [shot2Camera, setShot2Camera] = useState('');
   const [shot2Action, setShot2Action] = useState('');
   const [shot2Dialogue, setShot2Dialogue] = useState('');
@@ -214,21 +254,30 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
-  // Autofill placeholder hints into shot inputs
-  const handleFillHintShot1 = () => {
-    setShot1Subject("C1, wearing a black suit.");
-    setShot1Camera("Close-up on C1, looking slightly upward, raindrops on shoulders.");
-    setShot1Action("He raises his flashlight and scans the dark corridor.");
-    setShot1Dialogue('C1 says: "There\'s fresh footprints leading into the vault."');
-    setShot1Sound("Rain hitting glass, distant thunder.");
-  };
-
-  const handleFillHintShot2 = () => {
-    setShot2Subject("C2, wearing a white t-shirt.");
-    setShot2Camera("Hard cut to a medium over-the-shoulder reaction shot of C2.");
-    setShot2Action("C2 listens silently, brow furrowed in disbelief, shaking her head slightly.");
-    setShot2Dialogue('Audio: C1\'s voice echoes: "...and we\'re not alone."');
-    setShot2Sound("Footsteps splashing in water.");
+  // Autofill placeholder hints into 10-second scene directing inputs based on Option 3: The Last Doughnut
+  const handleFillHint = () => {
+    if (currentTurnIndex === 1) {
+      // Scene 1: The Hook (Standoff)
+      setShot1Subject("Leo and Mia standing at opposite breakroom doors, spotting a single glazed doughnut in an open pink pastry box on the central counter.");
+      setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
+      setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
+      setShot1Dialogue('Leo whispers: "There can only be one."');
+      setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
+    } else if (currentTurnIndex === 2) {
+      // Scene 2: The Action / Struggle (The Race)
+      setShot1Subject("Leo and Mia sprinting across the sleek modern office breakroom toward the central kitchen island.");
+      setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
+      setShot1Action("Both lunge forward simultaneously, sliding their hands across the countertop until their fingers hit opposite sides of the box at the exact same split second.");
+      setShot1Dialogue('Mia smirks: "Not on my watch, Leo!"');
+      setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
+    } else {
+      // Scene 3: The Payoff / Resolution (Peace & Sharing)
+      setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with the open pastry box.");
+      setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows.");
+      setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia. Mia clinks her half against his like a toast, and they both bite happily.");
+      setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
+      setShot1Sound("Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.");
+    }
   };
 
   const isMusicVideo = currentProjectType === 'music_video';
@@ -238,32 +287,90 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     : (turns.length + 1); // 1 to maxTurns
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
 
-  const [runtimeLastFrame, setRuntimeLastFrame] = useState<string | null>(null);
+  // Visual Continuity: Chained last second frame from prior scene
+  const prevSceneIndex = currentTurnIndex - 1;
+  const prevSceneTurn = currentTurnIndex > 1 ? turns.find((t) => t.turn_index === prevSceneIndex) : null;
 
-  // Auto-extract real last frame from previous scene's video clip if missing or placeholder
+  // Sticky cache for chained frame so it never disappears once found or passed from CrewScreen
+  const initialChained = currentTurnIndex > 1
+    ? (prevSceneTurn?.last_frame_url ||
+       (room.character_a_url && room.character_a_url.trim()) ||
+       (prevSceneIndex === 1 ? room.last_frame_url : null) ||
+       null)
+    : null;
+  const [cachedChainedFrame, setCachedChainedFrame] = useState<string | null>(initialChained);
+
   React.useEffect(() => {
-    const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
-    if (lastTurn?.clip_video_url) {
-      const isPlaceholder = !lastTurn.last_frame_url || lastTurn.last_frame_url.includes('unsplash.com');
-      if (isPlaceholder) {
-        extractLastFrameFromVideo(lastTurn.clip_video_url, room.id, lastTurn.turn_index).then((frame) => {
-          if (frame) {
-            setRuntimeLastFrame(frame);
-            const currentTurns = useRoomStore.getState().turns;
-            const updated = currentTurns.map((t) =>
-              t.id === lastTurn.id || t.turn_index === lastTurn.turn_index
-                ? { ...t, last_frame_url: frame }
-                : t
-            );
-            useRoomStore.setState({ turns: updated });
-          }
-        });
+    if (currentTurnIndex > 1) {
+      const candidate = prevSceneTurn?.last_frame_url ||
+        (room.character_a_url && room.character_a_url.trim()) ||
+        (prevSceneIndex === 1 ? room.last_frame_url : null) ||
+        null;
+      if (candidate && candidate !== cachedChainedFrame) {
+        setCachedChainedFrame(candidate);
       }
     }
-  }, [turns.length, room.id]);
+  }, [currentTurnIndex, prevSceneTurn?.last_frame_url, room.character_a_url, room.last_frame_url, prevSceneIndex]);
 
-  const rawLastFrame = turns.length > 0 ? turns[turns.length - 1].last_frame_url : null;
-  const lastVideoScreenshot = runtimeLastFrame || (rawLastFrame && !rawLastFrame.includes('unsplash.com') ? rawLastFrame : null);
+  const chainedPrevFrame = currentTurnIndex > 1
+    ? (cachedChainedFrame ||
+       prevSceneTurn?.last_frame_url ||
+       (room.character_a_url && room.character_a_url.trim()) ||
+       (prevSceneIndex === 1 ? room.last_frame_url : null) ||
+       null)
+    : null;
+  const [isCapturingPrevFrame, setIsCapturingPrevFrame] = useState(false);
+  const [previewFrameModalVisible, setPreviewFrameModalVisible] = useState(false);
+
+  // Auto-extract last-second screenshot (~9.5s) from previous scene if not yet captured
+  React.useEffect(() => {
+    if (currentTurnIndex > 1 && !chainedPrevFrame && prevSceneTurn?.clip_video_url && !isCapturingPrevFrame) {
+      let isCancelled = false;
+      const captureFrame = async () => {
+        setIsCapturingPrevFrame(true);
+        try {
+          console.log(`📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex}...`);
+          const frameUrl = await extractLastFrameFromVideo(prevSceneTurn.clip_video_url!, room.id, prevSceneIndex);
+          if (frameUrl && !isCancelled) {
+            console.log(`📸 [StoryRoomScreen] Captured last frame for Scene ${prevSceneIndex}:`, frameUrl);
+            setCachedChainedFrame(frameUrl);
+            useRoomStore.setState((state) => ({
+              turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
+            }));
+          }
+        } catch (err) {
+          console.warn('[StoryRoomScreen] Auto-capture frame error:', err);
+        } finally {
+          if (!isCancelled) setIsCapturingPrevFrame(false);
+        }
+      };
+      captureFrame();
+      return () => {
+        isCancelled = true;
+      };
+    }
+  }, [currentTurnIndex, chainedPrevFrame, prevSceneTurn?.clip_video_url, room.id, prevSceneIndex]);
+
+  const handleRecapturePrevFrame = async () => {
+    if (!prevSceneTurn?.clip_video_url) {
+      Alert.alert('No Video', `Scene ${prevSceneIndex} video clip not available to capture.`);
+      return;
+    }
+    setIsCapturingPrevFrame(true);
+    try {
+      const frameUrl = await extractLastFrameFromVideo(prevSceneTurn.clip_video_url, room.id, prevSceneIndex);
+      if (frameUrl) {
+        useRoomStore.setState((state) => ({
+          turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
+        }));
+        Alert.alert('Frame Captured', `Screenshot of Scene ${prevSceneIndex}'s last second captured and set as reference photo!`);
+      }
+    } catch (e: any) {
+      Alert.alert('Capture Failed', e?.message || 'Could not capture frame from video.');
+    } finally {
+      setIsCapturingPrevFrame(false);
+    }
+  };
 
   // Toggle production format when directing Scene 1
   const handleToggleProjectType = async (newType: ProjectType) => {
@@ -447,38 +554,17 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   };
 
   const format10sPrompt = () => {
-    const defaultS1 = descA.trim() ? `Character 1 (${descA.trim()}).` : 'Character 1.';
-    const defaultS2 = descB.trim() ? `Character 2 (${descB.trim()}).` : 'Character 2.';
+    const sSubject = expandCharacterShorthand(shot1Subject.trim()) || 'Lead character in the scene.';
+    const sCamera = expandCharacterShorthand(shot1Camera.trim()) || 'Cinematic tracking shot, 35mm lens, atmospheric lighting.';
+    const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
+    const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
+    const sSound = expandCharacterShorthand(shot1Sound.trim());
 
-    const s1Subject = expandCharacterShorthand(shot1Subject.trim()) || defaultS1;
-    const s1Camera = expandCharacterShorthand(shot1Camera.trim()) || 'Close-up on Character 1, facing camera.';
-    const s1Action = expandCharacterShorthand(shot1Action.trim()) || 'Character 1 speaks urgently, gesturing with their hands.';
-    const s1Dialogue = shot1AudioUrl
-      ? 'Character 1 speaks urgently with attached reference voice audio.'
-      : expandCharacterShorthand(shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
-    const s1Sound = expandCharacterShorthand(shot1Sound.trim()) || 'Footsteps on wet pavement, distant sirens.';
-
-    const s2Subject = expandCharacterShorthand(shot2Subject.trim()) || defaultS2;
-    const s2Camera = expandCharacterShorthand(shot2Camera.trim()) || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
-    const s2Action = expandCharacterShorthand(shot2Action.trim()) || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
-    const s2Dialogue = shot2AudioUrl
-      ? 'Character 2 listens while attached reference voice audio continues off-screen.'
-      : expandCharacterShorthand(shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
-    const s2Sound = expandCharacterShorthand(shot2Sound.trim()) || 'Sound of distant sirens rises.';
-
-    return `[Shot 1: 00:00 - 00:05]
-Subject: ${s1Subject}
-Camera: ${s1Camera}
-Action: ${s1Action}
-Dialogue: ${s1Dialogue}
-Sound: ${s1Sound}
-
-[Shot 2: 00:05 - 00:10]
-Subject: ${s2Subject}
-Camera: ${s2Camera}
-Action: ${s2Action}
-Dialogue: ${s2Dialogue}
-Sound: ${s2Sound}`;
+    return `[10-Second Cinematic Scene Directing]
+Subject: ${sSubject}
+Camera: ${sCamera}
+Action: ${sAction}
+${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}`.trim();
   };
 
   const handleSubmit = async () => {
@@ -490,48 +576,79 @@ Sound: ${s2Sound}`;
     if (isNormalScene) {
       finalPrompt = format10sPrompt();
 
-      const s1Subject = expandCharacterShorthand(shot1Subject.trim()) || 'Character 1.';
-      const s1Camera = expandCharacterShorthand(shot1Camera.trim()) || 'Close-up on Character 1, facing camera.';
-      const s1Action = expandCharacterShorthand(shot1Action.trim()) || 'Character 1 speaks urgently, gesturing with their hands.';
-      const s1Dialogue = shot1AudioUrl
-        ? '[Voice Audio Attached]'
-        : expandCharacterShorthand(shot1Dialogue.trim() || 'Character 1 says: "If we don\'t cross the perimeter tonight, none of us are making it back to the city."');
-      const s1Sound = expandCharacterShorthand(shot1Sound.trim()) || 'Footsteps on wet pavement, distant sirens.';
-
-      const s2Subject = expandCharacterShorthand(shot2Subject.trim()) || 'Character 2.';
-      const s2Camera = expandCharacterShorthand(shot2Camera.trim()) || 'Hard cut to a tight medium reaction shot of Character 2 under flickering streetlights.';
-      const s2Action = expandCharacterShorthand(shot2Action.trim()) || 'Character 2 listens silently, brow furrowed in disbelief, shaking their head slightly. Mouth closed, completely silent, no lip movement.';
-      const s2Dialogue = shot2AudioUrl
-        ? '[Voice Audio Attached]'
-        : expandCharacterShorthand(shot2Dialogue.trim() || 'Audio: Character 1\'s voice continues off-screen finishing the sentence: "...and that\'s a promise." Sound of distant sirens rises.');
-      const s2Sound = expandCharacterShorthand(shot2Sound.trim()) || 'Sound of distant sirens rises.';
+      const sSubject = expandCharacterShorthand(shot1Subject.trim()) || 'Lead character in the scene.';
+      const sCamera = expandCharacterShorthand(shot1Camera.trim()) || 'Cinematic tracking shot, 35mm lens, atmospheric lighting.';
+      const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
+      const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
+      const sSound = expandCharacterShorthand(shot1Sound.trim());
 
       shotData = {
-        shot_1_subject: s1Subject,
-        shot_1_camera: s1Camera,
-        shot_1_action: s1Action,
-        shot_1_dialogue: s1Dialogue,
-        shot_1_sound: s1Sound,
+        shot_1_subject: sSubject,
+        shot_1_camera: sCamera,
+        shot_1_action: sAction,
+        shot_1_dialogue: sDialogue || null,
+        shot_1_sound: sSound || null,
         shot_1_audio_url: shot1AudioUrl || null,
-        shot_2_subject: s2Subject,
-        shot_2_camera: s2Camera,
-        shot_2_action: s2Action,
-        shot_2_dialogue: s2Dialogue,
-        shot_2_sound: s2Sound,
-        shot_2_audio_url: shot2AudioUrl || null,
       };
     } else {
       if (!sceneText.trim()) return;
       finalPrompt = expandCharacterShorthand(sceneText.trim());
     }
 
+    let finalCharA = charA;
+    if (finalCharA && (finalCharA.startsWith('file://') || finalCharA.startsWith('content://') || finalCharA.startsWith('ph://'))) {
+      try {
+        finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
+        setCharA(finalCharA);
+      } catch (err) {
+        console.warn('Failed to upload lead character photo on submit:', err);
+      }
+    }
+
+    let finalCharB = charB;
+    if (finalCharB && (finalCharB.startsWith('file://') || finalCharB.startsWith('content://') || finalCharB.startsWith('ph://'))) {
+      try {
+        finalCharB = await uploadReferenceImage(room.id, finalCharB, 11);
+        setCharB(finalCharB);
+      } catch (err) {
+        console.warn('Failed to upload character B photo on submit:', err);
+      }
+    }
+
+    const storeRoom = useRoomStore.getState().activeRoom;
+    // For Scene 2 and Scene 3: Screenshot of the last second of the prior scene REPLACES the lead character photo input!
+    const effectiveCharA = (currentTurnIndex > 1 && chainedPrevFrame)
+      ? chainedPrevFrame
+      : (finalCharA || room.character_a_url || storeRoom?.character_a_url || null);
+    const effectiveCharB = finalCharB || room.character_b_url || storeRoom?.character_b_url || null;
+    const effectiveDescA = descA !== undefined ? descA : (room.character_a_desc || storeRoom?.character_a_desc || '');
+    const effectiveDescB = descB !== undefined ? descB : (room.character_b_desc || storeRoom?.character_b_desc || '');
+    const effectiveRefs = [effectiveCharA, effectiveCharB].filter(Boolean) as string[];
+
+    // Save characters to persistent movie storage
+    try {
+      await AsyncStorage.setItem(
+        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+        JSON.stringify({
+          character_a_url: effectiveCharA,
+          character_b_url: effectiveCharB,
+          character_a_desc: effectiveDescA,
+          character_b_desc: effectiveDescB,
+        })
+      );
+    } catch (saveErr) {
+      console.warn('Failed to persist movie chars on submit:', saveErr);
+    }
+
     const updatedRoom: StoryRoom = {
       ...room,
-      character_a_url: charA !== undefined ? charA : room.character_a_url,
-      character_b_url: charB !== undefined ? charB : room.character_b_url,
-      character_a_desc: descA !== undefined ? descA : room.character_a_desc,
-      character_b_desc: descB !== undefined ? descB : room.character_b_desc,
-      reference_images: [charA, charB].filter(Boolean) as string[],
+      movie_id: activeMovieId,
+      target_scene_index: currentTurnIndex,
+      character_a_url: effectiveCharA,
+      character_b_url: effectiveCharB,
+      character_a_desc: effectiveDescA,
+      character_b_desc: effectiveDescB,
+      reference_images: effectiveRefs.length > 0 ? effectiveRefs : (room.reference_images || []),
     };
 
     const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
@@ -712,7 +829,6 @@ Sound: ${s2Sound}`;
         updatedDescA = trimmed;
         updatedCharA = finalPhotoUrl;
         setDescA(trimmed);
-        setShot1Subject(trimmed);
         setCharA(finalPhotoUrl);
         if (finalPhotoUrl) {
           updatedRefs[0] = finalPhotoUrl;
@@ -723,7 +839,6 @@ Sound: ${s2Sound}`;
         updatedDescB = trimmed;
         updatedCharB = finalPhotoUrl;
         setDescB(trimmed);
-        setShot2Subject(trimmed);
         setCharB(finalPhotoUrl);
         if (finalPhotoUrl) {
           updatedRefs[1] = finalPhotoUrl;
@@ -811,7 +926,10 @@ Sound: ${s2Sound}`;
         <View style={styles.trackerRow}>
           {Array.from({ length: Math.min(12, maxTurns) }).map((_, idx) => {
             const step = idx + 1;
-            const isFinished = turns.length >= step;
+            const isFinished =
+              step < currentTurnIndex ||
+              turns.some((t) => t.turn_index === step && Boolean(t.clip_video_url || t.scene_text)) ||
+              turns.length >= step;
             const isCurrent = currentTurnIndex === step;
             const isMilestone = step % 3 === 0;
 
@@ -845,228 +963,156 @@ Sound: ${s2Sound}`;
         <View style={styles.characterContinuityCard}>
           <View style={styles.characterContinuityHeader}>
             <View style={styles.charHeaderLeft}>
-              <UserCheck size={16} color="#EC4899" />
-              <Text style={styles.charSectionTitle}>Visual Character References (Optional)</Text>
+              {currentTurnIndex > 1 ? (
+                <Film size={16} color="#06B6D4" />
+              ) : (
+                <UserCheck size={16} color="#EC4899" />
+              )}
+              <Text style={styles.charSectionTitle}>
+                {currentTurnIndex > 1
+                  ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
+                  : 'Visual Character Reference (Optional)'}
+              </Text>
             </View>
+            {currentTurnIndex > 1 && prevSceneTurn?.clip_video_url ? (
+              <TouchableOpacity
+                style={styles.recaptureFrameBtn}
+                onPress={handleRecapturePrevFrame}
+                disabled={isCapturingPrevFrame}
+                activeOpacity={0.7}
+              >
+                {isCapturingPrevFrame ? (
+                  <ActivityIndicator size="small" color="#06B6D4" />
+                ) : (
+                  <>
+                    <RefreshCw size={11} color="#06B6D4" />
+                    <Text style={styles.recaptureFrameBtnText}>Re-capture</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
 
-          <View style={styles.charactersRow}>
-            {/* Character 1 */}
+          {currentTurnIndex > 1 ? (
+            /* SCENE 2 & 3: Screenshot of last second of prior scene REPLACES lead character photo input */
             <TouchableOpacity
-              style={styles.charBox}
+              style={[
+                styles.singleLeadCharCard,
+                { borderColor: chainedPrevFrame ? 'rgba(6, 182, 212, 0.45)' : 'rgba(236, 72, 153, 0.2)' },
+              ]}
+              onPress={() => {
+                if (chainedPrevFrame) {
+                  setPreviewFrameModalVisible(true);
+                } else if (prevSceneTurn?.clip_video_url) {
+                  handleRecapturePrevFrame();
+                }
+              }}
+              activeOpacity={0.85}
+            >
+              {chainedPrevFrame ? (
+                <View style={styles.leadCharActiveRow}>
+                  <Image
+                    source={{ uri: chainedPrevFrame }}
+                    style={[styles.leadCharActiveThumb, { borderColor: '#06B6D4' }]}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.leadCharActiveInfo}>
+                    <View style={styles.leadCharBadgeRow}>
+                      <View style={[styles.leadCharPill, { backgroundColor: 'rgba(6, 182, 212, 0.18)', borderColor: '#06B6D4' }]}>
+                        <Text style={[styles.leadCharPillText, { color: '#06B6D4' }]}>
+                          SCENE {prevSceneIndex} FINAL FRAME (CHAINED)
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.leadCharDescPreview} numberOfLines={2}>
+                      Last-second screenshot of Scene {prevSceneIndex} (~9.5s). Replaces lead character photo input to ensure seamless visual continuity into Scene {currentTurnIndex}.
+                    </Text>
+                    <View style={styles.leadCharActionHintRow}>
+                      <Eye size={11} color="#06B6D4" />
+                      <Text style={[styles.leadCharActionHintText, { color: '#06B6D4' }]}>
+                        Tap to view full resolution frame
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              ) : isCapturingPrevFrame ? (
+                <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
+                  <ActivityIndicator size="small" color="#06B6D4" style={{ marginRight: 10 }} />
+                  <View style={styles.emptyLeadCharTextCol}>
+                    <Text style={[styles.emptyLeadCharTitle, { color: '#06B6D4' }]}>
+                      Capturing Scene {prevSceneIndex} Last Second...
+                    </Text>
+                    <Text style={styles.emptyLeadCharSub}>
+                      Extracting 9.5s screenshot as reference photo for Scene {currentTurnIndex}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.emptyLeadCharWrap}>
+                  <View style={[styles.emptyLeadCharIconCircle, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
+                    <Camera size={20} color="#06B6D4" />
+                  </View>
+                  <View style={styles.emptyLeadCharTextCol}>
+                    <Text style={[styles.emptyLeadCharTitle, { color: '#06B6D4' }]}>
+                      {prevSceneTurn?.clip_video_url
+                        ? `Capture Scene ${prevSceneIndex} Final Frame`
+                        : `Waiting for Scene ${prevSceneIndex} Video`}
+                    </Text>
+                    <Text style={styles.emptyLeadCharSub}>
+                      {prevSceneTurn?.clip_video_url
+                        ? `Tap to extract screenshot of Scene ${prevSceneIndex}'s last second as reference photo`
+                        : `Generate Scene ${prevSceneIndex} first to chain its last second frame into Scene ${currentTurnIndex}`}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </TouchableOpacity>
+          ) : (
+            /* SCENE 1: Lead Character Photo Input */
+            <TouchableOpacity
+              style={styles.singleLeadCharCard}
               onPress={() => handleOpenCharacterModal('A')}
               activeOpacity={0.85}
             >
               {charA ? (
-                <>
+                <View style={styles.leadCharActiveRow}>
                   <Image
                     source={{ uri: charA }}
-                    style={styles.charImage}
+                    style={styles.leadCharActiveThumb}
                     resizeMode="cover"
                   />
-                  <View style={styles.charBadge}>
-                    <Text style={styles.charBadgeText}>C1</Text>
+                  <View style={styles.leadCharActiveInfo}>
+                    <View style={styles.leadCharBadgeRow}>
+                      <View style={styles.leadCharPill}>
+                        <Text style={styles.leadCharPillText}>LEAD CHARACTER</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.leadCharDescPreview} numberOfLines={2}>
+                      {descA ? descA : 'Photo attached. Used as starting visual reference for continuous 10s scene generation.'}
+                    </Text>
+                    <View style={styles.leadCharActionHintRow}>
+                      <Edit3 size={11} color="#EC4899" />
+                      <Text style={styles.leadCharActionHintText}>Tap to edit photo or appearance</Text>
+                    </View>
                   </View>
-
-                  <View style={styles.charEditPill}>
-                    <Edit3 size={10} color="#FFF" />
-                    <Text style={styles.charEditPillText}>Edit / Snap</Text>
-                  </View>
-                </>
+                </View>
               ) : (
-                <View style={styles.emptyCharBox}>
-                  <View style={styles.emptyCharIconWrap}>
-                    <UserPlus size={18} color="#EC4899" />
+                <View style={styles.emptyLeadCharWrap}>
+                  <View style={styles.emptyLeadCharIconCircle}>
+                    <UserPlus size={20} color="#EC4899" />
                   </View>
-                  <Text style={styles.emptyCharTitle}>Character 1</Text>
-                  <Text style={styles.emptyCharSub}>+ Add Photo</Text>
+                  <View style={styles.emptyLeadCharTextCol}>
+                    <Text style={styles.emptyLeadCharTitle}>Add Lead Character Photo</Text>
+                    <Text style={styles.emptyLeadCharSub}>
+                      Upload photo for consistent AI character generation across 10s scenes
+                    </Text>
+                  </View>
                 </View>
               )}
             </TouchableOpacity>
-
-            {/* Character 2 */}
-            <TouchableOpacity
-              style={styles.charBox}
-              onPress={() => handleOpenCharacterModal('B')}
-              activeOpacity={0.85}
-            >
-              {charB ? (
-                <>
-                  <Image
-                    source={{ uri: charB }}
-                    style={styles.charImage}
-                    resizeMode="cover"
-                  />
-                  <View style={styles.charBadge}>
-                    <Text style={styles.charBadgeText}>C2</Text>
-                  </View>
-
-                  <View style={styles.charEditPill}>
-                    <Edit3 size={10} color="#FFF" />
-                    <Text style={styles.charEditPillText}>Edit / Snap</Text>
-                  </View>
-                </>
-              ) : (
-                <View style={[styles.emptyCharBox, styles.emptyCharBoxB]}>
-                  <View style={[styles.emptyCharIconWrap, styles.emptyCharIconWrapB]}>
-                    <UserPlus size={18} color="#8B5CF6" />
-                  </View>
-                  <Text style={styles.emptyCharTitle}>Character 2</Text>
-                  <Text style={styles.emptyCharSub}>+ Add Photo</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            {/* Previous Video Screenshot Context */}
-            {lastVideoScreenshot && (
-              <View style={styles.charBox}>
-                <Image source={{ uri: lastVideoScreenshot }} style={styles.charImage} resizeMode="cover" />
-                <View style={[styles.charBadge, { backgroundColor: '#8B5CF6' }]}>
-                  <Text style={styles.charBadgeText}>Last Video Frame</Text>
-                </View>
-              </View>
-            )}
-          </View>
-        </View>
-
-        {/* Status Callout Banner */}
-        <View
-          style={[
-            styles.calloutBanner,
-            isMyTurn ? styles.myTurnBanner : styles.waitingBanner,
-          ]}
-        >
-          {isMyTurn ? (
-            <>
-              <Edit3 size={18} color="#10B981" />
-              <View style={styles.calloutTextCol}>
-                <Text style={[styles.calloutTitle, { color: '#10B981' }]}>
-                  {turns.length === 0 ? 'Direct Scene 1 • First Scene on Set' : "Action! It's your turn to direct"}
-                </Text>
-                <Text style={styles.calloutSub}>
-                  {isMusicVideo
-                    ? `Write screenplay for Scene ${currentTurnIndex} of 12 (10 seconds)`
-                    : `Direct Scene ${currentTurnIndex} of 3 (Shot 1 & Shot 2 • 10s total)`}
-                </Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <Clock size={18} color="#F59E0B" />
-              <View style={styles.calloutTextCol}>
-                <Text style={[styles.calloutTitle, { color: '#F59E0B' }]}>
-                  Director on Set
-                </Text>
-                <Text style={styles.calloutSub}>
-                  Writing next scene. You can also contribute below:
-                </Text>
-              </View>
-            </>
           )}
         </View>
 
-        {/* Previous Scenes Storyboard History - Collapsible Dropdown */}
-        {turns.length > 0 && (
-          <View style={styles.scriptHistorySection}>
-            <TouchableOpacity
-              style={styles.historyDropdownToggle}
-              activeOpacity={0.8}
-              onPress={() => setIsScreenplayExpanded((prev) => !prev)}
-            >
-              <View style={styles.historyDropdownLeft}>
-                <Film size={14} color="#8B5CF6" />
-                <Text style={styles.historyHeading}>SCREENPLAY SO FAR</Text>
-                <View style={styles.historyCountBadge}>
-                  <Text style={styles.historyCountBadgeText}>
-                    {turns.length} {turns.length === 1 ? 'Scene' : 'Scenes'}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.historyChevronCircle}>
-                {isScreenplayExpanded ? (
-                  <ChevronUp size={16} color="#A78BFA" />
-                ) : (
-                  <ChevronDown size={16} color="#A78BFA" />
-                )}
-              </View>
-            </TouchableOpacity>
-
-            {isScreenplayExpanded && (
-              <View style={styles.scriptHistoryList}>
-                {turns.map((turn, index) => {
-                  const hasVideo = Boolean(turn.clip_video_url);
-                  const previewThumb = turn.last_frame_url;
-
-                  return (
-                    <View key={turn.id} style={styles.scriptCard}>
-                      <View style={styles.scriptHeader}>
-                        <View style={styles.scriptHeaderLeft}>
-                          <Text style={styles.scriptSceneNumber}>SCENE {index + 1} (10s)</Text>
-                          <Text style={styles.scriptAuthor}>
-                            By @{turn.author_profile?.username || 'Writer'}
-                          </Text>
-                        </View>
-
-                        {hasVideo ? (
-                          <TouchableOpacity
-                            style={styles.playSceneBtn}
-                            activeOpacity={0.8}
-                            onPress={() => {
-                              const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
-                              setPreviewVideoUrl(turn.clip_video_url || null);
-                              setPreviewShot1Url(turn.shot_1_video_url || turn.clip_video_url || null);
-                              setPreviewShot2Url(turn.shot_2_video_url || null);
-                              setPreviewAudioUrl(sceneAudio);
-                              setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
-                              setPreviewPrompt(turn.scene_text || null);
-                            }}
-                          >
-                            <Play size={11} color="#FFF" fill="#FFF" />
-                            <Text style={styles.playSceneBtnText}>Play (10s)</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <View style={styles.generatingClipBadge}>
-                            <ActivityIndicator size="small" color="#F59E0B" />
-                            <Text style={styles.generatingClipText}>Rendering 10s Video</Text>
-                          </View>
-                        )}
-                      </View>
-
-                      <Text style={styles.scriptBody}>{turn.scene_text}</Text>
-
-                      {/* Optional thumbnail strip if last frame was rendered */}
-                      {previewThumb && (
-                        <TouchableOpacity
-                          style={styles.sceneThumbWrap}
-                          activeOpacity={0.9}
-                          onPress={() => {
-                            if (turn.clip_video_url) {
-                              const sceneAudio = isMusicVideo ? (turn.audio_segment_url || null) : (turn.shot_1_audio_url || null);
-                              setPreviewVideoUrl(turn.clip_video_url);
-                              setPreviewShot1Url(turn.shot_1_video_url || turn.clip_video_url || null);
-                              setPreviewShot2Url(turn.shot_2_video_url || null);
-                              setPreviewAudioUrl(sceneAudio);
-                              setPreviewSceneTitle(`Scene ${index + 1} (10s Cut)`);
-                              setPreviewPrompt(turn.scene_text || null);
-                            }
-                          }}
-                        >
-                          <Image source={{ uri: previewThumb }} style={styles.sceneThumbImg} />
-                          <View style={styles.sceneThumbOverlay}>
-                            <View style={styles.thumbPlayIconCircle}>
-                              <Play size={14} color="#FFF" fill="#FFF" />
-                            </View>
-                            <Text style={styles.sceneThumbText}>Watch Scene {index + 1} (10s)</Text>
-                          </View>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </View>
-        )}
 
         {/* Writer's Studio Input Box */}
         <View style={styles.editorCard}>
@@ -1075,14 +1121,28 @@ Sound: ${s2Sound}`;
             <Text style={styles.editorHeading}>
               {isMusicVideo
                 ? `Write Scene ${Math.min(maxTurns, currentTurnIndex)}`
-                : `Direct Scene ${Math.min(maxTurns, currentTurnIndex)} (2 Shots • 10s)`}
+                : `Direct Scene ${Math.min(maxTurns, currentTurnIndex)} (10s Scene)`}
             </Text>
           </View>
 
           {!isMusicVideo ? (
             <>
-              {/* Normal Scene 2-Shot Studio Header Actions */}
+              {/* 10s Scene Studio Header Actions */}
               <View style={styles.directorActionRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={styles.shotPill}>
+                    <Text style={styles.shotPillText}>10s SCENE</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.fillHintBtn}
+                    onPress={handleFillHint}
+                    activeOpacity={0.7}
+                  >
+                    <Sparkles size={11} color="#FACC15" />
+                    <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                  </TouchableOpacity>
+                </View>
+
                 <TouchableOpacity
                   style={styles.previewToggleBtn}
                   onPress={() => setShowPromptPreview(!showPromptPreview)}
@@ -1094,7 +1154,7 @@ Sound: ${s2Sound}`;
                     <Eye size={13} color="#F59E0B" />
                   )}
                   <Text style={styles.previewToggleBtnText}>
-                    {showPromptPreview ? 'Hide 10s Prompt Preview' : 'Preview 10s Prompt'}
+                    {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1107,54 +1167,57 @@ Sound: ${s2Sound}`;
                 </View>
               )}
 
-              {/* ========================================================= */}
-              {/* SHOT 1: 00:00 - 00:05 */}
-              {/* ========================================================= */}
+              {/* Unified 10-Second Scene Directing Inputs */}
               <View style={styles.shotCard}>
-                <View style={styles.shotTitleRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <View style={styles.shotPill}>
-                      <Text style={styles.shotPillText}>SHOT 1</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.fillHintBtn}
-                      onPress={handleFillHintShot1}
-                      activeOpacity={0.7}
-                    >
-                      <Sparkles size={11} color="#FACC15" />
-                      <Text style={styles.fillHintBtnText}>Fill Hints</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.shotTimestamp}>00:00 - 00:05 (5s)</Text>
-                </View>
-
                 {/* 1. Subject */}
-                <Text style={styles.fieldLabel}>Subject</Text>
+                <Text style={styles.fieldLabel}>1. Subject (Character & Setting)</Text>
                 <TextInput
-                  style={styles.fieldInput}
-                  placeholder="C1, wearing a black suit."
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    currentTurnIndex === 1
+                      ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
+                      : currentTurnIndex === 2
+                      ? "Leo and Mia sprinting across the breakroom toward the central kitchen island."
+                      : "Leo and Mia standing side-by-side at the kitchen counter sharing the doughnut."
+                  }
                   placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
                   value={shot1Subject}
                   onChangeText={setShot1Subject}
                   keyboardAppearance="dark"
                 />
 
                 {/* 2. Camera */}
-                <Text style={styles.fieldLabel}>Camera</Text>
+                <Text style={styles.fieldLabel}>2. Camera (Movement & Framing)</Text>
                 <TextInput
-                  style={styles.fieldInput}
-                  placeholder="Close-up on C1, looking slightly upward, raindrops on shoulders."
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    currentTurnIndex === 1
+                      ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
+                      : currentTurnIndex === 2
+                      ? "Dynamic low-angle tracking shot with rapid cuts showing sneakers and slow-motion sprint."
+                      : "Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows."
+                  }
                   placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
                   value={shot1Camera}
                   onChangeText={setShot1Camera}
                   keyboardAppearance="dark"
                 />
 
                 {/* 3. Action */}
-                <Text style={styles.fieldLabel}>Action</Text>
+                <Text style={styles.fieldLabel}>3. Action & Performance (10s continuous motion)</Text>
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder="He raises his flashlight and scans the dark corridor."
+                  placeholder={
+                    currentTurnIndex === 1
+                      ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
+                      : currentTurnIndex === 2
+                      ? "Both lunge forward, sliding hands across countertop until touching opposite sides of the box."
+                      : "Leo slices the doughnut in half, hands half to Mia, and they clink halves like a toast."
+                  }
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -1164,31 +1227,19 @@ Sound: ${s2Sound}`;
                 />
 
                 {/* 4. Dialogue */}
-                <Text style={styles.fieldLabel}>Dialogue</Text>
-
-                {shot1AudioUrl && (
-                  <View style={styles.voiceAttachedBanner}>
-                    <View style={styles.voiceAttachedLeft}>
-                      <Volume2 size={13} color="#10B981" />
-                      <Text style={styles.voiceAttachedText}>🎙️ Voice Audio Attached</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.removeVoiceBtn}
-                      onPress={() => removeVoice(1)}
-                      activeOpacity={0.8}
-                    >
-                      <Trash2 size={12} color="#EF4444" />
-                      <Text style={styles.removeVoiceText}>Remove Voice</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
+                <Text style={styles.fieldLabel}>4. Dialogue (Optional)</Text>
                 <TextInput
                   style={[
                     styles.fieldInput,
                     styles.fieldInputMulti,
                   ]}
-                  placeholder={'C1 says: "There\'s fresh footprints leading into the vault."'}
+                  placeholder={
+                    currentTurnIndex === 1
+                      ? 'e.g. Says: "There can only be one."'
+                      : currentTurnIndex === 2
+                      ? 'e.g. Says: "Not on my watch, Leo!"'
+                      : 'e.g. Says: "Truce. But coffee is on you next time."'
+                  }
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
@@ -1197,116 +1248,22 @@ Sound: ${s2Sound}`;
                   keyboardAppearance="dark"
                 />
 
-                {/* 5. Sound */}
-                <Text style={styles.fieldLabel}>Sound</Text>
-                <TextInput
-                  style={styles.fieldInput}
-                  placeholder="Rain hitting glass, distant thunder."
-                  placeholderTextColor={THEME.colors.textDim}
-                  value={shot1Sound}
-                  onChangeText={setShot1Sound}
-                  keyboardAppearance="dark"
-                />
-              </View>
-
-              {/* ========================================================= */}
-              {/* SHOT 2: 00:05 - 00:10 */}
-              {/* ========================================================= */}
-              <View style={[styles.shotCard, { marginTop: 16 }]}>
-                <View style={styles.shotTitleRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <View style={[styles.shotPill, { backgroundColor: 'rgba(6, 182, 212, 0.2)' }]}>
-                      <Text style={[styles.shotPillText, { color: '#22D3EE' }]}>SHOT 2</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.fillHintBtn}
-                      onPress={handleFillHintShot2}
-                      activeOpacity={0.7}
-                    >
-                      <Sparkles size={11} color="#FACC15" />
-                      <Text style={styles.fillHintBtnText}>Fill Hints</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.shotTimestamp}>00:05 - 00:10 (5s)</Text>
-                </View>
-
-                {/* 1. Subject */}
-                <Text style={styles.fieldLabel}>Subject</Text>
-                <TextInput
-                  style={styles.fieldInput}
-                  placeholder="C2, wearing a white t-shirt."
-                  placeholderTextColor={THEME.colors.textDim}
-                  value={shot2Subject}
-                  onChangeText={setShot2Subject}
-                  keyboardAppearance="dark"
-                />
-
-                {/* 2. Camera */}
-                <Text style={styles.fieldLabel}>Camera</Text>
-                <TextInput
-                  style={styles.fieldInput}
-                  placeholder="Hard cut to a medium over-the-shoulder reaction shot of C2."
-                  placeholderTextColor={THEME.colors.textDim}
-                  value={shot2Camera}
-                  onChangeText={setShot2Camera}
-                  keyboardAppearance="dark"
-                />
-
-                {/* 3. Action */}
-                <Text style={styles.fieldLabel}>Action</Text>
+                {/* 5. Sound FX & Ambience */}
+                <Text style={styles.fieldLabel}>5. Sound FX & Ambience</Text>
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder="C2 listens silently, brow furrowed in disbelief, shaking her head slightly."
+                  placeholder={
+                    currentTurnIndex === 1
+                      ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
+                      : currentTurnIndex === 2
+                      ? "Fast energetic timpani drum roll, sliding squeak on polished floor, whoosh FX."
+                      : "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter."
+                  }
                   placeholderTextColor={THEME.colors.textDim}
                   multiline
                   numberOfLines={2}
-                  value={shot2Action}
-                  onChangeText={setShot2Action}
-                  keyboardAppearance="dark"
-                />
-
-                {/* 4. Dialogue */}
-                <Text style={styles.fieldLabel}>Dialogue</Text>
-
-                {shot2AudioUrl && (
-                  <View style={styles.voiceAttachedBanner}>
-                    <View style={styles.voiceAttachedLeft}>
-                      <Volume2 size={13} color="#10B981" />
-                      <Text style={styles.voiceAttachedText}>🎙️ Voice Audio Attached</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.removeVoiceBtn}
-                      onPress={() => removeVoice(2)}
-                      activeOpacity={0.8}
-                    >
-                      <Trash2 size={12} color="#EF4444" />
-                      <Text style={styles.removeVoiceText}>Remove Voice</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                <TextInput
-                  style={[
-                    styles.fieldInput,
-                    styles.fieldInputMulti,
-                  ]}
-                  placeholder={'Audio: C1\'s voice echoes: "...and we\'re not alone."'}
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot2Dialogue}
-                  onChangeText={setShot2Dialogue}
-                  keyboardAppearance="dark"
-                />
-
-                {/* 5. Sound */}
-                <Text style={styles.fieldLabel}>Sound</Text>
-                <TextInput
-                  style={styles.fieldInput}
-                  placeholder="Footsteps splashing in water."
-                  placeholderTextColor={THEME.colors.textDim}
-                  value={shot2Sound}
-                  onChangeText={setShot2Sound}
+                  value={shot1Sound}
+                  onChangeText={setShot1Sound}
                   keyboardAppearance="dark"
                 />
               </View>
@@ -1394,7 +1351,7 @@ Sound: ${s2Sound}`;
               <View style={styles.pickerHeaderTitleRow}>
                 <UserCheck size={18} color="#EC4899" />
                 <Text style={styles.pickerTitle}>
-                  Character {activeSlotForModal === 'A' ?'1 (C1)' : '2 (C2)'} Casting
+                  Lead Character Reference
                 </Text>
               </View>
               <TouchableOpacity onPress={handleDismissWithoutSaving} style={styles.closeBtn}>
@@ -1465,17 +1422,22 @@ Sound: ${s2Sound}`;
 
               {/* Text Description */}
               <View style={styles.modalTextHeaderRow}>
-                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE (TEXT PROMPT)</Text>
-                <Sparkles size={12} color="#8B5CF6" />
+                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE</Text>
+                <TouchableOpacity
+                  style={styles.fillHintBtn}
+                  onPress={() => {
+                    setTempDescText('Lead Character, tall athletic build, sharp jawline, short dark styled hair, wearing a tailored charcoal black jacket, intense focused eyes.');
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Sparkles size={11} color="#FACC15" />
+                  <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                </TouchableOpacity>
               </View>
 
               <TextInput
                 style={styles.charDescModalInput}
-                placeholder={
-                  activeSlotForModal === 'A'
-                    ? 'C1, wearing a black suit'
-                    : 'C2, wearing a white t-shirt'
-                }
+                placeholder="e.g. Lead Character, tall athletic build, short dark hair, wearing a tailored jacket, intense focused eyes."
                 placeholderTextColor={THEME.colors.textDim}
                 value={tempDescText}
                 onChangeText={setTempDescText}
@@ -1512,6 +1474,52 @@ Sound: ${s2Sound}`;
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Full-Screen Frame Preview Modal for Chained Last Frame */}
+      <Modal
+        visible={previewFrameModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewFrameModalVisible(false)}
+      >
+        <View style={styles.fullFrameBackdrop}>
+          <View style={styles.fullFrameModalContainer}>
+            <View style={styles.fullFrameModalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Film size={18} color="#06B6D4" />
+                <Text style={styles.fullFrameModalTitle}>
+                  Scene {prevSceneIndex} Final Frame (9.5s Screenshot)
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setPreviewFrameModalVisible(false)}
+                style={styles.fullFrameCloseBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <X size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+
+            {chainedPrevFrame ? (
+              <Image
+                source={{ uri: chainedPrevFrame }}
+                style={styles.fullFrameImage}
+                resizeMode="contain"
+              />
+            ) : null}
+
+            <View style={styles.fullFrameFooter}>
+              <View style={styles.fullFrameBadge}>
+                <CheckCircle size={13} color="#10B981" />
+                <Text style={styles.fullFrameBadgeText}>CHAINED TO SCENE {currentTurnIndex}</Text>
+              </View>
+              <Text style={styles.fullFrameModalNotice}>
+                This screenshot from the final second of Scene {prevSceneIndex} serves as the starting reference frame for Scene {currentTurnIndex}, replacing the lead character photo input to maintain seamless visual continuity.
+              </Text>
+            </View>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -1703,140 +1711,96 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: '800',
   },
-  charactersRow: {
+  singleLeadCharCard: {
     width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 18,
-  },
-  charBox: {
-    width: 96,
-    height: 128,
-    position: 'relative',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
     borderRadius: THEME.radius.md,
-    overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(236, 72, 153, 0.35)',
+    padding: 12,
+  },
+  leadCharActiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  leadCharActiveThumb: {
+    width: 64,
+    height: 80,
+    borderRadius: THEME.radius.sm,
     backgroundColor: THEME.colors.surfaceSubtle,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: 'rgba(236, 72, 153, 0.5)',
   },
-  emptyCharBox: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
+  leadCharActiveInfo: {
+    flex: 1,
     justifyContent: 'center',
-    padding: 6,
-    borderStyle: 'dashed',
-    borderWidth: 1.5,
-    borderColor: 'rgba(236, 72, 153, 0.45)',
-    borderRadius: THEME.radius.md,
-    backgroundColor: 'rgba(236, 72, 153, 0.05)',
-  },
-  emptyCharBoxB: {
-    borderColor: 'rgba(139, 92, 246, 0.45)',
-    backgroundColor: 'rgba(139, 92, 246, 0.05)',
-  },
-  emptyCharIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(236, 72, 153, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
-  emptyCharIconWrapB: {
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-  },
-  emptyCharTitle: {
-    color: THEME.colors.textMuted,
-    fontSize: 9,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  emptyCharSub: {
-    color: THEME.colors.textDim,
-    fontSize: 8,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 2,
-  },
-  charImage: {
-    width: '100%',
-    height: '100%',
-  },
-  charBadge: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.82)',
-    paddingVertical: 3,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  charBadgeText: {
-    color: '#FFF',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  charActionOverlay: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    flexDirection: 'row',
     gap: 4,
   },
-  charActionIconBtn: {
-    backgroundColor: 'rgba(0,0,0,0.82)',
+  leadCharBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 3,
-    paddingHorizontal: 6,
+  },
+  leadCharPill: {
+    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 0.8,
-    borderColor: '#EC4899',
-    gap: 3,
+    borderColor: 'rgba(236, 72, 153, 0.4)',
   },
-  charActionTextBtn: {
-    borderColor: '#8B5CF6',
-  },
-  charActionIconText: {
-    color: '#FFF',
+  leadCharPillText: {
+    color: '#EC4899',
     fontSize: 9,
-    fontWeight: '700',
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
-  charDescContainer: {
-    marginTop: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    gap: 6,
-  },
-  charDescClickRow: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  charDescLine: {
+  leadCharDescPreview: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    lineHeight: 16,
+    lineHeight: 15,
   },
-  charDescBold: {
-    color: THEME.colors.primaryLight,
+  leadCharActionHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  leadCharActionHintText: {
+    color: '#EC4899',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  emptyLeadCharWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    gap: 12,
+  },
+  emptyLeadCharIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(236, 72, 153, 0.12)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(236, 72, 153, 0.4)',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyLeadCharTextCol: {
+    flex: 1,
+  },
+  emptyLeadCharTitle: {
+    color: '#FFF',
+    fontSize: 13,
     fontWeight: '700',
+    marginBottom: 2,
+  },
+  emptyLeadCharSub: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    lineHeight: 15,
   },
   segmentBanner: {
     flexDirection: 'row',
@@ -2577,5 +2541,87 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     lineHeight: 15,
+  },
+  recaptureFrameBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(6, 182, 212, 0.3)',
+  },
+  recaptureFrameBtnText: {
+    color: '#06B6D4',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  fullFrameBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.88)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  fullFrameModalContainer: {
+    width: '100%',
+    maxWidth: 500,
+    backgroundColor: '#1E1B2E',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(6, 182, 212, 0.35)',
+    overflow: 'hidden',
+  },
+  fullFrameModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  fullFrameModalTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  fullFrameCloseBtn: {
+    padding: 4,
+  },
+  fullFrameImage: {
+    width: '100%',
+    height: 260,
+    backgroundColor: '#000',
+  },
+  fullFrameFooter: {
+    padding: 16,
+    backgroundColor: '#181528',
+    gap: 8,
+  },
+  fullFrameBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  fullFrameBadgeText: {
+    color: '#10B981',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  fullFrameModalNotice: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
   },
 });

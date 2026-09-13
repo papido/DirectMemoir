@@ -84,10 +84,13 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Fallback to client-provided room data
-    if (!room && bodyRoom) {
-      room = bodyRoom;
-      console.log(`🎬 [orchestrate-media] Using client payload room data for "${room.title || roomId}"`);
+    // Merge with client-provided room data (client payload contains active movie settings)
+    if (bodyRoom) {
+      room = {
+        ...(room || {}),
+        ...bodyRoom,
+      };
+      console.log(`🎬 [orchestrate-media] Using merged client payload room data for "${room.title || roomId}" (movie: ${room.movie_id || 'primary'})`);
     }
 
     if (!room) {
@@ -105,10 +108,13 @@ Deno.serve(async (req: Request) => {
     const isNormalScene = !isMusicVideo;
     const totalScenes = isMusicVideo ? 12 : 3;
 
-    // 2. Fetch Turns (from Supabase DB if UUID, otherwise fallback to request payload)
+    // 2. Fetch Turns (strictly prioritize client payload turns for the active movie being directed)
     let allTurns: TurnData[] = [];
 
-    if (isUuid) {
+    if (Array.isArray(bodyTurns) && bodyTurns.length > 0) {
+      allTurns = bodyTurns;
+      console.log(`🎬 [orchestrate-media] Using ${allTurns.length} client payload turns for active movie`);
+    } else if (isUuid) {
       try {
         const { data: turnsData, error: turnsError } = await supabase
           .from("story_turns")
@@ -122,11 +128,6 @@ Deno.serve(async (req: Request) => {
       } catch (e) {
         console.warn("[orchestrate-media] DB turns fetch exception:", e);
       }
-    }
-
-    if (allTurns.length === 0 && Array.isArray(bodyTurns) && bodyTurns.length > 0) {
-      allTurns = bodyTurns;
-      console.log(`🎬 [orchestrate-media] Using ${allTurns.length} client payload turns`);
     }
 
     if (allTurns.length === 0) {
@@ -200,12 +201,59 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Validate whether a URL points to a real, valid photographic reference (disallow cartoon bots & generic unsplash placeholders)
+    const isRealPhotoUrl = (url: any): boolean => {
+      if (!url || typeof url !== "string") return false;
+      const trimmed = url.trim();
+      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false;
+      if (trimmed.includes("dicebear.com")) return false;
+      if (trimmed.includes("unsplash.com")) return false;
+      return true;
+    };
+
     // Identify Character A and Character B
-    const characterA = room.character_a_url || (room.reference_images && room.reference_images[0]) || null;
-    const characterB = room.character_b_url || (room.reference_images && room.reference_images[1]) || null;
-    const charADesc = room.character_a_desc?.trim() || "";
-    const charBDesc = room.character_b_desc?.trim() || "";
+    const getRefImg = (val: any, idx: number): string | null => {
+      if (!val) return null;
+      if (Array.isArray(val) && val.length > idx) {
+        const item = val[idx];
+        if (typeof item === "string" && item.trim()) return item.trim();
+        if (item && typeof item === "object" && item.url && typeof item.url === "string") return item.url.trim();
+      }
+      return null;
+    };
+
+    // Find any real photo avatar attached to turn author or room members (ignoring cartoon robots)
+    const firstAuthorAvatar =
+      allTurns.map((t: any) => t.author_profile?.avatar_url).find((u: any) => isRealPhotoUrl(u)) ||
+      room.members?.map((m: any) => m.profile?.avatar_url).find((u: any) => isRealPhotoUrl(u)) ||
+      null;
+
+    const rawCharA =
+      (typeof room.character_a_url === "string" && room.character_a_url.trim()) ||
+      getRefImg(room.reference_images, 0) ||
+      (typeof bodyRoom?.character_a_url === "string" && bodyRoom.character_a_url.trim()) ||
+      getRefImg(bodyRoom?.reference_images, 0) ||
+      firstAuthorAvatar ||
+      null;
+
+    const characterA = isRealPhotoUrl(rawCharA) ? rawCharA : null;
+
+    const rawCharB =
+      (typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
+      getRefImg(room.reference_images, 1) ||
+      (typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
+      getRefImg(bodyRoom?.reference_images, 1) ||
+      null;
+
+    const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
+
+    const charADesc = (room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "";
+    const charBDesc = (room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "";
     const hasCharacters = Boolean(characterA || characterB);
+
+    console.log(`🎬 [orchestrate-media] Character references loaded:`);
+    console.log(`- Character 1 (A): ${characterA || "none"}`);
+    console.log(`- Character 2 (B): ${characterB || "none"}`);
 
     // =========================================================================
     // STAGE 1: Prompt & Lyric Optimization with GPT-5.6-Luna
@@ -223,7 +271,12 @@ Deno.serve(async (req: Request) => {
     };
 
     if (isNormalScene) {
-      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates directly`);
+      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates with narrative continuity`);
+      const priorTurns = allTurns.filter((t: TurnData) => t.turn_index < targetTurnNumber);
+      const priorContext = priorTurns.length > 0
+        ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
+        : "";
+
       videoPrompts = currentBlockTurns.map((t: TurnData) => {
         const expanded = expandShorthand(t.scene_text);
         if (hasCharacters) {
@@ -234,9 +287,9 @@ Deno.serve(async (req: Request) => {
             charADesc ? `Character 1 appearance: ${charADesc}` : "",
             charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
           ].filter(Boolean).join(". ");
-          return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${expanded}`.trim();
+          return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${priorContext ? `[Narrative Continuity: ${priorContext}]\n` : ""}${expanded}`.trim();
         }
-        return expanded;
+        return priorContext ? `[Narrative Continuity: ${priorContext}]\n${expanded}` : expanded;
       });
       generatedLyrics = currentBlockTurns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
     } else {
@@ -480,59 +533,70 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       if (falKey && !forceMock) {
         if (isNormalScene) {
           // =========================================================================
-          // 2-SHOT DIRECTED SCENE: Shot 1 (5s, Character 1) + Shot 2 (5s, Character 2)
+          // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
           // =========================================================================
           const t = currentBlockTurns[i];
-
-          // Shot 1 prompt (5s) anchored to Character 1
-          const char1Anchor = characterA
-            ? "The person shown in the starting reference image is Character 1 (lead character). Maintain Character 1's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the shot."
+          const priorTurns = allTurns.filter((pt: TurnData) => pt.turn_index < overallSceneIdx);
+          // Visual Continuity Anchor without leaking previous action sequences into the current 10s video
+          const priorContext = priorTurns.length > 0
+            ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
             : "";
-          const s1Subject = t.shot_1_subject || "Character 1";
-          const s1Camera = t.shot_1_camera || "Medium close-up facing camera";
-          const s1Action = t.shot_1_action || "Speaks urgently with expressive gestures";
-          const s1Dialogue = t.shot_1_dialogue || "";
-          const shot1Prompt = `${char1Anchor} ${charADesc ? `(Character 1 description: ${charADesc})` : ""}\nSubject: ${expandShorthand(s1Subject)}. Camera: ${expandShorthand(s1Camera)}. Action: ${expandShorthand(s1Action)}. Dialogue: ${expandShorthand(s1Dialogue)}. 5-second cinematic film cut.`.trim();
 
-          // Shot 2 prompt (5s) anchored to Character 2
-          const char2Anchor = characterB
-            ? "The person shown in the starting reference image is Character 2. Maintain Character 2's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the shot."
-            : "";
-          const s2Subject = t.shot_2_subject || "Character 2";
-          const s2Camera = t.shot_2_camera || "Tight reaction shot";
-          const s2Action = t.shot_2_action || "Listens attentively and reacts emotionally";
-          const s2Dialogue = t.shot_2_dialogue || "";
-          const shot2Prompt = `${char2Anchor} ${charBDesc ? `(Character 2 description: ${charBDesc})` : ""}\nSubject: ${expandShorthand(s2Subject)}. Camera: ${expandShorthand(s2Camera)}. Action: ${expandShorthand(s2Action)}. Dialogue: ${expandShorthand(s2Dialogue)}. 5-second cinematic film cut.`.trim();
+          // Resolve previous scene last-frame screenshot
+          const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
+          const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
+            (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
+            null;
 
-          console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 2 shots concurrently with Fal.ai MiniMax:`);
-          console.log(`- Shot 1 (5s): Character 1 photo -> ${characterA || "none"}`);
-          console.log(`- Shot 2 (5s): Character 2 photo -> ${characterB || "none"}`);
+          const authorAvatar = (t as any).author_profile?.avatar_url || null;
+          let sceneStartingImage: string | null = null;
+          let charAnchor = "";
 
-          const [s1Url, s2Url] = await Promise.all([
-            renderFalMinimaxClip({
-              prompt: shot1Prompt,
-              imageUrl: characterA || null,
-              duration: 5,
-              label: `Scene ${overallSceneIdx} Shot 1 (Character 1)`
-            }),
-            renderFalMinimaxClip({
-              prompt: shot2Prompt,
-              imageUrl: characterB || characterA || null,
-              duration: 5,
-              label: `Scene ${overallSceneIdx} Shot 2 (Character 2)`
-            }),
-          ]);
+          // CHAINED LAST FRAME LOGIC:
+          // For Scene 2 and Scene 3: The screenshot of the last second of the previous scene
+          // REPLACES the lead character photo input to ensure seamless frame-to-frame continuity!
+          if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+            sceneStartingImage = previousLastFrameUrl;
+            charAnchor = `The starting reference image is the exact final frame screenshot from the last second of Scene ${overallSceneIdx - 1}. Seamlessly continue the scene from this exact frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
+            console.log(`🎬 [Scene ${overallSceneIdx}] Chained previous Scene ${overallSceneIdx - 1} final frame REPLACING lead character photo input: ${previousLastFrameUrl}`);
+          } else if (isRealPhotoUrl(characterA)) {
+            // Scene 1 uses the original uploaded lead character photo
+            sceneStartingImage = characterA;
+            charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
+          } else if (isRealPhotoUrl(authorAvatar)) {
+            sceneStartingImage = authorAvatar;
+          }
 
-          shot1RenderedUrl = s1Url;
-          shot2RenderedUrl = s2Url;
-          clipUrl = s1Url; // Default primary clip reference
+          const sceneSubject = t.shot_1_subject || t.scene_text || "Lead character in cinematic environment";
+          const sceneCamera = t.shot_1_camera || "Smooth cinematic camera tracking, 35mm lens, atmospheric lighting";
+          const sceneAction = t.shot_1_action || "Engages naturally in the scene with expressive movement and presence";
+          const sceneDialogue = t.shot_1_dialogue || "";
+          const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
+
+          const scenePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+
+          console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
+          console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
+
+          clipUrl = await renderFalMinimaxClip({
+            prompt: scenePrompt,
+            imageUrl: sceneStartingImage,
+            duration: 10,
+            label: `Scene ${overallSceneIdx} (10s Lead Cut)`
+          });
         } else {
           // Music Video: 10s clip with visual continuity
+          const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
+          const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
+            (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
+            null;
+
           let startImageUrl: string | null = null;
-          if (overallSceneIdx === 1) {
-            startImageUrl = characterA || null;
-          } else {
-            startImageUrl = previousLastFrameUrl || characterA || null;
+          if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+            startImageUrl = previousLastFrameUrl;
+          } else if (isRealPhotoUrl(characterA)) {
+            startImageUrl = characterA;
           }
 
           clipUrl = await renderFalMinimaxClip({
@@ -608,7 +672,8 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         const videoRes = await fetch(newlyRenderedUrl);
         if (videoRes.ok) {
           const videoBuffer = await videoRes.arrayBuffer();
-          const storagePath = `rooms/${roomId}/scene_${targetTurnNumber}_10s.mp4`;
+          const movieId = room.movie_id || roomId;
+          const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
 
           const { error: uploadError } = await supabase.storage
             .from("story-media")
@@ -630,8 +695,27 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       }
     }
 
-    // Update room's block_video_urls array
-    const existingBlockUrls = room.block_video_urls || [];
+    // Update room's block_video_urls array, preserving existing clips from DB, bodyRoom, and allTurns
+    const rawRoomBlocks = Array.isArray(room.block_video_urls) ? [...room.block_video_urls] : [];
+    const rawBodyBlocks = Array.isArray(bodyRoom?.block_video_urls) ? [...bodyRoom.block_video_urls] : [];
+    const existingBlockUrls: string[] = [];
+    const maxLen = Math.max(rawRoomBlocks.length, rawBodyBlocks.length, 3);
+
+    for (let bIdx = 0; bIdx < maxLen; bIdx++) {
+      const bFromRoom = rawRoomBlocks[bIdx];
+      const bFromBody = rawBodyBlocks[bIdx];
+      // Discard corrupted duplicate entries where slot > 0 copies slot 0
+      const isRoomDup = bIdx > 0 && bFromRoom && bFromRoom === rawRoomBlocks[0];
+      const isBodyDup = bIdx > 0 && bFromBody && bFromBody === rawBodyBlocks[0];
+      existingBlockUrls[bIdx] = (!isRoomDup && bFromRoom) || (!isBodyDup && bFromBody) || "";
+    }
+
+    allTurns.forEach((t: any) => {
+      const tIdx = t.turn_index;
+      if (tIdx && tIdx >= 1 && t.clip_video_url && tIdx !== targetTurnNumber) {
+        existingBlockUrls[tIdx - 1] = t.clip_video_url;
+      }
+    });
     const updatedBlockUrls = [...existingBlockUrls];
     updatedBlockUrls[targetTurnNumber - 1] = storedVideoUrl;
 
@@ -737,7 +821,8 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      if (isUuid) {
+      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
+      if (isUuid && isPrimaryRoomMovie) {
         try {
           await supabase
             .from("story_rooms")
@@ -775,7 +860,8 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
       console.log(`🏆 Film Relay "${room.title}" completely finished with master: ${masterVideoUrl}`);
     } else {
       // Intermediate scene: keep room open for next turn
-      if (isUuid) {
+      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
+      if (isUuid && isPrimaryRoomMovie) {
         try {
           await supabase
             .from("story_rooms")

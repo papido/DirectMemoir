@@ -278,6 +278,16 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <TouchableOpacity
                   style={styles.presetTag}
                   onPress={() => {
+                    setCharacterADesc('Leo, office worker in rumpled dress shirt and loosened tie, desperately craving sugar');
+                    setCharacterBDesc('Mia, sharp colleague in smart casual blazer with lightning-fast reflexes and a competitive smirk');
+                  }}
+                >
+                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>🍩 Last Doughnut</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.presetTag}
+                  onPress={() => {
                     setCharacterADesc('Cyberpunk lead vocalist with glowing purple implants, sharp jawline, and mirrored jacket');
                     setCharacterBDesc('Netrunner co-star with messy dark hair, holographic neon visor, and leather streetwear');
                   }}
