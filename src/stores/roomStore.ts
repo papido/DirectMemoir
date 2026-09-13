@@ -612,10 +612,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
           console.warn('Failed to sync short movies turns:', storageErr);
         }
 
+        // Only user manually pressing "Stitch Final Cut" in CrewScreen triggers the final master stitch
         get().startMediaGeneration(
           activeRoom.id,
           Math.ceil(currentTurnNumber / 3),
-          isFinalCompletion,
+          false,
           currentTurnNumber,
           updatedRoom,
           updatedTurns

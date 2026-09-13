@@ -258,7 +258,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const handleFillHint = () => {
     if (currentTurnIndex === 1) {
       // Scene 1: The Hook (Standoff)
-      setShot1Subject("Leo and Mia standing at opposite breakroom doors, spotting a single glazed doughnut in an open pink pastry box on the central counter.");
+      setShot1Subject("Leo and Mia standing at the breakroom, spotting a single glazed doughnut in an open pink pastry box across the room, with chairs and tables between them.");
       setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
       setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
       setShot1Dialogue('Leo whispers: "There can only be one."');

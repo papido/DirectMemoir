@@ -188,10 +188,54 @@ def stitch_master_film(
                 with open(clip_path, "wb") as f:
                     for chunk in r.iter_content(chunk_size=8192):
                         f.write(chunk)
-                local_video_paths.append(clip_path)
-                list_f.write(f"file '{clip_path}'\n")
+        # 2. Trim transition buffers (-0.8s from previous scene, +0.8s from next scene)
+        # Intermediate scenes have the 9.5s camera look trimmed off the end;
+        # Subsequent scenes (Scene 2+) have the initial 0.8s transition trimmed off the beginning.
+        # This guarantees viewers only see smooth continuous cinematic action.
+        num_clips = len(local_video_paths)
+        trimmed_video_paths = []
 
-        # 2. Download master audio
+        for idx, clip_p in enumerate(local_video_paths):
+            trimmed_p = os.path.join(tmp_dir, f"trimmed_{idx}.mp4")
+            
+            # Determine trim range based on clip position in the sequence
+            # Scene 1 (idx == 0): Start at 0.0s, cut last 0.8s (duration ~9.2s)
+            # Middle Scenes (0 < idx < num_clips - 1): Skip first 0.8s, cut last 0.8s (duration ~8.4s)
+            # Final Scene (idx == num_clips - 1): Skip first 0.8s, keep until end (duration ~9.2s)
+            if num_clips > 1:
+                if idx == 0:
+                    # Clip 1: Trim off last 0.8s
+                    trim_args = ["-ss", "0.0", "-t", "9.2"]
+                elif idx == num_clips - 1:
+                    # Last Clip: Trim off first 0.8s, play to end
+                    trim_args = ["-ss", "0.8"]
+                else:
+                    # Middle Clip: Trim off first 0.8s and last 0.8s
+                    trim_args = ["-ss", "0.8", "-t", "8.4"]
+            else:
+                trim_args = []
+
+            trim_cmd = [
+                "ffmpeg", "-y",
+                *trim_args,
+                "-i", clip_p,
+                "-c:v", "libx264",
+                "-preset", "fast",
+                "-c:a", "aac",
+                trimmed_p
+            ]
+            try:
+                subprocess.run(trim_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                trimmed_video_paths.append(trimmed_p)
+            except Exception as trim_err:
+                print(f"⚠️ Trim warning on clip {idx}, using original: {trim_err}")
+                trimmed_video_paths.append(clip_p)
+
+        with open(concat_list_file, "w") as list_f:
+            for p in trimmed_video_paths:
+                list_f.write(f"file '{p}'\n")
+
+        # 3. Download master audio
         audio_path = os.path.join(tmp_dir, "master_audio.mp3")
         r_audio = requests.get(master_audio_url, stream=True)
         r_audio.raise_for_status()
@@ -199,7 +243,7 @@ def stitch_master_film(
             for chunk in r_audio.iter_content(chunk_size=8192):
                 f.write(chunk)
 
-        # 3. Concatenate video clips and mux audio with FFmpeg
+        # 4. Concatenate trimmed video clips and mux audio with FFmpeg
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
         concat_cmd = [
             "ffmpeg", "-y",

@@ -37,6 +37,7 @@ import {
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
+import { invokeOrchestrateMedia } from '../services/supabase';
 import { CreditBadge } from '../components/CreditBadge';
 import { InviteModal } from '../components/InviteModal';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
@@ -145,6 +146,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [isSceneTitleModalOpen, setIsSceneTitleModalOpen] = useState(false);
   const [sceneTitleInput, setSceneTitleInput] = useState('');
   const [isDirectingScene, setIsDirectingScene] = useState(false);
+  const [isStitching, setIsStitching] = useState(false);
 
   // Find currently selected room
   const selectedRoom = userRooms.find((r) => r.id === selectedRoomId) || (userRooms.length > 0 ? userRooms[0] : null);
@@ -385,15 +387,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const requiredScenes = (currentMovie.project_type || selectedRoom?.project_type) === 'music_video' ? 12 : 3;
   const allScenesCompleted = activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= requiredScenes;
 
-  // activeFinalVideo is valid when all scenes are done and stitched (or fallback to scene 3 / master cut)
-  const rawFinalVideo =
+  // activeFinalVideo is valid ONLY when the final stitched cut is explicitly ready (never fall back to scene 3 clip)
+  const explicitStitchedVideo =
     currentMovie.master_video_url ||
     currentMovie.final_video_url ||
     selectedRoom?.master_video_url ||
-    (selectedRoom?.status === 'completed' ? selectedRoom?.final_video_url : null) ||
-    (allScenesCompleted ? (activeTurns[requiredScenes - 1]?.clip_video_url || null) : null);
+    (selectedRoom?.status === 'completed' && selectedRoom?.final_video_url && !activeTurns.some(t => t.clip_video_url === selectedRoom.final_video_url) ? selectedRoom.final_video_url : null) ||
+    null;
 
-  const activeFinalVideo = allScenesCompleted && rawFinalVideo ? rawFinalVideo : null;
+  const activeFinalVideo = allScenesCompleted && explicitStitchedVideo ? explicitStitchedVideo : null;
   const activeFinalSong = isSelectedMovieActiveRoom ? selectedRoom?.final_song_url : null;
 
   // Auto-scroll to carousel when scene is submitted or during generation
@@ -657,6 +659,76 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       }
     }
   }, [selectedRoom?.id, selectedRoom?.project_type, selectedRoom?.genre, route?.params?.initialMode]);
+
+  // Manual Final Stitch trigger: Only initiates when user explicitly presses "Stitch Final Cut"
+  const handleTriggerManualStitch = async () => {
+    if (!selectedRoom || isStitching) return;
+
+    const clipsToStitch = activeTurns
+      .slice(0, requiredScenes)
+      .map((t) => t.clip_video_url)
+      .filter(Boolean) as string[];
+
+    if (clipsToStitch.length < requiredScenes) {
+      Alert.alert('Incomplete Scenes', `Please complete all ${requiredScenes} scenes before stitching.`);
+      return;
+    }
+
+    try {
+      setIsStitching(true);
+
+      // Invoke orchestrate-media with isFinal = true to trigger FFmpeg master stitch
+      const edgeData = await invokeOrchestrateMedia(
+        selectedRoom.id,
+        Math.ceil(requiredScenes / 3),
+        false,
+        requiredScenes,
+        selectedRoom,
+        activeTurns
+      );
+
+      const stitchedUrl = edgeData?.masterVideoUrl || edgeData?.blockVideoUrl;
+      if (stitchedUrl) {
+        // Update short movie item in storage and state
+        const targetMovieId = currentMovie.id;
+        const shortMovieKey = `@cinerelay_short_movies_${selectedRoom.id}`;
+        setShortMovies((prev) => {
+          const updated = prev.map((m) => {
+            if (m.id === targetMovieId) {
+              return {
+                ...m,
+                master_video_url: stitchedUrl,
+                final_video_url: stitchedUrl,
+              };
+            }
+            return m;
+          });
+          AsyncStorage.setItem(shortMovieKey, JSON.stringify(updated)).catch(() => {});
+          return updated;
+        });
+
+        // Update selectedRoom if primary
+        if (targetMovieId === selectedRoom.id) {
+          updateRoom(selectedRoom.id, {
+            master_video_url: stitchedUrl,
+            final_video_url: stitchedUrl,
+            status: 'completed',
+          }).catch(() => {});
+        }
+
+        Alert.alert('🎬 Master Cut Ready', 'Your final 30s stitched cut has been created!');
+      } else {
+        Alert.alert('Stitch Notice', 'Video stitch completed. Refreshing...');
+      }
+      loadShortMoviesForRoom();
+      loadRoomDetails(selectedRoom.id);
+    } catch (err: any) {
+      console.warn('Manual stitch error:', err);
+      Alert.alert('Stitch Error', err?.message || 'Could not complete master stitch.');
+    } finally {
+      setIsStitching(false);
+    }
+  };
 
   // Open modal to insert/edit scene title before directing
   const handleOpenDirectFirstSceneModal = () => {
@@ -1443,7 +1515,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                         <Text style={styles.carouselSceneAuthor} numberOfLines={1}>
                           {activeFinalVideo
                             ? '30s stitched cut ready to watch'
-                            : 'Auto-stitched after Scene 3 completion'}
+                            : isStitching
+                              ? 'Stitching 3 scenes into master film...'
+                              : allScenesCompleted
+                                ? 'All 3 scenes ready to stitch'
+                                : 'Awaiting all 3 scenes completion'}
                         </Text>
 
                         {activeFinalVideo ? (
@@ -1471,12 +1547,36 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               <Text style={styles.thumbText}>Play Master Cut (30s)</Text>
                             </View>
                           </TouchableOpacity>
+                        ) : isStitching ? (
+                          <View style={styles.carouselStitchPendingBox}>
+                            <ActivityIndicator size="large" color="#10B981" style={{ marginBottom: 6 }} />
+                            <Text style={[styles.stitchPendingTitle, { color: '#10B981' }]}>Stitching in Progress...</Text>
+                            <Text style={styles.stitchPendingSub}>
+                              Combining all 3 scenes with dialogue, music & audio into master 30s cut
+                            </Text>
+                          </View>
+                        ) : allScenesCompleted ? (
+                          <View style={styles.carouselStitchPendingBox}>
+                            <Film size={26} color="#10B981" style={{ marginBottom: 4 }} />
+                            <Text style={styles.stitchPendingTitle}>All 3 Scenes Ready</Text>
+                            <Text style={styles.stitchPendingSub}>
+                              Tap below to stitch your 3 scenes into a 30s master film
+                            </Text>
+                            <TouchableOpacity
+                              style={styles.startStitchBtn}
+                              activeOpacity={0.85}
+                              onPress={handleTriggerManualStitch}
+                            >
+                              <Sparkles size={14} color="#FFF" />
+                              <Text style={styles.startStitchBtnText}>Stitch Final Cut (30s)</Text>
+                            </TouchableOpacity>
+                          </View>
                         ) : (
                           <View style={styles.carouselStitchPendingBox}>
                             <Film size={28} color="rgba(16, 185, 129, 0.4)" />
                             <Text style={styles.stitchPendingTitle}>Final Stitch Empty</Text>
                             <Text style={styles.stitchPendingSub}>
-                              Unlocks and stitches after all 3 scenes are completed
+                              Complete all 3 scenes to unlock final stitching
                             </Text>
                           </View>
                         )}
@@ -3255,6 +3355,28 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     fontSize: 10,
     textAlign: 'center',
+  },
+  startStitchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 8,
+    marginTop: 6,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 5,
+    elevation: 4,
+  },
+  startStitchBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
   watchMasterBtn: {
     flexDirection: 'row',

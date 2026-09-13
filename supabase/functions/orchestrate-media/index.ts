@@ -574,10 +574,25 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
           const sceneDialogue = t.shot_1_dialogue || "";
           const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
-          const scenePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+          // Hidden continuity anchor:
+          // For Scene 1 & 2: In the final second (00:09 - 00:10), characters briefly face the camera, giving the automatic frame extractor a clear, high-fidelity portrait for the next scene's reference.
+          // For Scene 2 & 3: In the first second (00:00 - 00:01), characters smoothly transition from the starting frame into the directed action.
+          // Note: In post-processing final cut, the transition buffer (-0.8s from previous scene, +0.8s from next scene) is trimmed so the viewer only sees smooth continuous action.
+          let hiddenTransitionDirective = "";
+          if (overallSceneIdx < 3) {
+            hiddenTransitionDirective += " In the final second (00:09 to 00:10), the characters briefly pause their movement and turn their faces directly toward the camera angle with clear front-facing lighting.";
+          }
+          if (overallSceneIdx > 1) {
+            hiddenTransitionDirective += " Starting at 00:00 from the reference frame, immediately and naturally transition into the scene action without hesitation.";
+          }
+
+          const scenePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""}${hiddenTransitionDirective} Standalone 10-second continuous cinematic scene cut.`.trim();
 
           console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
           console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
+          if (hiddenTransitionDirective) {
+            console.log(`- Hidden Transition Directive: ${hiddenTransitionDirective.trim()}`);
+          }
 
           clipUrl = await renderFalMinimaxClip({
             prompt: scenePrompt,
