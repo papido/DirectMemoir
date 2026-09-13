@@ -105,6 +105,23 @@ export async function uploadFrameImage(
 }
 
 /**
+ * Checks whether a given URL is an extracted scene video frame screenshot
+ */
+export function isFrameScreenshot(url: string | null | undefined): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const u = url.trim();
+  if (!u.startsWith('http://') && !u.startsWith('https://') && !u.startsWith('file://')) return false;
+  return (
+    u.includes('last_frame') ||
+    u.includes('frames/') ||
+    u.includes('thumbnail') ||
+    u.includes('frame_') ||
+    u.includes('extracted') ||
+    u.includes('scene_frame')
+  );
+}
+
+/**
  * Extracts screenshot of the last second (~9.5s timestamp) of a 10s video clip
  * and uploads it to Supabase storage to replace lead character photo input
  * for visual reference continuity into subsequent scenes.
@@ -116,8 +133,8 @@ export async function extractLastFrameFromVideo(
 ): Promise<string | null> {
   if (!videoUrl) return null;
 
-  // Try extracting from the last second (9500ms down to 5000ms)
-  const timestamps = [9500, 9200, 8800, 8000, 5000];
+  // Prioritize the final second (9500ms - 9000ms) where all characters look directly at the camera
+  const timestamps = [9500, 9200, 9000, 8800, 8500, 8000, 7000, 6000];
   for (const time of timestamps) {
     try {
       const result = await VideoThumbnails.getThumbnailAsync(videoUrl, {
@@ -140,3 +157,4 @@ export async function extractLastFrameFromVideo(
 
   return null;
 }
+

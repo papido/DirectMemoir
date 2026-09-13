@@ -176,88 +176,85 @@ def stitch_master_film(
     supabase: Client = create_client(supabase_url, service_role_key)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        # 1. Download video clips
+        # 1. Download all 10-second video clips
         local_video_paths = []
+        normalized_video_paths = []
         concat_list_file = os.path.join(tmp_dir, "concat_list.txt")
 
-        with open(concat_list_file, "w") as list_f:
-            for idx, url in enumerate(video_clip_urls):
-                clip_path = os.path.join(tmp_dir, f"clip_{idx}.mp4")
-                r = requests.get(url, stream=True)
-                r.raise_for_status()
-                with open(clip_path, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        f.write(chunk)
-        # 2. Trim transition buffers (-0.8s from previous scene, +0.8s from next scene)
-        # Intermediate scenes have the 9.5s camera look trimmed off the end;
-        # Subsequent scenes (Scene 2+) have the initial 0.8s transition trimmed off the beginning.
-        # This guarantees viewers only see smooth continuous cinematic action.
-        num_clips = len(local_video_paths)
-        trimmed_video_paths = []
+        for idx, url in enumerate(video_clip_urls):
+            clip_path = os.path.join(tmp_dir, f"clip_{idx}.mp4")
+            r = requests.get(url, stream=True)
+            r.raise_for_status()
+            with open(clip_path, "wb") as f:
+                for chunk in r.iter_content(chunk_size=8192):
+                    f.write(chunk)
+            local_video_paths.append(clip_path)
 
-        for idx, clip_p in enumerate(local_video_paths):
-            trimmed_p = os.path.join(tmp_dir, f"trimmed_{idx}.mp4")
-            
-            # Determine trim range based on clip position in the sequence
-            # Scene 1 (idx == 0): Start at 0.0s, cut last 0.8s (duration ~9.2s)
-            # Middle Scenes (0 < idx < num_clips - 1): Skip first 0.8s, cut last 0.8s (duration ~8.4s)
-            # Final Scene (idx == num_clips - 1): Skip first 0.8s, keep until end (duration ~9.2s)
-            if num_clips > 1:
-                if idx == 0:
-                    # Clip 1: Trim off last 0.8s
-                    trim_args = ["-ss", "0.0", "-t", "9.2"]
-                elif idx == num_clips - 1:
-                    # Last Clip: Trim off first 0.8s, play to end
-                    trim_args = ["-ss", "0.8"]
-                else:
-                    # Middle Clip: Trim off first 0.8s and last 0.8s
-                    trim_args = ["-ss", "0.8", "-t", "8.4"]
-            else:
-                trim_args = []
-
-            trim_cmd = [
+            # 2. Normalize each clip to standard H.264, 25 fps, AAC audio (10s each)
+            # This ensures smooth, glitch-free concatenation across all 3 scenes (10s + 10s + 10s = 30s)
+            norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
+            norm_cmd = [
                 "ffmpeg", "-y",
-                *trim_args,
-                "-i", clip_p,
+                "-i", clip_path,
                 "-c:v", "libx264",
-                "-preset", "fast",
+                "-pix_fmt", "yuv420p",
+                "-r", "25",
                 "-c:a", "aac",
-                trimmed_p
+                "-ar", "44100",
+                "-ac", "2",
+                norm_path
             ]
             try:
-                subprocess.run(trim_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                trimmed_video_paths.append(trimmed_p)
-            except Exception as trim_err:
-                print(f"⚠️ Trim warning on clip {idx}, using original: {trim_err}")
-                trimmed_video_paths.append(clip_p)
+                subprocess.run(norm_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                normalized_video_paths.append(norm_path)
+            except Exception as norm_err:
+                print(f"⚠️ Normalization notice on clip {idx}, using original: {norm_err}")
+                normalized_video_paths.append(clip_path)
 
         with open(concat_list_file, "w") as list_f:
-            for p in trimmed_video_paths:
+            for p in normalized_video_paths:
                 list_f.write(f"file '{p}'\n")
 
-        # 3. Download master audio
-        audio_path = os.path.join(tmp_dir, "master_audio.mp3")
-        r_audio = requests.get(master_audio_url, stream=True)
-        r_audio.raise_for_status()
-        with open(audio_path, "wb") as f:
-            for chunk in r_audio.iter_content(chunk_size=8192):
-                f.write(chunk)
+        # 3. Download master audio if provided
+        audio_path = None
+        if master_audio_url and (master_audio_url.startswith("http://") or master_audio_url.startswith("https://")):
+            try:
+                audio_candidate = os.path.join(tmp_dir, "master_audio.mp3")
+                r_audio = requests.get(master_audio_url, stream=True, timeout=15)
+                if r_audio.ok:
+                    with open(audio_candidate, "wb") as f:
+                        for chunk in r_audio.iter_content(chunk_size=8192):
+                            f.write(chunk)
+                    audio_path = audio_candidate
+            except Exception as a_err:
+                print(f"Audio download notice, continuing with video audio: {a_err}")
 
-        # 4. Concatenate trimmed video clips and mux audio with FFmpeg
+        # 4. Concatenate all 3 scenes (10s + 10s + 10s = 30s continuous cut)
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
-        concat_cmd = [
-            "ffmpeg", "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", concat_list_file,
-            "-i", audio_path,
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "320k",
-            "-shortest",
-            final_mp4_path
-        ]
+        if audio_path:
+            concat_cmd = [
+                "ffmpeg", "-y",
+                "-f", "concat",
+                "-safe", "0",
+                "-i", concat_list_file,
+                "-i", audio_path,
+                "-c:v", "libx264",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "320k",
+                final_mp4_path
+            ]
+        else:
+            concat_cmd = [
+                "ffmpeg", "-y",
+                "-f", "concat",
+                "-safe", "0",
+                "-i", concat_list_file,
+                "-c:v", "libx264",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                final_mp4_path
+            ]
         subprocess.run(concat_cmd, check=True)
 
         # 4. Upload to Supabase Storage
@@ -271,12 +268,24 @@ def stitch_master_film(
 
         master_url = supabase.storage.from_("story-media").get_public_url(master_storage_path)
 
-        # Update room with master_video_url and completed status
-        supabase.table("story_rooms").update({
-            "master_video_url": master_url,
-            "final_video_url": master_url,
-            "status": "completed"
-        }).eq("id", room_id).execute()
+        # Update room with master_video_url and completed status if valid UUID
+        import uuid
+        is_uuid = False
+        try:
+            uuid.UUID(str(room_id))
+            is_uuid = True
+        except ValueError:
+            is_uuid = False
+
+        if is_uuid:
+            try:
+                supabase.table("story_rooms").update({
+                    "master_video_url": master_url,
+                    "final_video_url": master_url,
+                    "status": "completed"
+                }).eq("id", room_id).execute()
+            except Exception as update_err:
+                print(f"⚠️ Notice: Could not update story_rooms table: {update_err}")
 
         print(f"🎬 [FFmpeg Stitcher] Master film rendered & uploaded: {master_url}")
         return master_url
@@ -295,20 +304,24 @@ if app is not None:
     @app.function(cpu=2.0, memory=4096, timeout=900)
     @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
-        room_id = data.get("room_id")
-        video_clip_urls = data.get("video_clip_urls", [])
-        master_audio_url = data.get("master_audio_url", "")
-        supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
-        service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+        try:
+            room_id = data.get("room_id")
+            video_clip_urls = data.get("video_clip_urls", [])
+            master_audio_url = data.get("master_audio_url", "")
+            supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
+            service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 
-        if not room_id or not video_clip_urls:
-            return {"error": "Missing room_id or video_clip_urls"}, 400
+            if not room_id or not video_clip_urls:
+                return {"error": "Missing room_id or video_clip_urls", "success": False}
 
-        master_url = stitch_master_film(
-            video_clip_urls,
-            master_audio_url,
-            room_id,
-            supabase_url,
-            service_role_key
-        )
-        return {"success": True, "room_id": room_id, "master_video_url": master_url}
+            master_url = stitch_master_film(
+                video_clip_urls,
+                master_audio_url,
+                room_id,
+                supabase_url,
+                service_role_key
+            )
+            return {"success": True, "room_id": room_id, "master_video_url": master_url}
+        except Exception as e:
+            print(f"🔴 [webhook_stitch_film] Error: {e}")
+            return {"success": False, "error": str(e)}

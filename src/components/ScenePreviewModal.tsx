@@ -1,5 +1,5 @@
 // ScenePreviewModal Component: Plays 10-second scene cut video with optional synchronized audio & prompt script
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -15,6 +15,7 @@ import { THEME } from '../constants/theme';
 
 interface ScenePreviewModalProps {
   videoUrl: string;
+  playlistUrls?: string[];
   shot1VideoUrl?: string | null;
   shot2VideoUrl?: string | null;
   audioUrl?: string | null;
@@ -25,6 +26,7 @@ interface ScenePreviewModalProps {
 
 export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   videoUrl,
+  playlistUrls,
   shot1VideoUrl,
   shot2VideoUrl,
   audioUrl,
@@ -33,25 +35,78 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   onClose,
 }) => {
   const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
-  const activeVideoUrl = videoUrl || shot1VideoUrl || shot2VideoUrl || '';
+  const [currentPlaylistIdx, setCurrentPlaylistIdx] = useState(0);
+  const isTransitioningRef = useRef(false);
+
+  const playlist = Array.isArray(playlistUrls) && playlistUrls.length > 0 ? playlistUrls : [];
+  const hasPlaylist = playlist.length > 1;
+
+  // Always reset playlist index to 0 when modal mounts or playlist changes
+  useEffect(() => {
+    setCurrentPlaylistIdx(0);
+    isTransitioningRef.current = false;
+  }, [videoUrl, playlistUrls]);
+
+  useEffect(() => {
+    isTransitioningRef.current = false;
+  }, [currentPlaylistIdx]);
+
+  const activeVideoUrl = hasPlaylist
+    ? (playlist[currentPlaylistIdx] || playlist[0] || '')
+    : (videoUrl || shot1VideoUrl || shot2VideoUrl || '');
 
   const player = useVideoPlayer(activeVideoUrl, (p) => {
-    p.loop = true;
+    p.loop = !hasPlaylist;
     p.muted = false;
     p.play();
   });
 
+  // Track playback status to automatically advance through scenes in the playlist
   useEffect(() => {
-    if (player && activeVideoUrl) {
+    if (!player || !hasPlaylist) return;
+
+    let checkInterval: any = setInterval(() => {
       try {
-        if (typeof (player as any).replace === 'function') {
-          (player as any).replace(activeVideoUrl);
+        const duration = (player as any).duration || 0;
+        const currentTime = (player as any).currentTime || 0;
+        const isPlaying = (player as any).playing;
+
+        // When nearing end of current 10s clip (>= duration - 0.3s or playback paused at end), advance once
+        if (duration > 0 && currentTime >= duration - 0.3 && !isTransitioningRef.current) {
+          isTransitioningRef.current = true;
+          setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
+        } else if (!isPlaying && currentTime > 0 && duration > 0 && currentTime >= duration - 0.5 && !isTransitioningRef.current) {
+          isTransitioningRef.current = true;
+          setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
         }
-        player.play();
-      } catch (err) {
-        console.warn('Video player play error:', err);
-      }
+      } catch {}
+    }, 200);
+
+    return () => clearInterval(checkInterval);
+  }, [player, hasPlaylist, playlist.length]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    if (player && activeVideoUrl) {
+      const updateSource = async () => {
+        try {
+          if (typeof (player as any).replaceAsync === 'function') {
+            await (player as any).replaceAsync(activeVideoUrl);
+          } else if (typeof (player as any).replace === 'function') {
+            (player as any).replace(activeVideoUrl);
+          }
+          if (!isCancelled) {
+            player.play();
+          }
+        } catch (err) {
+          console.warn('Video player replaceAsync error:', err);
+        }
+      };
+      updateSource();
     }
+    return () => {
+      isCancelled = true;
+    };
   }, [player, activeVideoUrl]);
 
   useEffect(() => {
@@ -113,10 +168,10 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             bounces={false}
           >
             <View style={previewStyles.modalHeader}>
-              <View style={previewStyles.badgePill}>
-                <Play size={12} color="#8B5CF6" fill="#8B5CF6" />
-                <Text style={previewStyles.badgeText}>
-                  10-SECOND SCENE CUT
+              <View style={[previewStyles.badgePill, hasPlaylist && { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
+                <Play size={12} color={hasPlaylist ? '#10B981' : '#8B5CF6'} fill={hasPlaylist ? '#10B981' : '#8B5CF6'} />
+                <Text style={[previewStyles.badgeText, hasPlaylist && { color: '#10B981' }]}>
+                  {hasPlaylist ? `MASTER CUT • PLAYING SCENE ${currentPlaylistIdx + 1}/${playlist.length}` : '10-SECOND SCENE CUT'}
                 </Text>
               </View>
               <TouchableOpacity
@@ -139,6 +194,38 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 nativeControls={true}
               />
             </View>
+
+            {/* Interactive Scene Navigation Strip for Multi-Scene Master Cut */}
+            {hasPlaylist && (
+              <View style={previewStyles.playlistBar}>
+                {playlist.map((_, pIdx) => {
+                  const isActive = pIdx === currentPlaylistIdx;
+                  return (
+                    <TouchableOpacity
+                      key={pIdx}
+                      style={[
+                        previewStyles.playlistSceneBtn,
+                        isActive && previewStyles.playlistSceneBtnActive,
+                      ]}
+                      onPress={() => {
+                        isTransitioningRef.current = false;
+                        setCurrentPlaylistIdx(pIdx);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          previewStyles.playlistSceneBtnText,
+                          isActive && previewStyles.playlistSceneBtnTextActive,
+                        ]}
+                      >
+                        {`Scene ${pIdx + 1} (${pIdx * 10}s-${(pIdx + 1) * 10}s)`}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
 
             {/* Prompt / Screenplay Section Below Video */}
             {hasPrompt && (
@@ -245,6 +332,36 @@ const previewStyles = StyleSheet.create({
     color: THEME.colors.text,
     fontSize: 12.5,
     lineHeight: 18.5,
+  },
+  playlistBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginBottom: 12,
+  },
+  playlistSceneBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderRadius: THEME.radius.sm,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+  },
+  playlistSceneBtnActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    borderColor: '#10B981',
+  },
+  playlistSceneBtnText: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  playlistSceneBtnTextActive: {
+    color: '#10B981',
+    fontWeight: '800',
   },
 });
 

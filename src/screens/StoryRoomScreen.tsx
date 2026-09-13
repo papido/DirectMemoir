@@ -56,7 +56,7 @@ import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio } from '../services/supabase';
-import { extractLastFrameFromVideo } from '../services/videoFrame';
+import { extractLastFrameFromVideo, isFrameScreenshot } from '../services/videoFrame';
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
@@ -83,11 +83,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     room.genre || '80s Synthwave'
   );
 
-  const [charA, setCharA] = useState<string | null>(
-    (room.character_a_url && room.character_a_url.trim()) ||
-    (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
-    null
-  );
+  const rawInitA = room.original_character_a_url ||
+    (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
+    (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
+    null;
+  const [charA, setCharA] = useState<string | null>(rawInitA);
   const [charB, setCharB] = useState<string | null>(
     (room.character_b_url && room.character_b_url.trim()) ||
     (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
@@ -120,8 +120,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         const stored = await AsyncStorage.getItem(movieCharKey);
         if (stored && isMounted) {
           const parsed = JSON.parse(stored);
-          if (parsed.character_a_url !== undefined && parsed.character_a_url !== null) {
-            setCharA(parsed.character_a_url);
+          const resolvedA = parsed.original_character_a_url ||
+            (!isFrameScreenshot(parsed.character_a_url) ? parsed.character_a_url : null);
+          if (resolvedA) {
+            setCharA(resolvedA);
             loadedFromStorage = true;
           }
           if (parsed.character_b_url !== undefined && parsed.character_b_url !== null) {
@@ -155,11 +157,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
           if (targetMovie) {
             if (!loadedFromStorage) {
-              if (targetMovie.character_a_url) setCharA(targetMovie.character_a_url);
+              const targetA = targetMovie.original_character_a_url ||
+                (!isFrameScreenshot(targetMovie.character_a_url) ? targetMovie.character_a_url : null);
+              if (targetA) setCharA(targetA);
               if (targetMovie.character_b_url) setCharB(targetMovie.character_b_url);
               if (targetMovie.character_a_desc) setDescA(targetMovie.character_a_desc);
               if (targetMovie.character_b_desc) setDescB(targetMovie.character_b_desc);
-              if (targetMovie.character_a_url || targetMovie.character_b_url) {
+              if (targetA || targetMovie.character_b_url) {
                 loadedFromStorage = true;
               }
             }
@@ -204,10 +208,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       }
 
       if (isMounted && !loadedFromStorage) {
-        const validA =
-          (room.character_a_url && room.character_a_url.trim()) ||
-          (room.reference_images && room.reference_images[0] && room.reference_images[0].trim()) ||
-          null;
+        const rawA = room.original_character_a_url ||
+          (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
+          (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null);
+        const validA = (rawA && rawA.trim()) || null;
         const validB =
           (room.character_b_url && room.character_b_url.trim()) ||
           (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
@@ -223,7 +227,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [room.id, activeMovieId, room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images]);
+  }, [room.id, activeMovieId, room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images, room.original_character_a_url]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
   const [shot1Subject, setShot1Subject] = useState('');
@@ -258,21 +262,21 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const handleFillHint = () => {
     if (currentTurnIndex === 1) {
       // Scene 1: The Hook (Standoff)
-      setShot1Subject("Leo and Mia standing at the breakroom, spotting a single glazed doughnut in an open pink pastry box across the room, with chairs and tables between them.");
+      setShot1Subject("Leo and Mia standing at the breakroom, spotting a single glazed doughnut in an open pink pastry box on a counter at the central kitchen island in front of them but quite far away.");
       setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
       setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
       setShot1Dialogue('Leo whispers: "There can only be one."');
       setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
     } else if (currentTurnIndex === 2) {
       // Scene 2: The Action / Struggle (The Race)
-      setShot1Subject("Leo and Mia sprinting across the sleek modern office breakroom toward the central kitchen island.");
+      setShot1Subject("Leo and Mia sprinting forward across the sleek modern office breakroom toward the central kitchen island.");
       setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
-      setShot1Action("Both lunge forward simultaneously, sliding their hands across the countertop until their fingers hit opposite sides of the box at the exact same split second.");
+      setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
       setShot1Dialogue('Mia smirks: "Not on my watch, Leo!"');
       setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
     } else {
       // Scene 3: The Payoff / Resolution (Peace & Sharing)
-      setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with the open pastry box.");
+      setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.");
       setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows.");
       setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia. Mia clinks her half against his like a toast, and they both bite happily.");
       setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
@@ -282,61 +286,67 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const isMusicVideo = currentProjectType === 'music_video';
   const maxTurns = (isMusicVideo || room.duration_mode === '2m') ? 12 : 3;
-  const currentTurnIndex = room.target_scene_index && room.target_scene_index >= 1
+
+  // Preserve targeted scene index in state so realtime room sync never reverts index back to 1
+  const initialTargetIndex = room.target_scene_index && room.target_scene_index >= 1
     ? room.target_scene_index
-    : (turns.length + 1); // 1 to maxTurns
+    : Math.max(1, turns.length + 1);
+  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(initialTargetIndex);
+
+  React.useEffect(() => {
+    if (room.target_scene_index && room.target_scene_index >= 1) {
+      setActiveSceneIndex(room.target_scene_index);
+    }
+  }, [room.target_scene_index]);
+
+  const currentTurnIndex = activeSceneIndex;
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
 
   // Visual Continuity: Chained last second frame from prior scene
   const prevSceneIndex = currentTurnIndex - 1;
   const prevSceneTurn = currentTurnIndex > 1 ? turns.find((t) => t.turn_index === prevSceneIndex) : null;
+  const prevSceneVideoUrl = prevSceneTurn?.clip_video_url ||
+    (Array.isArray(room.block_video_urls) ? room.block_video_urls[prevSceneIndex - 1] : null) ||
+    null;
 
-  // Sticky cache for chained frame so it never disappears once found or passed from CrewScreen
-  const initialChained = currentTurnIndex > 1
-    ? (prevSceneTurn?.last_frame_url ||
-       (room.character_a_url && room.character_a_url.trim()) ||
-       (prevSceneIndex === 1 ? room.last_frame_url : null) ||
-       null)
-    : null;
-  const [cachedChainedFrame, setCachedChainedFrame] = useState<string | null>(initialChained);
+  // Per-scene cache map for chained frame screenshots keyed strictly by previous scene index: { [prevSceneIndex]: url }
+  const [cachedChainedFrames, setCachedChainedFrames] = useState<Record<number, string>>({});
 
-  React.useEffect(() => {
-    if (currentTurnIndex > 1) {
-      const candidate = prevSceneTurn?.last_frame_url ||
-        (room.character_a_url && room.character_a_url.trim()) ||
-        (prevSceneIndex === 1 ? room.last_frame_url : null) ||
-        null;
-      if (candidate && candidate !== cachedChainedFrame) {
-        setCachedChainedFrame(candidate);
-      }
-    }
-  }, [currentTurnIndex, prevSceneTurn?.last_frame_url, room.character_a_url, room.last_frame_url, prevSceneIndex]);
-
+  // Chained previous frame is STRICTLY null for Scene 1!
+  // For Scene 2+, it strictly resolves from Scene (currentTurnIndex - 1)'s extracted frame
   const chainedPrevFrame = currentTurnIndex > 1
-    ? (cachedChainedFrame ||
-       prevSceneTurn?.last_frame_url ||
-       (room.character_a_url && room.character_a_url.trim()) ||
-       (prevSceneIndex === 1 ? room.last_frame_url : null) ||
-       null)
+    ? (
+        cachedChainedFrames[prevSceneIndex] ||
+        (prevSceneTurn?.last_frame_url && isFrameScreenshot(prevSceneTurn.last_frame_url) ? prevSceneTurn.last_frame_url : null) ||
+        null
+      )
     : null;
+
   const [isCapturingPrevFrame, setIsCapturingPrevFrame] = useState(false);
   const [previewFrameModalVisible, setPreviewFrameModalVisible] = useState(false);
 
   // Auto-extract last-second screenshot (~9.5s) from previous scene if not yet captured
   React.useEffect(() => {
-    if (currentTurnIndex > 1 && !chainedPrevFrame && prevSceneTurn?.clip_video_url && !isCapturingPrevFrame) {
+    if (currentTurnIndex > 1 && !chainedPrevFrame && prevSceneVideoUrl && !isCapturingPrevFrame) {
       let isCancelled = false;
       const captureFrame = async () => {
         setIsCapturingPrevFrame(true);
         try {
-          console.log(`📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex}...`);
-          const frameUrl = await extractLastFrameFromVideo(prevSceneTurn.clip_video_url!, room.id, prevSceneIndex);
+          console.log(`📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex} from video:`, prevSceneVideoUrl);
+          const frameUrl = await extractLastFrameFromVideo(prevSceneVideoUrl, room.id, prevSceneIndex);
           if (frameUrl && !isCancelled) {
             console.log(`📸 [StoryRoomScreen] Captured last frame for Scene ${prevSceneIndex}:`, frameUrl);
-            setCachedChainedFrame(frameUrl);
+            setCachedChainedFrames((prev) => ({ ...prev, [prevSceneIndex]: frameUrl }));
             useRoomStore.setState((state) => ({
               turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
             }));
+            if (room.id && !room.id.startsWith('room_')) {
+              await supabase
+                .from('story_turns')
+                .update({ last_frame_url: frameUrl })
+                .eq('room_id', room.id)
+                .eq('turn_index', prevSceneIndex);
+            }
           }
         } catch (err) {
           console.warn('[StoryRoomScreen] Auto-capture frame error:', err);
@@ -349,20 +359,29 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         isCancelled = true;
       };
     }
-  }, [currentTurnIndex, chainedPrevFrame, prevSceneTurn?.clip_video_url, room.id, prevSceneIndex]);
+  }, [currentTurnIndex, chainedPrevFrame, prevSceneVideoUrl, room.id, prevSceneIndex]);
 
   const handleRecapturePrevFrame = async () => {
-    if (!prevSceneTurn?.clip_video_url) {
+    if (!prevSceneVideoUrl) {
       Alert.alert('No Video', `Scene ${prevSceneIndex} video clip not available to capture.`);
       return;
     }
     setIsCapturingPrevFrame(true);
     try {
-      const frameUrl = await extractLastFrameFromVideo(prevSceneTurn.clip_video_url, room.id, prevSceneIndex);
+      console.log(`📸 [handleRecapturePrevFrame] Re-capturing last second frame for Scene ${prevSceneIndex} from video:`, prevSceneVideoUrl);
+      const frameUrl = await extractLastFrameFromVideo(prevSceneVideoUrl, room.id, prevSceneIndex);
       if (frameUrl) {
+        setCachedChainedFrames((prev) => ({ ...prev, [prevSceneIndex]: frameUrl }));
         useRoomStore.setState((state) => ({
           turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
         }));
+        if (room.id && !room.id.startsWith('room_')) {
+          await supabase
+            .from('story_turns')
+            .update({ last_frame_url: frameUrl })
+            .eq('room_id', room.id)
+            .eq('turn_index', prevSceneIndex);
+        }
         Alert.alert('Frame Captured', `Screenshot of Scene ${prevSceneIndex}'s last second captured and set as reference photo!`);
       }
     } catch (e: any) {
@@ -564,7 +583,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 Subject: ${sSubject}
 Camera: ${sCamera}
 Action: ${sAction}
-${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}`.trim();
+${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}In the final second, all characters stop moving, freeze in place, and look straight into the camera.`.trim();
   };
 
   const handleSubmit = async () => {
@@ -592,7 +611,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       };
     } else {
       if (!sceneText.trim()) return;
-      finalPrompt = expandCharacterShorthand(sceneText.trim());
+      let text = expandCharacterShorthand(sceneText.trim());
+      if (!text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
+        text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera.`;
+      }
+      finalPrompt = text;
     }
 
     let finalCharA = charA;
@@ -619,18 +642,27 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     // For Scene 2 and Scene 3: Screenshot of the last second of the prior scene REPLACES the lead character photo input!
     const effectiveCharA = (currentTurnIndex > 1 && chainedPrevFrame)
       ? chainedPrevFrame
-      : (finalCharA || room.character_a_url || storeRoom?.character_a_url || null);
+      : (finalCharA || room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) || storeRoom?.character_a_url || null);
     const effectiveCharB = finalCharB || room.character_b_url || storeRoom?.character_b_url || null;
     const effectiveDescA = descA !== undefined ? descA : (room.character_a_desc || storeRoom?.character_a_desc || '');
     const effectiveDescB = descB !== undefined ? descB : (room.character_b_desc || storeRoom?.character_b_desc || '');
     const effectiveRefs = [effectiveCharA, effectiveCharB].filter(Boolean) as string[];
 
-    // Save characters to persistent movie storage
+    // Save characters to persistent movie storage WITHOUT destroying original lead character photo
     try {
+      const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+      const existingRaw = await AsyncStorage.getItem(movieCharKey);
+      const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
+      const originalA = currentTurnIndex === 1
+        ? (finalCharA || existingChars.original_character_a_url || room.original_character_a_url)
+        : (existingChars.original_character_a_url || room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null));
+
       await AsyncStorage.setItem(
-        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+        movieCharKey,
         JSON.stringify({
-          character_a_url: effectiveCharA,
+          ...existingChars,
+          original_character_a_url: originalA,
+          character_a_url: currentTurnIndex === 1 ? finalCharA : (originalA || existingChars.character_a_url),
           character_b_url: effectiveCharB,
           character_a_desc: effectiveDescA,
           character_b_desc: effectiveDescB,
@@ -644,6 +676,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       ...room,
       movie_id: activeMovieId,
       target_scene_index: currentTurnIndex,
+      original_character_a_url: currentTurnIndex === 1 ? finalCharA : (room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null)),
       character_a_url: effectiveCharA,
       character_b_url: effectiveCharB,
       character_a_desc: effectiveDescA,
@@ -848,6 +881,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       }
 
       const movieCharData = {
+        ...(slot === 'A' ? { original_character_a_url: updatedCharA } : {}),
         character_a_url: updatedCharA,
         character_b_url: updatedCharB,
         character_a_desc: updatedDescA,
@@ -879,6 +913,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       // 3. Update active room for edge functions & video generation
       await updateRoom(room.id, {
+        ...(slot === 'A' ? { original_character_a_url: updatedCharA } : {}),
         character_a_desc: updatedDescA,
         character_a_url: updatedCharA,
         character_b_desc: updatedDescB,
@@ -974,7 +1009,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   : 'Visual Character Reference (Optional)'}
               </Text>
             </View>
-            {currentTurnIndex > 1 && prevSceneTurn?.clip_video_url ? (
+            {currentTurnIndex > 1 && prevSceneVideoUrl ? (
               <TouchableOpacity
                 style={styles.recaptureFrameBtn}
                 onPress={handleRecapturePrevFrame}
@@ -1003,7 +1038,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               onPress={() => {
                 if (chainedPrevFrame) {
                   setPreviewFrameModalVisible(true);
-                } else if (prevSceneTurn?.clip_video_url) {
+                } else if (prevSceneVideoUrl) {
                   handleRecapturePrevFrame();
                 }
               }}
@@ -1054,12 +1089,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   </View>
                   <View style={styles.emptyLeadCharTextCol}>
                     <Text style={[styles.emptyLeadCharTitle, { color: '#06B6D4' }]}>
-                      {prevSceneTurn?.clip_video_url
+                      {prevSceneVideoUrl
                         ? `Capture Scene ${prevSceneIndex} Final Frame`
                         : `Waiting for Scene ${prevSceneIndex} Video`}
                     </Text>
                     <Text style={styles.emptyLeadCharSub}>
-                      {prevSceneTurn?.clip_video_url
+                      {prevSceneVideoUrl
                         ? `Tap to extract screenshot of Scene ${prevSceneIndex}'s last second as reference photo`
                         : `Generate Scene ${prevSceneIndex} first to chain its last second frame into Scene ${currentTurnIndex}`}
                     </Text>

@@ -28,6 +28,9 @@ interface TurnData {
   shot_2_sound?: string;
   shot_2_audio_url?: string;
   shot_2_video_url?: string;
+  clip_video_url?: string;
+  last_frame_url?: string;
+  reference_image_urls?: string[];
 }
 
 Deno.serve(async (req: Request) => {
@@ -52,6 +55,7 @@ Deno.serve(async (req: Request) => {
       forceMock = false,
       room: bodyRoom,
       turns: bodyTurns,
+      isFinal = false,
     } = body;
 
     if (!roomId) {
@@ -135,6 +139,96 @@ Deno.serve(async (req: Request) => {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    // =========================================================================
+    // FAST PATH: Explicit Master Stitch Request (isFinal === true)
+    // Avoids re-generating any video scene! Directly concatenates existing clips.
+    // =========================================================================
+    if (isFinal === true) {
+      console.log(`🎬 [orchestrate-media] Final Stitch Request for room ${roomId}...`);
+
+      // Collect all video clips in sequential scene order (Scene 1, Scene 2, Scene 3)
+      const sortedTurns = [...allTurns].sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+      let allClipUrls: string[] = sortedTurns
+        .map((t) => t.clip_video_url)
+        .filter(Boolean) as string[];
+
+      // Also check room.block_video_urls if turns had missing entries
+      const roomBlocks = Array.isArray(room.block_video_urls) ? room.block_video_urls : [];
+      for (let bi = 0; bi < totalScenes; bi++) {
+        if (!allClipUrls[bi] && roomBlocks[bi]) {
+          allClipUrls[bi] = roomBlocks[bi];
+        }
+      }
+      allClipUrls = allClipUrls.filter(Boolean);
+
+      let finalSongUrl = room.final_song_url || "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
+      let masterVideoUrl = "master_stitched_playlist";
+      let stitchedSuccess = false;
+
+      // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
+      if (modalFfmpegWebhook && allClipUrls.length > 0) {
+        try {
+          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook}`);
+          const modalRes = await fetch(modalFfmpegWebhook, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              room_id: roomId,
+              video_clip_urls: allClipUrls,
+              master_audio_url: finalSongUrl,
+              supabase_url: supabaseUrl,
+              service_role_key: supabaseServiceKey,
+            }),
+          });
+
+          if (modalRes.ok) {
+            const modalData = await modalRes.json();
+            const stitchedUrl = modalData.master_video_url || modalData.output_url;
+            if (stitchedUrl && !allClipUrls.includes(stitchedUrl)) {
+              masterVideoUrl = stitchedUrl;
+              stitchedSuccess = true;
+              console.log(`✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`);
+            }
+          } else {
+            console.warn(`Modal stitch worker returned HTTP ${modalRes.status}:`, await modalRes.text());
+          }
+        } catch (modalErr) {
+          console.warn("Modal FFmpeg worker error, using playlist fallback:", modalErr);
+        }
+      }
+
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
+      if (isUuid && isPrimaryRoomMovie) {
+        try {
+          await supabase
+            .from("story_rooms")
+            .update({
+              status: "completed",
+              final_video_url: masterVideoUrl,
+              master_video_url: masterVideoUrl,
+              video_expires_at: expiresAt,
+              video_expired: false,
+            })
+            .eq("id", roomId);
+        } catch (e) {
+          console.warn("[orchestrate-media] Completed status update warning:", e);
+        }
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          isFinal: true,
+          masterVideoUrl,
+          allClipUrls,
+          status: "completed",
+          message: stitchedSuccess ? "Master film rendered via Modal FFmpeg" : "Master film playlist ready (10s + 10s + 10s)",
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     // Determine target turns to process:
@@ -530,7 +624,10 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
       console.log(`[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}`);
 
-      if (falKey && !forceMock) {
+      if (isFinal && currentBlockTurns[i]?.clip_video_url) {
+        clipUrl = currentBlockTurns[i].clip_video_url!;
+        console.log(`🎬 [Scene ${overallSceneIdx}] Final stitch mode: reusing existing clip: ${clipUrl}`);
+      } else if (falKey && !forceMock) {
         if (isNormalScene) {
           // =========================================================================
           // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
@@ -552,18 +649,17 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
           let sceneStartingImage: string | null = null;
           let charAnchor = "";
 
-          // CHAINED LAST FRAME LOGIC:
-          // For Scene 2 and Scene 3: The screenshot of the last second of the previous scene
-          // REPLACES the lead character photo input to ensure seamless frame-to-frame continuity!
-          if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
-            sceneStartingImage = previousLastFrameUrl;
-            charAnchor = `The starting reference image is the exact final frame screenshot from the last second of Scene ${overallSceneIdx - 1}. Seamlessly continue the scene from this exact frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
-            console.log(`🎬 [Scene ${overallSceneIdx}] Chained previous Scene ${overallSceneIdx - 1} final frame REPLACING lead character photo input: ${previousLastFrameUrl}`);
-          } else if (isRealPhotoUrl(characterA)) {
-            // Scene 1 uses the original uploaded lead character photo
+          // Character and visual continuity anchor:
+          // Use characterA (the user-uploaded lead character photo) as the primary visual reference across all scenes.
+          // This guarantees consistent character facial features, skin tone, and styling without risks of black or corrupt intermediate frames.
+          if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
             charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
             console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
+          } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+            sceneStartingImage = previousLastFrameUrl;
+            charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
+            console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
           } else if (isRealPhotoUrl(authorAvatar)) {
             sceneStartingImage = authorAvatar;
           }
@@ -574,25 +670,14 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
           const sceneDialogue = t.shot_1_dialogue || "";
           const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
-          // Hidden continuity anchor:
-          // For Scene 1 & 2: In the final second (00:09 - 00:10), characters briefly face the camera, giving the automatic frame extractor a clear, high-fidelity portrait for the next scene's reference.
-          // For Scene 2 & 3: In the first second (00:00 - 00:01), characters smoothly transition from the starting frame into the directed action.
-          // Note: In post-processing final cut, the transition buffer (-0.8s from previous scene, +0.8s from next scene) is trimmed so the viewer only sees smooth continuous action.
-          let hiddenTransitionDirective = "";
-          if (overallSceneIdx < 3) {
-            hiddenTransitionDirective += " In the final second (00:09 to 00:10), the characters briefly pause their movement and turn their faces directly toward the camera angle with clear front-facing lighting.";
-          }
-          if (overallSceneIdx > 1) {
-            hiddenTransitionDirective += " Starting at 00:00 from the reference frame, immediately and naturally transition into the scene action without hesitation.";
-          }
+          const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
-          const scenePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""}${hiddenTransitionDirective} Standalone 10-second continuous cinematic scene cut.`.trim();
+          const scenePrompt = (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera"))
+            ? `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera.`
+            : basePrompt;
 
           console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
           console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
-          if (hiddenTransitionDirective) {
-            console.log(`- Hidden Transition Directive: ${hiddenTransitionDirective.trim()}`);
-          }
 
           clipUrl = await renderFalMinimaxClip({
             prompt: scenePrompt,
@@ -735,7 +820,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     updatedBlockUrls[targetTurnNumber - 1] = storedVideoUrl;
 
     const finalLastFrameUrl = lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
-    const isFinalCompletion = isMusicVideo ? targetTurnNumber >= 12 : targetTurnNumber >= 3;
+    const isFinalCompletion = isFinal === true;
 
     let masterVideoUrl = storedVideoUrl;
 
@@ -763,18 +848,20 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         }
       }
 
-      if (allClipUrls.length === 0 && Array.isArray(bodyTurns)) {
-        allClipUrls = bodyTurns
-          .map((t: any) => t.clip_video_url)
-          .filter(Boolean);
+      if (Array.isArray(bodyTurns) && bodyTurns.length > 0) {
+        const sortedTurns = [...bodyTurns].sort((a: any, b: any) => (a.turn_index || 0) - (b.turn_index || 0));
+        const bodyClips = sortedTurns.map((t: any) => t.clip_video_url).filter(Boolean);
+        if (bodyClips.length >= allClipUrls.length) {
+          allClipUrls = bodyClips;
+        }
       }
 
       // Ensure current clip is included if latest turn wasn't in refreshedTurns yet
-      if (allClipUrls.length === 0 || allClipUrls[allClipUrls.length - 1] !== storedVideoUrl) {
+      if (storedVideoUrl && !allClipUrls.includes(storedVideoUrl)) {
         allClipUrls.push(storedVideoUrl);
       }
 
-      console.log(`🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher...`);
+      console.log(`🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher:`, allClipUrls);
 
       // 2. Delegate to Modal FFmpeg Worker if configured
       let stitchedSuccess = false;
@@ -809,29 +896,9 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         }
       }
 
-      // 3. Fallback: upload primary clip as master copy if Modal worker was not available
+      // 3. Fallback: use master_stitched_playlist if Modal worker was not available or failed
       if (!stitchedSuccess) {
-        try {
-          const masterRes = await fetch(storedVideoUrl);
-          const masterBuffer = await masterRes.arrayBuffer();
-          const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
-
-          const { error: masterUploadErr } = await supabase.storage
-            .from("story-media")
-            .upload(masterStoragePath, masterBuffer, {
-              contentType: "video/mp4",
-              upsert: true,
-            });
-
-          if (!masterUploadErr) {
-            const { data: { publicUrl: mUrl } } = supabase.storage
-              .from("story-media")
-              .getPublicUrl(masterStoragePath);
-            masterVideoUrl = mUrl;
-          }
-        } catch (mErr) {
-          console.warn("Master stitching storage warning:", mErr);
-        }
+        masterVideoUrl = "master_stitched_playlist";
       }
 
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();

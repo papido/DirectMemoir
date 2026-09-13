@@ -87,6 +87,7 @@ export interface StoryRoom {
   master_video_url?: string | null;
   reference_images?: string[]; // 1 to 2 uploaded reference / character images
   character_a_url?: string | null;
+  original_character_a_url?: string | null;
   character_b_url?: string | null;
   character_a_desc?: string | null;
   character_b_desc?: string | null;
@@ -116,6 +117,7 @@ export interface ShortMovieItem {
   master_video_url?: string | null;
   turns?: any[];
   character_a_url?: string | null;
+  original_character_a_url?: string | null;
   character_b_url?: string | null;
   character_a_desc?: string | null;
   character_b_desc?: string | null;

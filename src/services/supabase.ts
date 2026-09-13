@@ -146,11 +146,12 @@ export async function invokeOrchestrateMedia(
   forceMock = false,
   turnIndex?: number,
   room?: any,
-  turns?: any[]
+  turns?: any[],
+  isFinal = false
 ) {
   try {
     const { data, error } = await supabase.functions.invoke('orchestrate-media', {
-      body: { roomId, blockIndex, forceMock, turnIndex, room, turns },
+      body: { roomId, blockIndex, forceMock, turnIndex, room, turns, isFinal },
     });
 
     if (error) {
