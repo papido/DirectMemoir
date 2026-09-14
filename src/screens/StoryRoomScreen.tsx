@@ -271,14 +271,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const handleFillHint = () => {
     if (currentTurnIndex === 1) {
       // Scene 1: The Hook (Standoff)
-      setShot1Subject("Leo and Mia standing at the breakroom, looking behind them and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
+      setShot1Subject("Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
       setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
       setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
       setShot1Dialogue('Leo whispers: "There can only be one."');
       setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
     } else if (currentTurnIndex === 2) {
       // Scene 2: The Action / Struggle (The Race)
-      setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, behind them across the sleek modern office breakroom.");
+      setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.");
       setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
       setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
       setShot1Dialogue('Mia smirks: "Not on my watch, Leo!"');
@@ -286,8 +286,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     } else {
       // Scene 3: The Payoff / Resolution (Peace & Sharing)
       setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.");
-      setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows.");
-      setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia. Mia clinks her half against his like a toast, and they both bite happily.");
+      setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows, 35mm lens.");
+      setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia.");
       setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
       setShot1Sound("Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.");
     }
@@ -587,12 +587,16 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
     const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
     const sSound = expandCharacterShorthand(shot1Sound.trim());
+    const isFinalScene = currentTurnIndex >= 3;
+    const finalEnding = isFinalScene
+      ? ''
+      : 'In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.';
 
     return `[10-Second Cinematic Scene Directing]
 Subject: ${sSubject}
 Camera: ${sCamera}
 Action: ${sAction}
-${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`.trim();
+${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}${finalEnding}`.trim();
   };
 
   const handleSubmit = async () => {
@@ -621,7 +625,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     } else {
       if (!sceneText.trim()) return;
       let text = expandCharacterShorthand(sceneText.trim());
-      if (!text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
+      const isFinalScene = currentTurnIndex >= 3;
+      if (!isFinalScene && !text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
         text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
       }
       finalPrompt = text;

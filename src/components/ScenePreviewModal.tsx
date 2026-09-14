@@ -71,8 +71,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
         const currentTime = (player as any).currentTime || 0;
         const isPlaying = (player as any).playing;
 
-        // Cut at 8.5s exact (0.5s earlier to transition cleanly before freeze-frame and audio bleed)
-        const cutTime = duration > 0 ? Math.min(8.5, duration - 0.2) : 8.5;
+        // Match exact stitch trim windows: Scene 1 cuts at 9.0s, Scene 2 cuts at 8.0s, Scene 3 cuts at 10.0s
+        const maxSceneCut = currentPlaylistIdx === 0 ? 9.0 : currentPlaylistIdx === 1 ? 8.0 : 10.0;
+        const cutTime = duration > 0 ? Math.min(maxSceneCut, duration - 0.2) : maxSceneCut;
         if (currentTime >= cutTime && !isTransitioningRef.current) {
           isTransitioningRef.current = true;
           setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
@@ -96,14 +97,11 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
           } else if (typeof (player as any).replace === 'function') {
             (player as any).replace(activeVideoUrl);
           }
-          // Scene 2 & 3 start at 1.5s in the final stitch cut
-          if (currentPlaylistIdx > 0 && typeof (player as any).seekBy === 'function') {
+          // Scene 1: 0 - 9.0s, Scene 2: 1.8s - 8.0s, Scene 3: 1.8s - 10s
+          const seekStart = currentPlaylistIdx >= 1 ? 1.8 : 0;
+          if (seekStart > 0) {
             try {
-              (player as any).currentTime = 1.5;
-            } catch {}
-          } else if (currentPlaylistIdx > 0) {
-            try {
-              (player as any).currentTime = 1.5;
+              (player as any).currentTime = seekStart;
             } catch {}
           }
           if (!isCancelled) {

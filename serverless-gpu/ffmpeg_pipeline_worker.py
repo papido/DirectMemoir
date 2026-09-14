@@ -164,7 +164,8 @@ def stitch_master_film(
     master_audio_url: str,
     room_id: str,
     supabase_url: str,
-    service_role_key: str
+    service_role_key: str,
+    movie_id: str = None
 ) -> str:
     """
     Downloads all 10-second video clips and master MP3, stitches them sequentially,
@@ -191,15 +192,15 @@ def stitch_master_film(
             local_video_paths.append(clip_path)
 
             # 2. Normalize and trim each clip according to configured scene cut windows:
-            # - Scene 1 (idx == 0): 0.0s to 7.5s (-t 7.5) -> 7.5s duration
-            # - Scene 2 (idx == 1): 1.5s to 8.5s (-ss 1.5 -to 8.5) -> 7.0s duration
-            # - Scene 3 & above (idx >= 2): 1.5s to 10.0s (-ss 1.5 -to 10.0) -> 8.5s duration
+            # - Scene 1 (idx == 0): 0.0s to 9.0s (-t 9.0) -> 9.0s duration
+            # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
+            # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
             if idx == 0:
                 norm_cmd = [
                     "ffmpeg", "-y",
                     "-i", clip_path,
-                    "-t", "7.5",
+                    "-t", "9.0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-r", "25",
@@ -211,8 +212,8 @@ def stitch_master_film(
             elif idx == 1:
                 norm_cmd = [
                     "ffmpeg", "-y",
-                    "-ss", "1.5",
-                    "-to", "8.5",
+                    "-ss", "1.8",
+                    "-to", "8.0",
                     "-i", clip_path,
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
@@ -225,7 +226,7 @@ def stitch_master_film(
             else:
                 norm_cmd = [
                     "ffmpeg", "-y",
-                    "-ss", "1.5",
+                    "-ss", "1.8",
                     "-to", "10.0",
                     "-i", clip_path,
                     "-c:v", "libx264",
@@ -289,8 +290,10 @@ def stitch_master_film(
             ]
         subprocess.run(concat_cmd, check=True)
 
-        # 4. Upload to Supabase Storage
-        master_storage_path = f"rooms/{room_id}/master_film.mp4"
+        # 4. Upload to Supabase Storage in dedicated movie folder with timestamp to bust cache
+        actual_movie_id = movie_id or room_id
+        timestamp = int(time.time())
+        master_storage_path = f"rooms/{room_id}/movies/{actual_movie_id}/master_film_{timestamp}.mp4"
         with open(final_mp4_path, "rb") as f:
             supabase.storage.from_("story-media").upload(
                 master_storage_path,
@@ -300,7 +303,7 @@ def stitch_master_film(
 
         master_url = supabase.storage.from_("story-media").get_public_url(master_storage_path)
 
-        # Update room with master_video_url and completed status if valid UUID
+        # Update room with master_video_url ONLY if this movie is the primary room movie (movie_id == room_id)
         import uuid
         is_uuid = False
         try:
@@ -309,7 +312,7 @@ def stitch_master_film(
         except ValueError:
             is_uuid = False
 
-        if is_uuid:
+        if is_uuid and (not movie_id or str(movie_id) == str(room_id)):
             try:
                 supabase.table("story_rooms").update({
                     "master_video_url": master_url,
@@ -319,7 +322,7 @@ def stitch_master_film(
             except Exception as update_err:
                 print(f"⚠️ Notice: Could not update story_rooms table: {update_err}")
 
-        print(f"🎬 [FFmpeg Stitcher] Master film rendered & uploaded: {master_url}")
+        print(f"🎬 [FFmpeg Stitcher] Master film rendered & uploaded for movie {actual_movie_id}: {master_url}")
         return master_url
 
 
@@ -330,14 +333,15 @@ if app is not None:
         return slice_audio_segments(input_audio_url, track_id, supabase_url, service_role_key)
 
     @app.function(cpu=2.0, memory=4096, timeout=900)
-    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str):
-        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key)
+    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None):
+        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id)
 
     @app.function(cpu=2.0, memory=4096, timeout=900)
     @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
         try:
             room_id = data.get("room_id")
+            movie_id = data.get("movie_id") or room_id
             video_clip_urls = data.get("video_clip_urls", [])
             master_audio_url = data.get("master_audio_url", "")
             supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
@@ -351,9 +355,10 @@ if app is not None:
                 master_audio_url,
                 room_id,
                 supabase_url,
-                service_role_key
+                service_role_key,
+                movie_id=movie_id
             )
-            return {"success": True, "room_id": room_id, "master_video_url": master_url}
+            return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url}
         except Exception as e:
             print(f"🔴 [webhook_stitch_film] Error: {e}")
             return {"success": False, "error": str(e)}

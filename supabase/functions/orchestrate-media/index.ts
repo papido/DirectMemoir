@@ -43,13 +43,14 @@ Deno.serve(async (req: Request) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const openAiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
     const falKey = Deno.env.get("FAL_KEY") ?? "";
-    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ?? "";
+    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") || "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     const body = await req.json().catch(() => ({}));
     const {
       roomId,
+      movieId: bodyMovieId,
       blockIndex = 1,
       turnIndex,
       forceMock = false,
@@ -57,6 +58,7 @@ Deno.serve(async (req: Request) => {
       turns: bodyTurns,
       isFinal = false,
     } = body;
+    const targetMovieId = bodyMovieId || bodyRoom?.movie_id;
 
     if (!roomId) {
       return new Response(JSON.stringify({ error: "roomId is required" }), {
@@ -176,6 +178,7 @@ Deno.serve(async (req: Request) => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               room_id: roomId,
+              movie_id: targetMovieId || room?.movie_id || roomId,
               video_clip_urls: allClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
@@ -672,9 +675,14 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
           const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
-          const scenePrompt = (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera"))
-            ? `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`
-            : basePrompt;
+          const isFinalScene = overallSceneIdx >= 3;
+          let scenePrompt = basePrompt;
+          if (isFinalScene) {
+            // Scene 3 / Final Scene: let user decide the action completely without forced final-second directives
+            scenePrompt = basePrompt;
+          } else if (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera")) {
+            scenePrompt = `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
+          }
 
           console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
           console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
@@ -865,14 +873,17 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
       // 2. Delegate to Modal FFmpeg Worker if configured
       let stitchedSuccess = false;
+      const targetMovieId = bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
+
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
-          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook}`);
+          console.log(`⚡ Calling Modal FFmpeg worker for movie ${targetMovieId} in room ${roomId} at: ${modalFfmpegWebhook}`);
           const modalRes = await fetch(modalFfmpegWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               room_id: roomId,
+              movie_id: targetMovieId,
               video_clip_urls: allClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
@@ -886,7 +897,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
             if (stitchedUrl) {
               masterVideoUrl = stitchedUrl;
               stitchedSuccess = true;
-              console.log(`✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`);
+              console.log(`✅ Modal FFmpeg stitched successfully for movie ${targetMovieId}: ${masterVideoUrl}`);
             }
           } else {
             console.warn(`Modal stitch worker returned HTTP ${modalRes.status}:`, await modalRes.text());
@@ -903,7 +914,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
 
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
+      const isPrimaryRoomMovie = !targetMovieId || targetMovieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
           await supabase
@@ -978,6 +989,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         shot1VideoUrl: shot1RenderedUrl || undefined,
         shot2VideoUrl: shot2RenderedUrl || undefined,
         masterVideoUrl: isFinalCompletion ? masterVideoUrl : undefined,
+        movieId: targetMovieId,
         allBlockUrls: updatedBlockUrls,
         lastFrameUrl: finalLastFrameUrl,
         falDebug: lastFalDebug,
