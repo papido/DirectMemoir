@@ -673,7 +673,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
           const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
           const scenePrompt = (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera"))
-            ? `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera.`
+            ? `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`
             : basePrompt;
 
           console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);

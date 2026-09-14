@@ -209,14 +209,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         const storeMovieId = storeState.activeRoom?.movie_id || storeState.activeRoom?.id;
 
         list = list.map((movieItem) => {
-          const isStoreForThisMovie =
-            movieItem.id === storeMovieId ||
-            (movieItem.id === selectedRoom.id && (!storeMovieId || storeMovieId === selectedRoom.id));
+          const isStoreForThisMovie = storeMovieId
+            ? movieItem.id === storeMovieId
+            : movieItem.id === selectedRoom.id;
 
           const existingTurns = movieItem.turns || [];
           const movieSavedBlocks = Array.isArray(movieItem.block_video_urls) ? movieItem.block_video_urls : [];
-          const roomSavedBlocks = Array.isArray(selectedRoom.block_video_urls) ? selectedRoom.block_video_urls : [];
-          const b0 = movieSavedBlocks[0] || (movieItem.id === selectedRoom.id ? roomSavedBlocks[0] : null);
+          const roomSavedBlocks = movieItem.id === selectedRoom.id && Array.isArray(selectedRoom.block_video_urls)
+            ? selectedRoom.block_video_urls
+            : [];
+          const b0 = movieSavedBlocks[0] || roomSavedBlocks[0] || null;
 
           const currentBlocks = existingTurns.map((et: any, idx: number) => {
             const rawBlock = movieSavedBlocks[idx] || (movieItem.id === selectedRoom.id ? roomSavedBlocks[idx] : null);
@@ -351,10 +353,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     const baseTurns = Array.isArray(turns) ? turns : [];
     const b0 = movieBlocks[0] || (isSelectedMovieActiveRoom ? roomBlocks[0] : null);
 
-    // Check if the current in-memory turns belong to this movie
+    // Check if the current in-memory store turns belong to this movie
     const isStoreTurnsMatchingCurrentMovie =
       baseTurns.length > 0 &&
-      ((activeRoom?.movie_id || activeRoom?.id) === currentMovie.id || isSelectedMovieActiveRoom);
+      (activeRoom?.movie_id
+        ? activeRoom.movie_id === currentMovie.id
+        : (isSelectedMovieActiveRoom && (activeRoom?.id === currentMovie.id || !activeRoom?.movie_id)));
 
     const map = new Map<number, any>();
     for (const t of movieTurns) {
@@ -398,12 +402,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     );
   };
 
-  // activeFinalVideo is valid ONLY when the final stitched cut is explicitly ready (never fall back to scene 3 clip)
+  // activeFinalVideo is valid ONLY when the final stitched cut is explicitly ready for THIS movie
   const explicitStitchedVideo =
     (!isIndividualClip(currentMovie.master_video_url) && currentMovie.master_video_url) ||
     (!isIndividualClip(currentMovie.final_video_url) && currentMovie.final_video_url) ||
-    (!isIndividualClip(selectedRoom?.master_video_url) && selectedRoom?.master_video_url) ||
-    (!isIndividualClip(selectedRoom?.final_video_url) && selectedRoom?.final_video_url) ||
+    (isSelectedMovieActiveRoom && !isIndividualClip(selectedRoom?.master_video_url) && selectedRoom?.master_video_url) ||
+    (isSelectedMovieActiveRoom && !isIndividualClip(selectedRoom?.final_video_url) && selectedRoom?.final_video_url) ||
     null;
 
   const activeFinalVideo = allScenesCompleted && explicitStitchedVideo ? explicitStitchedVideo : null;
@@ -917,11 +921,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       duration_mode: isMusicVideo ? '2m' : '30s',
       genre: isMusicVideo ? directGenre : (selectedRoom.genre || 'Cinematic'),
       status: 'in_progress', // Start directing right away!
+      original_character_a_url: movieToLaunch.original_character_a_url ?? null,
       character_a_url: movieToLaunch.character_a_url ?? null,
       character_b_url: movieToLaunch.character_b_url ?? null,
       character_a_desc: movieToLaunch.character_a_desc ?? '',
       character_b_desc: movieToLaunch.character_b_desc ?? '',
       reference_images: movieToLaunch.reference_images ?? [],
+      block_video_urls: [],
     };
 
     try {
@@ -931,11 +937,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         genre: updatedRoom.genre,
         status: 'in_progress',
         current_scene_title: sceneTitle,
-        character_a_url: updatedRoom.character_a_url,
-        character_b_url: updatedRoom.character_b_url,
-        character_a_desc: updatedRoom.character_a_desc,
-        character_b_desc: updatedRoom.character_b_desc,
-        reference_images: updatedRoom.reference_images,
+        original_character_a_url: null,
+        character_a_url: null,
+        character_b_url: null,
+        character_a_desc: '',
+        character_b_desc: '',
+        reference_images: [],
+        block_video_urls: [],
       });
     } catch (err) {
       console.warn('Failed to update room mode before directing:', err);
@@ -1002,13 +1010,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
       <ScrollView
         ref={verticalScrollRef}
+        style={styles.verticalScrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        bounces={false}
-        overScrollMode="never"
-        onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
-        onContentSizeChange={(_w, h) => setContentHeight(h)}
-        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight + 15}
+        bounces={true}
+        alwaysBounceVertical={true}
+        scrollEnabled={true}
+        nestedScrollEnabled={true}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Horizontal Crew Rooms Bar */}
         <View style={styles.crewBarSection}>
@@ -1020,6 +1029,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            nestedScrollEnabled={true}
             contentContainerStyle={styles.horizontalRoomsList}
           >
             {/* Horizontal Crew Room Cards (Rendered on the left) */}
@@ -1097,6 +1107,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled={true}
                 contentContainerStyle={styles.membersAvatarRow}
               >
                 {/* Admin Member (Always shown first) */}
@@ -1195,6 +1206,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       ref={shortMoviesScrollRef}
                       horizontal
                       showsHorizontalScrollIndicator={false}
+                      nestedScrollEnabled={true}
                       contentContainerStyle={styles.shortMoviesPickerScroll}
                     >
                       {shortMovies.map((movie, idx) => {
@@ -1247,6 +1259,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   ref={scenesCarouselScrollRef}
                   horizontal
                   showsHorizontalScrollIndicator={false}
+                  nestedScrollEnabled={true}
                   contentContainerStyle={styles.carouselContainer}
                   decelerationRate="fast"
                   snapToInterval={CAROUSEL_CARD_WIDTH + 14}
@@ -1315,16 +1328,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                         return;
                       }
 
-                      // Original Lead Character Photo (strictly user uploaded, never a scene screenshot)
+                      // Original Lead Character Photo strictly for THIS movie (never bleed from Movie 1)
+                      const isPrimaryRoomMovie = currentMovie.id === selectedRoom.id;
                       const targetCharA = currentMovie.original_character_a_url ||
-                        selectedRoom.original_character_a_url ||
                         (!isFrameScreenshot(currentMovie.character_a_url) ? currentMovie.character_a_url : null) ||
-                        (!isFrameScreenshot(selectedRoom.character_a_url) ? selectedRoom.character_a_url : null) ||
-                        (!isFrameScreenshot(activeRoom?.character_a_url) ? activeRoom?.character_a_url : null) ||
+                        (isPrimaryRoomMovie ? (selectedRoom.original_character_a_url || (!isFrameScreenshot(selectedRoom.character_a_url) ? selectedRoom.character_a_url : null)) : null) ||
                         null;
-                      const targetCharB = currentMovie.character_b_url || selectedRoom.character_b_url || activeRoom?.character_b_url || null;
-                      const targetDescA = currentMovie.character_a_desc || selectedRoom.character_a_desc || activeRoom?.character_a_desc || '';
-                      const targetDescB = currentMovie.character_b_desc || selectedRoom.character_b_desc || activeRoom?.character_b_desc || '';
+                      const targetCharB = currentMovie.character_b_url || (isPrimaryRoomMovie ? selectedRoom.character_b_url : null) || null;
+                      const targetDescA = currentMovie.character_a_desc || (isPrimaryRoomMovie ? selectedRoom.character_a_desc : '') || '';
+                      const targetDescB = currentMovie.character_b_desc || (isPrimaryRoomMovie ? selectedRoom.character_b_desc : '') || '';
 
                       // For Scene > 1, chained frame strictly belongs to Scene (sceneNum - 1)
                       const prevTurnIndex = sceneNum - 1;
@@ -1410,11 +1422,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     };
 
                     return (
-                      <TouchableOpacity
+                      <View
                         key={sceneNum}
                         style={styles.carouselSceneCard}
-                        activeOpacity={hasClipVideo ? 0.92 : 1}
-                        onPress={hasClipVideo ? handlePreviewScene : undefined}
                       >
                         {/* Top Header */}
                         <View style={styles.carouselCardHeader}>
@@ -1553,7 +1563,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             <Text style={styles.voiceAttachedTagText}>Actor Voice Attached</Text>
                           </View>
                         )}
-                      </TouchableOpacity>
+                      </View>
                     );
                   })}
 
@@ -1588,22 +1598,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       }
 
                       setPreviewAudioUrl(activeFinalSong || null);
-                      setPreviewTitle(`${currentMovie.title} (Final 30s Master Cut)`);
-                      const sortedTurns = activeTurns.slice().sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
-                      const sceneSummary = sortedTurns.map((t, i) => `Scene ${i + 1}:\n${t.scene_text || 'No script'}`).join('\n\n');
-                      setPreviewPrompt(sceneSummary || `Master cut combining all scenes of ${currentMovie.title}.`);
+                      setPreviewTitle(`${currentMovie.title} (Final 23s Master Cut)`);
+                      setPreviewPrompt(null);
                     };
 
                     return (
-                      <TouchableOpacity
+                      <View
                         style={styles.carouselFinalStitchCard}
-                        activeOpacity={activeFinalVideo ? 0.92 : 1}
-                        onPress={activeFinalVideo ? handlePreviewMasterCut : undefined}
                       >
                         <View style={styles.carouselCardHeader}>
                           <View style={styles.finalStitchBadge}>
                             <Film size={10} color="#10B981" />
-                            <Text style={styles.finalStitchBadgeText}>FINAL STITCH (30s)</Text>
+                            <Text style={styles.finalStitchBadgeText}>FINAL STITCH (23s)</Text>
                           </View>
                           {isStitching ? (
                             <View style={styles.generatingClipBadge}>
@@ -1640,7 +1646,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                           {isStitching
                             ? 'Stitching 3 scenes into master film...'
                             : activeFinalVideo
-                              ? '30s stitched cut ready to watch'
+                              ? '23s seamless cut ready to watch'
                               : allScenesCompleted
                                 ? 'All 3 scenes ready to stitch'
                                 : 'Awaiting all 3 scenes completion'}
@@ -1653,7 +1659,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               {activeFinalVideo ? 'Re-stitching Master Film...' : 'Stitching in Progress...'}
                             </Text>
                             <Text style={styles.stitchPendingSub}>
-                              Combining all 3 scenes with dialogue, music & audio into master 30s cut
+                              Combining all 3 scenes with dialogue, music & audio into master 23s cut
                             </Text>
                           </View>
                         ) : activeFinalVideo ? (
@@ -1678,7 +1684,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               <View style={styles.thumbPlayCircleGreen}>
                                 <Play size={14} color="#FFF" fill="#FFF" />
                               </View>
-                              <Text style={styles.thumbText}>Play Master Cut (30s)</Text>
+                              <Text style={styles.thumbText}>Play Master Cut (23s)</Text>
                             </View>
                           </TouchableOpacity>
                         ) : allScenesCompleted ? (
@@ -1686,7 +1692,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             <Film size={26} color="#10B981" style={{ marginBottom: 4 }} />
                             <Text style={styles.stitchPendingTitle}>All 3 Scenes Ready</Text>
                             <Text style={styles.stitchPendingSub}>
-                              Tap below to stitch your 3 scenes into a 30s master film
+                              Tap below to stitch your 3 scenes into a 23s master film
                             </Text>
                             <TouchableOpacity
                               style={styles.startStitchBtn}
@@ -1694,7 +1700,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               onPress={handleTriggerManualStitch}
                             >
                               <Sparkles size={14} color="#FFF" />
-                              <Text style={styles.startStitchBtnText}>Stitch Final Cut (30s)</Text>
+                              <Text style={styles.startStitchBtnText}>Stitch Final Cut (23s)</Text>
                             </TouchableOpacity>
                           </View>
                         ) : (
@@ -1706,7 +1712,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             </Text>
                           </View>
                         )}
-                      </TouchableOpacity>
+                      </View>
                     );
                   })()}
                 </ScrollView>
@@ -2062,8 +2068,12 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     fontSize: 12,
   },
+  verticalScrollView: {
+    flex: 1,
+  },
   scrollContent: {
-    paddingBottom: 10,
+    paddingBottom: 100,
+    flexGrow: 1,
   },
 
   /* Horizontal Crew Rooms Bar */

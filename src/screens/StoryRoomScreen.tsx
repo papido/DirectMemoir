@@ -83,18 +83,23 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     room.genre || '80s Synthwave'
   );
 
-  const rawInitA = room.original_character_a_url ||
-    (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
-    (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
-    null;
+  const isInitialPrimaryMovie = !room.movie_id || room.movie_id === room.id;
+  const rawInitA = isInitialPrimaryMovie
+    ? (room.original_character_a_url ||
+      (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
+      (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
+      null)
+    : null;
   const [charA, setCharA] = useState<string | null>(rawInitA);
   const [charB, setCharB] = useState<string | null>(
-    (room.character_b_url && room.character_b_url.trim()) ||
-    (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-    null
+    isInitialPrimaryMovie
+      ? ((room.character_b_url && room.character_b_url.trim()) ||
+        (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+        null)
+      : null
   );
-  const [descA, setDescA] = useState<string>(room.character_a_desc || '');
-  const [descB, setDescB] = useState<string>(room.character_b_desc || '');
+  const [descA, setDescA] = useState<string>(isInitialPrimaryMovie ? (room.character_a_desc || '') : '');
+  const [descB, setDescB] = useState<string>(isInitialPrimaryMovie ? (room.character_b_desc || '') : '');
   const [tempDescText, setTempDescText] = useState<string>('');
   const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
   const [isSavingChar, setIsSavingChar] = useState(false);
@@ -208,18 +213,22 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       }
 
       if (isMounted && !loadedFromStorage) {
-        const rawA = room.original_character_a_url ||
-          (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
-          (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null);
+        const isPrimaryRoomMovie = activeMovieId === room.id;
+        const rawA = isPrimaryRoomMovie
+          ? (room.original_character_a_url ||
+            (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
+            (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null))
+          : null;
         const validA = (rawA && rawA.trim()) || null;
-        const validB =
-          (room.character_b_url && room.character_b_url.trim()) ||
-          (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-          null;
-        if (validA) setCharA(validA);
-        if (validB) setCharB(validB);
-        if (room.character_a_desc) setDescA(room.character_a_desc);
-        if (room.character_b_desc) setDescB(room.character_b_desc);
+        const validB = isPrimaryRoomMovie
+          ? ((room.character_b_url && room.character_b_url.trim()) ||
+            (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+            null)
+          : null;
+        setCharA(validA);
+        setCharB(validB);
+        setDescA(isPrimaryRoomMovie && room.character_a_desc ? room.character_a_desc : '');
+        setDescB(isPrimaryRoomMovie && room.character_b_desc ? room.character_b_desc : '');
       }
     };
 
@@ -262,14 +271,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const handleFillHint = () => {
     if (currentTurnIndex === 1) {
       // Scene 1: The Hook (Standoff)
-      setShot1Subject("Leo and Mia standing at the breakroom, spotting a single glazed doughnut in an open pink pastry box on a counter at the central kitchen island in front of them but quite far away.");
+      setShot1Subject("Leo and Mia standing at the breakroom, looking behind them and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
       setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
       setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
       setShot1Dialogue('Leo whispers: "There can only be one."');
       setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
     } else if (currentTurnIndex === 2) {
       // Scene 2: The Action / Struggle (The Race)
-      setShot1Subject("Leo and Mia sprinting forward across the sleek modern office breakroom toward the central kitchen island.");
+      setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, behind them across the sleek modern office breakroom.");
       setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
       setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
       setShot1Dialogue('Mia smirks: "Not on my watch, Leo!"');
@@ -583,7 +592,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 Subject: ${sSubject}
 Camera: ${sCamera}
 Action: ${sAction}
-${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}In the final second, all characters stop moving, freeze in place, and look straight into the camera.`.trim();
+${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`.trim();
   };
 
   const handleSubmit = async () => {
@@ -613,7 +622,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       if (!sceneText.trim()) return;
       let text = expandCharacterShorthand(sceneText.trim());
       if (!text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
-        text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera.`;
+        text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
       }
       finalPrompt = text;
     }

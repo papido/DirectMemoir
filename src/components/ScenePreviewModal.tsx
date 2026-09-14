@@ -71,8 +71,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
         const currentTime = (player as any).currentTime || 0;
         const isPlaying = (player as any).playing;
 
-        // When nearing end of current 10s clip (>= duration - 0.3s or playback paused at end), advance once
-        if (duration > 0 && currentTime >= duration - 0.3 && !isTransitioningRef.current) {
+        // Cut at 8.5s exact (0.5s earlier to transition cleanly before freeze-frame and audio bleed)
+        const cutTime = duration > 0 ? Math.min(8.5, duration - 0.2) : 8.5;
+        if (currentTime >= cutTime && !isTransitioningRef.current) {
           isTransitioningRef.current = true;
           setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
         } else if (!isPlaying && currentTime > 0 && duration > 0 && currentTime >= duration - 0.5 && !isTransitioningRef.current) {
@@ -80,7 +81,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
           setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
         }
       } catch {}
-    }, 200);
+    }, 100);
 
     return () => clearInterval(checkInterval);
   }, [player, hasPlaylist, playlist.length]);
@@ -94,6 +95,16 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             await (player as any).replaceAsync(activeVideoUrl);
           } else if (typeof (player as any).replace === 'function') {
             (player as any).replace(activeVideoUrl);
+          }
+          // Scene 2 & 3 start at 1.5s in the final stitch cut
+          if (currentPlaylistIdx > 0 && typeof (player as any).seekBy === 'function') {
+            try {
+              (player as any).currentTime = 1.5;
+            } catch {}
+          } else if (currentPlaylistIdx > 0) {
+            try {
+              (player as any).currentTime = 1.5;
+            } catch {}
           }
           if (!isCancelled) {
             player.play();

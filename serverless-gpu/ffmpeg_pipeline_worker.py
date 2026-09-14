@@ -190,20 +190,52 @@ def stitch_master_film(
                     f.write(chunk)
             local_video_paths.append(clip_path)
 
-            # 2. Normalize each clip to standard H.264, 25 fps, AAC audio (10s each)
-            # This ensures smooth, glitch-free concatenation across all 3 scenes (10s + 10s + 10s = 30s)
+            # 2. Normalize and trim each clip according to configured scene cut windows:
+            # - Scene 1 (idx == 0): 0.0s to 7.5s (-t 7.5) -> 7.5s duration
+            # - Scene 2 (idx == 1): 1.5s to 8.5s (-ss 1.5 -to 8.5) -> 7.0s duration
+            # - Scene 3 & above (idx >= 2): 1.5s to 10.0s (-ss 1.5 -to 10.0) -> 8.5s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
-            norm_cmd = [
-                "ffmpeg", "-y",
-                "-i", clip_path,
-                "-c:v", "libx264",
-                "-pix_fmt", "yuv420p",
-                "-r", "25",
-                "-c:a", "aac",
-                "-ar", "44100",
-                "-ac", "2",
-                norm_path
-            ]
+            if idx == 0:
+                norm_cmd = [
+                    "ffmpeg", "-y",
+                    "-i", clip_path,
+                    "-t", "7.5",
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-r", "25",
+                    "-c:a", "aac",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    norm_path
+                ]
+            elif idx == 1:
+                norm_cmd = [
+                    "ffmpeg", "-y",
+                    "-ss", "1.5",
+                    "-to", "8.5",
+                    "-i", clip_path,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-r", "25",
+                    "-c:a", "aac",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    norm_path
+                ]
+            else:
+                norm_cmd = [
+                    "ffmpeg", "-y",
+                    "-ss", "1.5",
+                    "-to", "10.0",
+                    "-i", clip_path,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-r", "25",
+                    "-c:a", "aac",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    norm_path
+                ]
             try:
                 subprocess.run(norm_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 normalized_video_paths.append(norm_path)
