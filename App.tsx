@@ -35,6 +35,40 @@ export type RootStackParamList = {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+function extractRoomIdFromUrl(url: string): string | null {
+  if (!url) return null;
+  try {
+    const parsed = Linking.parse(url);
+    if (parsed.queryParams?.roomId && typeof parsed.queryParams.roomId === 'string') {
+      return parsed.queryParams.roomId.trim();
+    }
+    if (parsed.queryParams?.room && typeof parsed.queryParams.room === 'string') {
+      return parsed.queryParams.room.trim();
+    }
+    // Handling directmemoir://room/{id} or cinerelay://room/{id} where hostname='room' and path='{id}'
+    if (parsed.hostname === 'room' && parsed.path) {
+      const clean = parsed.path.replace(/^\//, '').split('/')[0]?.trim();
+      if (clean) return clean;
+    }
+    // Handling exp://.../--/room/{id} or https://.../room/{id}
+    if (parsed.path) {
+      const parts = parsed.path.split('/');
+      const roomIdx = parts.indexOf('room');
+      if (roomIdx !== -1 && parts[roomIdx + 1]) {
+        return parts[roomIdx + 1].trim();
+      }
+    }
+    // Direct regex match fallback
+    const match = url.match(/(?:\/room\/|:\/\/room\/)([a-zA-Z0-9_-]+)/);
+    if (match && match[1]) {
+      return match[1].trim();
+    }
+  } catch (err) {
+    console.warn('Error parsing deep link url:', err);
+  }
+  return null;
+}
+
 export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
   const { joinRoomById, resetActiveRoom } = useRoomStore();
@@ -45,12 +79,19 @@ export default function App() {
   useEffect(() => {
     initAuth();
 
-    // Deep linking handler: cinerelay://room/{roomId}
+    // Deep linking handler: directmemoir://room/{roomId}, cinerelay://room/{roomId}, or auth callback
     const handleDeepLink = async (event: { url: string }) => {
-      const parsed = Linking.parse(event.url);
-      if (parsed.path && parsed.path.startsWith('room/')) {
-        const roomId = parsed.path.replace('room/', '');
-        
+      const url = event.url;
+      if (!url) return;
+
+      // Handle OAuth Redirect / Auth Callback
+      if (url.includes('auth/callback') || url.includes('#access_token') || url.includes('code=')) {
+        await useAuthStore.getState().handleOAuthCallback(url);
+        return;
+      }
+
+      const roomId = extractRoomIdFromUrl(url);
+      if (roomId) {
         // If user is not yet logged in or guest initialized, create guest profile so they can enter room
         let currentUser = useAuthStore.getState().user;
         if (!currentUser) {
@@ -62,7 +103,11 @@ export default function App() {
         if (ok) {
           const room = useRoomStore.getState().activeRoom;
           if (room && navigationRef.current) {
-            navigationRef.current.navigate('Lobby', { room, openCheckInOnLoad: true });
+            // Join room crew members: navigate to Crew tab with this room selected (NOT starting movies automatically)
+            navigationRef.current.navigate('MainTabs', {
+              screen: 'CrewTab',
+              params: { selectedRoomId: room.id },
+            } as any);
           }
         }
       }

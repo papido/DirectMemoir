@@ -56,6 +56,7 @@ interface CrewScreenProps {
     params?: {
       initialMode?: ProjectType;
       openCreate?: boolean;
+      selectedRoomId?: string;
     };
   };
   onOpenRoom: (room: StoryRoom, directToStory?: boolean, originTab?: 'HomeTab' | 'CrewTab') => void;
@@ -85,6 +86,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+
+  // Sync selectedRoomId if passed via navigation (e.g. from joining with code or deep link)
+  const routeParamRoomId = route?.params?.selectedRoomId;
+  useEffect(() => {
+    if (routeParamRoomId) {
+      setSelectedRoomId(routeParamRoomId);
+      loadRoomDetails(routeParamRoomId);
+    }
+  }, [routeParamRoomId]);
 
   // Modal Animation values: backdrop fades in, center modal springs up from bottom
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -199,7 +209,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       };
 
       if (!hasStoredData) {
-        list = [primaryMovie];
+        // Only reconstruct a short movie from DB if this room actually has existing scene clips or completed film
+        const hasExistingContent =
+          (Array.isArray(selectedRoom.block_video_urls) && selectedRoom.block_video_urls.length > 0) ||
+          Boolean(selectedRoom.master_video_url || selectedRoom.final_video_url);
+
+        if (hasExistingContent) {
+          list = [primaryMovie];
+        } else {
+          list = [];
+        }
       } else if (list.length > 0) {
         const storeState = useRoomStore.getState();
         const inMemoryTurns = Array.isArray(storeState.turns) ? storeState.turns : [];
@@ -627,6 +646,51 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     setSelectedRoomId(roomId);
   };
 
+  // Edit Crew Room title state
+  const [isEditRoomTitleModalOpen, setIsEditRoomTitleModalOpen] = useState(false);
+  const [roomToEdit, setRoomToEdit] = useState<StoryRoom | null>(null);
+  const [editRoomTitleText, setEditRoomTitleText] = useState('');
+
+  // Edit or Delete Crew Room on Long Press with action alert (like short movies item)
+  const handleLongPressRoom = (room: StoryRoom) => {
+    Alert.alert(
+      room.title,
+      'Choose an action for this crew room:',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Edit Title',
+          onPress: () => {
+            setRoomToEdit(room);
+            setEditRoomTitleText(room.title);
+            setIsEditRoomTitleModalOpen(true);
+          },
+        },
+        {
+          text: 'Delete Room',
+          style: 'destructive',
+          onPress: () => handleDeleteRoom(room),
+        },
+      ]
+    );
+  };
+
+  const handleSaveEditedRoomTitle = async () => {
+    if (!roomToEdit || !editRoomTitleText.trim()) return;
+    const newTitle = editRoomTitleText.trim();
+    try {
+      await updateRoom(roomToEdit.id, { title: newTitle });
+    } catch (err: any) {
+      console.warn('Failed to update room title in DB:', err);
+    }
+    useRoomStore.setState((state) => ({
+      userRooms: state.userRooms.map((r) => (r.id === roomToEdit.id ? { ...r, title: newTitle } : r)),
+      activeRoom: state.activeRoom?.id === roomToEdit.id ? { ...state.activeRoom, title: newTitle } : state.activeRoom,
+    }));
+    setIsEditRoomTitleModalOpen(false);
+    setRoomToEdit(null);
+  };
+
   // Delete Crew Room on Long Press with confirmation alert
   const handleDeleteRoom = (room: StoryRoom) => {
     Alert.alert(
@@ -977,7 +1041,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     let updatedMovies: ShortMovieItem[];
     let activeMovieId: string;
 
-    if (isUntouchedBlankPlaceholder) {
+    if (shortMovies.length === 0) {
+      activeMovieId = 'movie_' + Date.now();
+      const newMovie: ShortMovieItem = {
+        id: activeMovieId,
+        title: sceneTitle,
+        project_type: directMode,
+        duration_mode: '30s',
+        genre: selectedRoom.genre || 'Cinematic',
+        created_at: new Date().toISOString(),
+        final_video_url: null,
+        master_video_url: null,
+        character_a_url: selectedRoom.character_a_url || null,
+        character_b_url: selectedRoom.character_b_url || null,
+        character_a_desc: selectedRoom.character_a_desc || '',
+        character_b_desc: selectedRoom.character_b_desc || '',
+        reference_images: selectedRoom.reference_images || [],
+        turns: [],
+      };
+      updatedMovies = [newMovie];
+    } else if (isUntouchedBlankPlaceholder) {
       // Re-use and configure the untouched blank placeholder (0 scenes recorded)
       activeMovieId = shortMovies[0].id;
       const updatedFirstMovie: ShortMovieItem = {
@@ -1178,7 +1261,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     isSelected && styles.roomChipCardSelected,
                   ]}
                   onPress={() => handleSelectRoom(room.id)}
-                  onLongPress={() => handleDeleteRoom(room)}
+                  onLongPress={() => handleLongPressRoom(room)}
                   delayLongPress={500}
                   activeOpacity={0.8}
                 >
@@ -1334,7 +1417,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                 </View>
 
                 {/* Horizontal Scroll View for Short Movies below Short movies title */}
-                {shortMovies.length > 0 && (
+                {shortMovies.length > 0 ? (
                   <View style={styles.shortMoviesPickerContainer}>
                     <ScrollView
                       ref={shortMoviesScrollRef}
@@ -1383,6 +1466,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       })}
                     </ScrollView>
                   </View>
+                ) : (
+                  <View style={styles.emptyShortMoviesContainer}>
+                    <Text style={styles.emptyShortMoviesText}>
+                      No short movies in this crew room yet. Tap "+ New Movie" to direct your first film!
+                    </Text>
+                  </View>
                 )}
               </View>
 
@@ -1395,11 +1484,27 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   </View>
                 </View>
 
-                {/* Horizontal Carousel: Scene 1, Scene 2, Scene 3 + Final Stitch */}
-                <ScrollView
-                  ref={scenesCarouselScrollRef}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
+                {shortMovies.length === 0 ? (
+                  <View style={styles.emptyVideoGenPlaceholder}>
+                    <Sparkles size={26} color="#F59E0B" style={{ marginBottom: 8 }} />
+                    <Text style={styles.emptyVideoGenPlaceholderTitle}>No Short Movie Active</Text>
+                    <Text style={styles.emptyVideoGenPlaceholderSub}>
+                      Start a short movie with your crew to begin turn-based scene generation!
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.emptyVideoGenStartBtn}
+                      onPress={handleOpenDirectFirstSceneModal}
+                      activeOpacity={0.8}
+                    >
+                      <Plus size={16} color="#FFF" style={{ marginRight: 6 }} />
+                      <Text style={styles.emptyVideoGenStartBtnText}>Create Short Movie</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <ScrollView
+                    ref={scenesCarouselScrollRef}
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
                   nestedScrollEnabled={true}
                   contentContainerStyle={styles.carouselContainer}
                   decelerationRate="fast"
@@ -1857,6 +1962,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     );
                   })()}
                 </ScrollView>
+              )}
               </View>
             </View>
           </View>
@@ -2172,6 +2278,77 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                 activeOpacity={0.8}
               >
                 <Text style={[styles.modalConfirmBtnText, { color: '#000', fontWeight: '800' }]}>Save Title</Text>
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
+      {/* Edit Crew Room Title Modal */}
+      <Modal
+        visible={isEditRoomTitleModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsEditRoomTitleModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.dismissArea}
+            activeOpacity={1}
+            onPress={() => setIsEditRoomTitleModalOpen(false)}
+          />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.modalCard}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Users size={18} color={THEME.colors.primaryLight} />
+                <Text style={styles.modalTitle}>Edit Crew Room Title</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsEditRoomTitleModalOpen(false)}
+                style={styles.modalCloseBtn}
+                activeOpacity={0.8}
+              >
+                <X size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSub}>
+              Update the name for this crew room:
+            </Text>
+
+            <Text style={styles.inputLabel}>Crew Room Title</Text>
+            <TextInput
+              style={styles.textInput}
+              placeholder="e.g. Writers Room Alpha"
+              placeholderTextColor={THEME.colors.textDim}
+              value={editRoomTitleText}
+              onChangeText={setEditRoomTitleText}
+              autoFocus
+              selectTextOnFocus
+              maxLength={60}
+              returnKeyType="done"
+              onSubmitEditing={handleSaveEditedRoomTitle}
+            />
+
+            <View style={styles.modalButtonsRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setIsEditRoomTitleModalOpen(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalConfirmBtn, { backgroundColor: THEME.colors.primary }]}
+                onPress={handleSaveEditedRoomTitle}
+                disabled={!editRoomTitleText.trim()}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.modalConfirmBtnText, { color: '#FFF', fontWeight: '800' }]}>Save Title</Text>
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
@@ -3849,5 +4026,60 @@ const styles = StyleSheet.create({
   },
   textInputFocusAmber: {
     borderColor: 'rgba(245, 158, 11, 0.5)',
+  },
+  emptyShortMoviesContainer: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyShortMoviesText: {
+    color: THEME.colors.textDim,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 16,
+  },
+  emptyVideoGenPlaceholder: {
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 4,
+  },
+  emptyVideoGenPlaceholderTitle: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  emptyVideoGenPlaceholderSub: {
+    color: THEME.colors.textDim,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginBottom: 14,
+    maxWidth: 260,
+  },
+  emptyVideoGenStartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: THEME.radius.md,
+  },
+  emptyVideoGenStartBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

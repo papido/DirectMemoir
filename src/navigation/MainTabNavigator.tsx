@@ -11,7 +11,7 @@ import { THEME } from '../constants/theme';
 
 export type MainTabParamList = {
   HomeTab: undefined;
-  CrewTab: { initialMode?: ProjectType; openCreate?: boolean } | undefined;
+  CrewTab: { initialMode?: ProjectType; openCreate?: boolean; selectedRoomId?: string } | undefined;
   ProfileTab: undefined;
 };
 
@@ -71,6 +71,9 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
             onOpenCreate={onOpenCreate}
             onOpenCrew={(mode) => {
               navigation.navigate('CrewTab', { initialMode: mode });
+            }}
+            onOpenCrewRoom={(roomId) => {
+              navigation.navigate('CrewTab', { selectedRoomId: roomId });
             }}
             onOpenRoom={onOpenRoom}
             onOpenPremiere={onOpenPremiere}

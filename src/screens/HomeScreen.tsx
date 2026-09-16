@@ -9,6 +9,8 @@ import {
   TextInput,
   Share,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Plus, Sparkles, Film, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
@@ -21,6 +23,7 @@ import { THEME } from '../constants/theme';
 interface HomeScreenProps {
   onOpenCreate: (initialMode?: ProjectType) => void;
   onOpenCrew?: (initialMode?: ProjectType) => void;
+  onOpenCrewRoom?: (roomId: string) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
   onOpenProfile?: () => void;
@@ -29,6 +32,7 @@ interface HomeScreenProps {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCreate,
   onOpenCrew,
+  onOpenCrewRoom,
   onOpenRoom,
   onOpenPremiere,
   onOpenProfile,
@@ -46,7 +50,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const sanitizeRoomCode = (raw: string): string => {
     let code = raw.trim();
-    if (code.includes('cinerelay://room/')) {
+    if (code.includes('directmemoir://room/')) {
+      code = code.split('directmemoir://room/')[1] || code;
+    } else if (code.includes('cinerelay://room/')) {
       code = code.split('cinerelay://room/')[1] || code;
     } else if (code.includes('/room/')) {
       code = code.split('/room/')[1] || code;
@@ -65,8 +71,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (ok) {
       const active = useRoomStore.getState().activeRoom;
       if (active) {
-        onOpenRoom(active);
         setJoinCode('');
+        // Navigate to Crew screen showing room crew members, NOT starting short movies automatically
+        if (onOpenCrewRoom) {
+          onOpenCrewRoom(active.id);
+        } else if (onOpenCrew) {
+          onOpenCrew();
+        } else {
+          onOpenRoom(active);
+        }
       }
     } else {
       Alert.alert('Room Not Found', `Could not find room with code "${cleanCode}". Please verify the code or invite link.`);
@@ -78,7 +91,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       await inviteViaWhatsApp(activeRoom, user?.username);
     } else {
       await Share.share({
-        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & join our writers room: cinerelay://home`,
+        message: `🎬 Hey! Join my Film Crew on DirectMemoir. Let's direct AI short films together! Download & join our writers room: directmemoir://home`,
       });
     }
   };
@@ -88,7 +101,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       await inviteViaIMessage(activeRoom, user?.username);
     } else {
       await Share.share({
-        message: `🎬 Hey! Join my Film Crew on CineRelay. Let's direct AI short films and music videos together! Download & join our writers room: cinerelay://home`,
+        message: `🎬 Hey! Join my Film Crew on DirectMemoir. Let's direct AI short films together! Download & join our writers room: directmemoir://home`,
       });
     }
   };
@@ -117,15 +130,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <CreditBadge />
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        bounces={false}
-        overScrollMode="never"
-        onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
-        onContentSizeChange={(_w, h) => setContentHeight(h)}
-        scrollEnabled={containerHeight > 0 && contentHeight > containerHeight + 20}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+          overScrollMode="never"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
+          onContentSizeChange={(_w, h) => setContentHeight(h)}
+        >
         {/* Create Room Hero Banner */}
         <View style={styles.heroCard}>
           <View style={styles.heroBadge}>
@@ -244,8 +262,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </View>
       </ScrollView>
-    </View>
-  );
+    </KeyboardAvoidingView>
+  </View>
+);
 };
 
 const styles = StyleSheet.create({
@@ -287,8 +306,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   scrollContent: {
-    padding: 12,
-    paddingBottom: 16,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 60,
   },
   heroCard: {
     backgroundColor: THEME.colors.surface,

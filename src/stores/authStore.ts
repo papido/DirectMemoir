@@ -1,9 +1,12 @@
 // Zustand Auth Store: Supabase Session, Profiles, Device-Bound Credits & Multi-Provider Auth
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '../services/supabase';
 import { identifyUser, initRevenueCat } from '../services/revenuecat';
 import { UserProfile } from '../types';
+
+WebBrowser.maybeCompleteAuthSession();
 
 interface AuthState {
   user: UserProfile | null;
@@ -17,6 +20,7 @@ interface AuthState {
   signUpWithEmail: (email: string, password: string, username: string) => Promise<boolean>;
   signInWithGoogle: () => Promise<boolean>;
   signInWithApple: () => Promise<boolean>;
+  handleOAuthCallback: (url: string) => Promise<boolean>;
   signInAsGuest: () => Promise<void>;
   updateProfile: (updates: { username?: string; avatar_url?: string }) => Promise<boolean>;
   updateCreditsLocally: (delta: number) => void;
@@ -222,15 +226,81 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  handleOAuthCallback: async (url: string) => {
+    try {
+      set({ isLoading: true, error: null });
+      // Supabase OAuth callback can return tokens in hash fragment (#access_token=...&refresh_token=...)
+      // or as query parameters (?code=... or ?access_token=...)
+      let accessToken: string | null = null;
+      let refreshToken: string | null = null;
+      let code: string | null = null;
+
+      if (url.includes('#')) {
+        const hash = url.split('#')[1];
+        const params = new URLSearchParams(hash);
+        accessToken = params.get('access_token');
+        refreshToken = params.get('refresh_token');
+      }
+
+      if (!accessToken && url.includes('?')) {
+        const query = url.split('?')[1]?.split('#')[0];
+        const params = new URLSearchParams(query);
+        accessToken = params.get('access_token');
+        refreshToken = params.get('refresh_token');
+        code = params.get('code');
+      }
+
+      if (accessToken && refreshToken) {
+        const { data, error } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (error) throw error;
+        set({ session: data.session });
+        if (data.session?.user) {
+          await get().syncDeviceCreditsWithServer(data.session.user.id);
+          await get().refreshProfile();
+        }
+        return true;
+      } else if (code) {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        if (error) throw error;
+        set({ session: data.session });
+        if (data.session?.user) {
+          await get().syncDeviceCreditsWithServer(data.session.user.id);
+          await get().refreshProfile();
+        }
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      console.warn('OAuth callback session exchange error:', err);
+      set({ error: err.message || 'Failed to authenticate from browser' });
+      return false;
+    } finally {
+      set({ isLoading: false });
+    }
+  },
+
   signInWithGoogle: async () => {
     try {
       set({ isLoading: true, error: null });
-      const { error } = await supabase.auth.signInWithOAuth({
+      const redirectTo = 'directmemoir://auth/callback';
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: 'cinerelay://auth/callback' },
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+        },
       });
       if (error) throw error;
-      return true;
+      if (!data?.url) throw new Error('No authorization URL returned by Google provider.');
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type === 'success' && result.url) {
+        return await get().handleOAuthCallback(result.url);
+      }
+      return false;
     } catch (err: any) {
       set({ error: err.message || 'Failed to sign in with Google' });
       return false;
@@ -242,12 +312,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInWithApple: async () => {
     try {
       set({ isLoading: true, error: null });
-      const { error } = await supabase.auth.signInWithOAuth({
+      const redirectTo = 'directmemoir://auth/callback';
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'apple',
-        options: { redirectTo: 'cinerelay://auth/callback' },
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+        },
       });
       if (error) throw error;
-      return true;
+      if (!data?.url) throw new Error('No authorization URL returned by Apple provider.');
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type === 'success' && result.url) {
+        return await get().handleOAuthCallback(result.url);
+      }
+      return false;
     } catch (err: any) {
       set({ error: err.message || 'Failed to sign in with Apple' });
       return false;

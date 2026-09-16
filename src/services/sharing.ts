@@ -1,11 +1,18 @@
 import { Linking, Platform, Share } from 'react-native';
+import * as LinkingExpo from 'expo-linking';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import { StoryRoom } from '../types';
 
 export function getRoomInviteLink(roomId: string): string {
-  return `cinerelay://room/${roomId}`;
+  try {
+    const url = LinkingExpo.createURL(`room/${roomId}`);
+    if (url) return url;
+  } catch (err) {
+    console.warn('Could not create expo deep link:', err);
+  }
+  return `directmemoir://room/${roomId}`;
 }
 
 export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): string {
@@ -14,7 +21,9 @@ export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): s
     ? `\n⭐ Format: Friends Highlights Reel`
     : `\n🎬 Format: 30-Second Micro-Scene (Voice & Lip-Sync)`;
 
-  return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a ${isFriendsHighlights ? 'friends highlight reel' : '30-second micro-scene'} together!\n\n🎞️ Film: "${room.title}"${modeDetails}\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
+  const inviteLink = getRoomInviteLink(room.id);
+
+  return `🎬 CineRelay Crew Invite!\n\n${senderName} invited you to join the Film Crew for "${room.title}"!${modeDetails}\n\n👉 Room Code: ${room.id}\n🔗 Join Link: ${inviteLink}\n\n(Open CineRelay, paste the Room Code or tap the link to join our crew members!)`;
 }
 
 /**

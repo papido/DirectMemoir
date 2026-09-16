@@ -1376,7 +1376,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               <View style={styles.pickerHeaderTitleRow}>
                 <UserCheck size={18} color="#EC4899" />
                 <Text style={styles.pickerTitle}>
-                  Lead Character Reference
+                  Lead Character(s) Reference
                 </Text>
               </View>
               <TouchableOpacity onPress={handleDismissWithoutSaving} style={styles.closeBtn}>
@@ -1447,7 +1447,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
               {/* Text Description */}
               <View style={styles.modalTextHeaderRow}>
-                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE</Text>
+                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE (1/2 pax)</Text>
                 <TouchableOpacity
                   style={[styles.fillHintBtn, Boolean(tempPhotoUri) && styles.fillHintBtnDisabled]}
                   onPress={() => {

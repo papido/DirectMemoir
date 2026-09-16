@@ -365,22 +365,7 @@ Deno.serve(async (req: Request) => {
       return priorContext ? `[Narrative Continuity: ${priorContext}]\n${expanded}` : expanded;
     });
 
-    // Save generated lyrics to turns
-    if (isUuid) {
-      for (let i = 0; i < currentBlockTurns.length; i++) {
-        const turnId = currentBlockTurns[i].id;
-        if (turnId && !turnId.startsWith("turn_")) {
-          try {
-            await supabase
-              .from("story_turns")
-              .update({ generated_lyrics: generatedLyrics[i] || "" })
-              .eq("id", turnId);
-          } catch (e) {
-            console.warn("[orchestrate-media] Lyrics update warning:", e);
-          }
-        }
-      }
-    }
+
 
     // =========================================================================
     // STAGE 2: Sound Track Verification

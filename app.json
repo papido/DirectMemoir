@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "CineRelay",
-    "slug": "cinerelay",
+    "name": "DirectMemoir",
+    "slug": "directmemoir",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "scheme": "cinerelay",
+    "scheme": ["directmemoir", "cinerelay"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.cinerelay.app",
+      "bundleIdentifier": "com.directmemoir.app",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio"
@@ -25,7 +25,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B0D13"
       },
-      "package": "com.cinerelay.app",
+      "package": "com.directmemoir.app",
       "permissions": [
         "RECORD_AUDIO",
         "INTERNET",
@@ -69,7 +69,8 @@
         }
       ],
       "expo-audio",
-      "expo-asset"
+      "expo-asset",
+      "expo-web-browser"
     ]
   }
 }
