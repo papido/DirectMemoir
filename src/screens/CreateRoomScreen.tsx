@@ -13,32 +13,25 @@ import {
   Alert,
   Keyboard,
 } from 'react-native';
-import { Sparkles, Sliders, Music, Film, ImagePlus, Trash2, Camera, ImageIcon, UserCheck, Edit3, Clock, ArrowLeft, X } from 'lucide-react-native';
+import { Sparkles, Film, ImagePlus, Trash2, Camera, ImageIcon, UserCheck, Edit3, Clock, ArrowLeft, X } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { GenreCard } from '../components/GenreCard';
-import { GENRES, BPM_PRESETS, MUSICAL_KEYS } from '../constants/music';
 import { useRoomStore } from '../stores/roomStore';
-import { GenreConfig, StoryRoom, ProjectType } from '../types';
+import { StoryRoom, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 
 interface CreateRoomScreenProps {
   initialProjectType?: ProjectType;
   onBack: () => void;
   onRoomCreated: (room: StoryRoom) => void;
-  onOpenMusicStudio?: () => void;
 }
 
 export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
-  initialProjectType = 'normal_scene',
+  initialProjectType = 'micro_scene',
   onBack,
   onRoomCreated,
-  onOpenMusicStudio,
 }) => {
   const [projectType, setProjectType] = useState<ProjectType>(initialProjectType);
   const [title, setTitle] = useState('');
-  const [selectedGenre, setSelectedGenre] = useState<GenreConfig>(GENRES[0]);
-  const [bpm, setBpm] = useState<number>(GENRES[0].defaultBpm);
-  const [musicalKey, setMusicalKey] = useState<string>(GENRES[0].defaultKey);
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [characterADesc, setCharacterADesc] = useState('');
   const [characterBDesc, setCharacterBDesc] = useState('');
@@ -52,12 +45,6 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
       setProjectType(initialProjectType);
     }
   }, [initialProjectType]);
-
-  const handleSelectGenre = (genre: GenreConfig) => {
-    setSelectedGenre(genre);
-    setBpm(genre.defaultBpm);
-    setMusicalKey(genre.defaultKey);
-  };
 
   const handleOpenSourcePicker = () => {
     if (referenceImages.length >= 2) {
@@ -144,9 +131,9 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
     if (!title.trim()) return;
     const room = await createRoom(
       title.trim(),
-      selectedGenre.name,
-      bpm,
-      musicalKey,
+      'Cinematic',
+      120,
+      'C Major',
       referenceImages,
       characterADesc.trim(),
       characterBDesc.trim(),
@@ -175,14 +162,14 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               <ArrowLeft size={22} color="#FFF" />
             </TouchableOpacity>
             <View style={styles.iconWrap}>
-              {projectType === 'normal_scene' ? (
-                <Film size={16} color="#8B5CF6" />
+              {projectType === 'friends_highlights' ? (
+                <Sparkles size={16} color="#F59E0B" />
               ) : (
-                <Music size={16} color="#EC4899" />
+                <Film size={16} color="#8B5CF6" />
               )}
             </View>
             <Text style={styles.headerTitle}>
-              {projectType === 'normal_scene' ? 'New Normal Scene (30s)' : 'New Music Video (2m)'}
+              {projectType === 'friends_highlights' ? 'New Friends Highlights' : 'New Micro-Scene (30s)'}
             </Text>
           </View>
         </View>
@@ -194,30 +181,30 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           keyboardDismissMode="on-drag"
           onScrollBeginDrag={() => Keyboard.dismiss()}
         >
-          {/* Project Type Callout (Locked to mode selected from home screen) */}
+          {/* Project Type Callout */}
           <View style={styles.projectTypeCard}>
             <View style={styles.projectTypeBadgeHeader}>
               <View style={[
                 styles.projectTypeBadge,
-                projectType === 'normal_scene' ? styles.badgeNormalScene : styles.badgeMusicVideo
+                projectType === 'friends_highlights' ? styles.badgeFriendsHighlights : styles.badgeMicroScene
               ]}>
-                {projectType === 'normal_scene' ? (
-                  <Film size={14} color="#FFF" />
+                {projectType === 'friends_highlights' ? (
+                  <Sparkles size={14} color="#FFF" />
                 ) : (
-                  <Music size={14} color="#FFF" />
+                  <Film size={14} color="#FFF" />
                 )}
                 <Text style={styles.projectTypeBadgeText}>
-                  {projectType === 'normal_scene' ? 'Normal Scene Mode' : 'Music Video Mode'}
+                  {projectType === 'friends_highlights' ? 'Friends Highlights Mode' : 'Micro-Scene Mode'}
                 </Text>
               </View>
             </View>
 
             <View style={styles.projectTypeInfoRow}>
-              <Clock size={13} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
+              <Clock size={13} color={projectType === 'friends_highlights' ? '#F59E0B' : '#8B5CF6'} />
               <Text style={styles.projectTypeInfoText}>
-                {projectType === 'normal_scene'
-                  ? 'Duration: Strictly 30 seconds (3 scenes • 2 shots per scene with voice lip-sync)'
-                  : 'Duration: Strictly 2 minutes (12 scenes • AI soundtrack & cinematic visuals)'}
+                {projectType === 'friends_highlights'
+                  ? 'Duration: Friends highlight reel (Turn-by-turn collaborative cuts with voice lip-sync)'
+                  : 'Duration: Strictly 30 seconds (3 scenes • 2 shots per scene with voice lip-sync)'}
               </Text>
             </View>
           </View>
@@ -234,7 +221,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
 
           {/* Character Casting: Photos or Text Description */}
           <View style={styles.sectionTitleRow}>
-            <UserCheck size={16} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
+            <UserCheck size={16} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
             <Text style={styles.sectionTitle}>Character Casting (A & B)</Text>
           </View>
           <Text style={styles.sectionSubtitle}>
@@ -246,7 +233,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.castingModeBtn,
-                characterMode === 'text' && (projectType === 'normal_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
+                characterMode === 'text' && (projectType === 'micro_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
               ]}
               onPress={() => setCharacterMode('text')}
               activeOpacity={0.8}
@@ -259,7 +246,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.castingModeBtn,
-                characterMode === 'photos' && (projectType === 'normal_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
+                characterMode === 'photos' && (projectType === 'micro_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
               ]}
               onPress={() => setCharacterMode('photos')}
               activeOpacity={0.8}
@@ -282,7 +269,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                     setCharacterBDesc('Mia, sharp colleague in smart casual blazer with lightning-fast reflexes and a competitive smirk');
                   }}
                 >
-                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>🍩 Last Doughnut</Text>
+                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>🍩 Last Doughnut</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -292,7 +279,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                     setCharacterBDesc('Netrunner co-star with messy dark hair, holographic neon visor, and leather streetwear');
                   }}
                 >
-                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Cyber Duo</Text>
+                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Cyber Duo</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -302,7 +289,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                     setCharacterBDesc('Lead guitarist with vintage denim vest, aviator sunglasses, and 80s electric guitar');
                   }}
                 >
-                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>80s Rockers</Text>
+                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>80s Rockers</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -312,7 +299,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                     setCharacterBDesc('Mysterious lounge singer in elegant crimson evening gown and dark gloves');
                   }}
                 >
-                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Film Noir</Text>
+                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Film Noir</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -322,7 +309,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                     setCharacterBDesc('Calm companion with headphone around neck, silver bob haircut, and aesthetic jacket');
                   }}
                 >
-                  <Text style={[styles.presetTagText, projectType === 'normal_scene' && styles.presetTagTextPurple]}>Anime Pair</Text>
+                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Anime Pair</Text>
                 </TouchableOpacity>
               </View>
 
@@ -348,9 +335,9 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 numberOfLines={2}
               />
 
-              <View style={[styles.promptInjectNotice, projectType === 'normal_scene' && styles.promptInjectNoticePurple]}>
-                <Sparkles size={13} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
-                <Text style={[styles.promptInjectNoticeText, projectType === 'normal_scene' && styles.promptInjectNoticeTextPurple]}>
+              <View style={[styles.promptInjectNotice, projectType === 'micro_scene' && styles.promptInjectNoticePurple]}>
+                <Sparkles size={13} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
+                <Text style={[styles.promptInjectNoticeText, projectType === 'micro_scene' && styles.promptInjectNoticeTextPurple]}>
                   These descriptions will be injected directly into the 10-second video prompts to establish Character A & B's visual identity!
                 </Text>
               </View>
@@ -396,110 +383,13 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             </View>
           )}
 
-          {/* Musical Genre, Tempo & Key Pickers (Only for Music Video mode) */}
-          {projectType === 'music_video' && (
-            <>
-              {/* Musical Genre Picker */}
-              <View style={[styles.sectionTitleRow, { marginTop: 22 }]}>
-                <Music size={16} color="#8B5CF6" />
-                <Text style={styles.sectionTitle}>Shared Musical Genre</Text>
-              </View>
-              <Text style={styles.sectionSubtitle}>
-                Every scene written will be scored to this genre's synchronized tempo & key:
-              </Text>
-
-              {GENRES.map((genre) => (
-                <GenreCard
-                  key={genre.id}
-                  genre={genre}
-                  isSelected={selectedGenre.id === genre.id}
-                  onSelect={handleSelectGenre}
-                />
-              ))}
-
-              {/* Tempo & BPM */}
-              <View style={styles.sectionTitleRow}>
-                <Sliders size={16} color="#EC4899" />
-                <Text style={styles.sectionTitle}>Tempo (BPM): {bpm}</Text>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
-                {BPM_PRESETS.map((preset) => (
-                  <TouchableOpacity
-                    key={preset}
-                    onPress={() => setBpm(preset)}
-                    style={[styles.presetChip, bpm === preset && styles.selectedPresetChipPink]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        bpm === preset && styles.selectedPresetChipText,
-                      ]}
-                    >
-                      {preset} BPM
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-
-              {/* Musical Key */}
-              <View style={styles.sectionTitleRow}>
-                <Sparkles size={16} color="#EC4899" />
-                <Text style={styles.sectionTitle}>Musical Key: {musicalKey}</Text>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsScroll}>
-                {MUSICAL_KEYS.map((key) => (
-                  <TouchableOpacity
-                    key={key}
-                    onPress={() => setMusicalKey(key)}
-                    style={[styles.presetChip, musicalKey === key && styles.selectedPresetChipPink]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        musicalKey === key && styles.selectedPresetChipText,
-                      ]}
-                    >
-                      {key}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </>
-          )}
-
-          {/* Custom Suno v5.5 Music Video & Demucs Stems Option */}
-          {projectType === 'music_video' && onOpenMusicStudio && (
-            <TouchableOpacity
-              style={styles.customMusicCard}
-              onPress={() => {
-                onBack();
-                onOpenMusicStudio();
-              }}
-              activeOpacity={0.8}
-            >
-              <View style={styles.customMusicLeft}>
-                <View style={styles.musicIconWrap}>
-                  <Music size={20} color="#F59E0B" />
-                </View>
-                <View style={styles.customMusicTextWrap}>
-                  <View style={styles.musicBadgeRow}>
-                    <Text style={styles.customMusicTitle}>Suno v5.5 Music Video</Text>
-                    <View style={styles.newBadge}>
-                      <Text style={styles.newBadgeText}>GPU STEMS</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.customMusicSub}>
-                    Generate custom soundtrack & isolate Vocals vs Beat with Demucs before video creation
-                  </Text>
-                </View>
-              </View>
-              <Sparkles size={16} color="#F59E0B" />
-            </TouchableOpacity>
-          )}
-
           {/* Submit Button */}
           <TouchableOpacity
-            style={[styles.submitBtn, !title.trim() && styles.disabledSubmitBtn]}
+            style={[
+              styles.submitBtn,
+              projectType === 'friends_highlights' && styles.submitBtnAmber,
+              !title.trim() && styles.disabledSubmitBtn,
+            ]}
             onPress={handleCreate}
             disabled={!title.trim() || isLoading}
             activeOpacity={0.8}
@@ -508,7 +398,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               <ActivityIndicator color="#FFF" />
             ) : (
               <Text style={styles.submitBtnText}>
-                {projectType === 'normal_scene' ? 'Create Normal Scene (30s)' : 'Create Music Video (2m)'}
+                {projectType === 'friends_highlights' ? 'Create Friends Highlights' : 'Create Micro-Scene (30s)'}
               </Text>
             )}
           </TouchableOpacity>
@@ -541,9 +431,9 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               >
                 <View style={[
                   styles.sourceIconBox,
-                  { backgroundColor: projectType === 'normal_scene' ? 'rgba(139, 92, 246, 0.15)' : 'rgba(236, 72, 153, 0.15)' }
+                  { backgroundColor: projectType === 'micro_scene' ? 'rgba(139, 92, 246, 0.15)' : 'rgba(245, 158, 11, 0.15)' }
                 ]}>
-                  <Camera size={22} color={projectType === 'normal_scene' ? '#8B5CF6' : '#EC4899'} />
+                  <Camera size={22} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
                 </View>
                 <View style={styles.sourceTextWrap}>
                   <Text style={styles.sourceOptionTitle}>Snap Photo with Camera</Text>
@@ -649,11 +539,11 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.full,
     gap: 6,
   },
-  badgeNormalScene: {
+  badgeMicroScene: {
     backgroundColor: THEME.colors.primary,
   },
-  badgeMusicVideo: {
-    backgroundColor: '#EC4899',
+  badgeFriendsHighlights: {
+    backgroundColor: '#D97706',
   },
   projectTypeBadgeText: {
     color: '#FFF',
@@ -923,6 +813,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 10,
+  },
+  submitBtnAmber: {
+    backgroundColor: '#D97706',
+    shadowColor: '#F59E0B',
   },
   disabledSubmitBtn: {
     opacity: 0.5,

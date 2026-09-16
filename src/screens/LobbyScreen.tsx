@@ -8,7 +8,7 @@ import {
   ScrollView,
   Image,
 } from 'react-native';
-import { ArrowLeft, Users, MessageCircle, MessageSquare, Play, Share2, Music, CheckCircle2, UserCheck } from 'lucide-react-native';
+import { ArrowLeft, Users, MessageCircle, MessageSquare, Play, Share2, Sparkles, CheckCircle2, UserCheck } from 'lucide-react-native';
 import { InviteModal } from '../components/InviteModal';
 import { JoinRoomAuthModal } from '../components/JoinRoomAuthModal';
 import { CreditBadge } from '../components/CreditBadge';
@@ -34,7 +34,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const currentUser = useAuthStore((s) => s.user);
   const members = useRoomStore((s) => s.members);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  // Auto open check-in modal if explicitly requested, or if user is a guest / not in room members yet
   const isGuestUser = !currentUser || currentUser.id.startsWith('guest_');
   const isMember = members.some((m) => m.user_id === currentUser?.id);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(openCheckInOnLoad || (isGuestUser && !isMember));
@@ -51,9 +50,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Header */}
+      {/* Top Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+        <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
           <ArrowLeft size={20} color="#FFF" />
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>
@@ -65,35 +64,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* Movie Billboard Card */}
         <View style={styles.billboardCard}>
-          {room.project_type === 'music_video' ? (
-            <View style={styles.genreBadge}>
-              <Music size={12} color="#A78BFA" />
-              <Text style={styles.genreBadgeText}>
-                {room.genre} • {room.bpm} BPM • {room.musical_key}
+          {room.project_type === 'friends_highlights' ? (
+            <View style={[styles.genreBadge, { backgroundColor: 'rgba(245, 158, 11, 0.15)', borderColor: 'rgba(245, 158, 11, 0.3)' }]}>
+              <Sparkles size={12} color="#F59E0B" />
+              <Text style={[styles.genreBadgeText, { color: '#F59E0B' }]}>
+                ⭐ Friends Highlights • Multi-Character Cuts
               </Text>
             </View>
           ) : (
             <View style={[styles.genreBadge, { backgroundColor: 'rgba(6, 182, 212, 0.15)', borderColor: 'rgba(6, 182, 212, 0.3)' }]}>
               <Text style={[styles.genreBadgeText, { color: '#22D3EE' }]}>
-                🎬 30s Normal Scene (3 Scenes • 2 Shots/Scene)
+                🎬 30s Micro-Scene (3 Scenes • 2 Shots/Scene)
               </Text>
             </View>
           )}
           <Text style={styles.billboardTitle}>"{room.title}"</Text>
           <Text style={styles.billboardSub}>
             {isEnsemble
-              ? `Ensemble Directing Room (${members.length} Directors • 2-Minute Cut)`
-              : 'Turn-Based Writers Room (3 Scenes = 30s Short Film)'}
+              ? `Ensemble Directing Room (${members.length} Directors)`
+              : 'Turn-Based Writers Room (3 Scenes = 30s Micro-Scene)'}
           </Text>
-
-          {isEnsemble && (
-            <View style={styles.ensembleBadgeWrap}>
-              <Users size={12} color="#F59E0B" />
-              <Text style={styles.ensembleBadgeText}>
-                {members.length} Directors • 30s Suno Blocked (2m Mode Active)
-              </Text>
-            </View>
-          )}
         </View>
 
         {/* Dedicated WhatsApp & iMessage Invite Bar */}

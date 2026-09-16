@@ -10,7 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { ArrowLeft, Share2, Sparkles, Film, Music, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock } from 'lucide-react-native';
+import { ArrowLeft, Share2, Sparkles, Film, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock } from 'lucide-react-native';
 import { MediaSyncPlayer } from '../components/MediaSyncPlayer';
 import { CreditBadge } from '../components/CreditBadge';
 import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDevice } from '../services/sharing';
@@ -101,25 +101,16 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         <View style={styles.metaCard}>
           <Text style={styles.filmTitle}>"{room.title}"</Text>
           <View style={styles.genreRow}>
-            {room.project_type === 'music_video' && (
-              <>
-                <View style={styles.tag}>
-                  <Music size={12} color="#A78BFA" />
-                  <Text style={styles.tagText}>{room.genre}</Text>
-                </View>
-                <View style={styles.tag}>
-                  <Text style={styles.tagText}>{room.bpm} BPM</Text>
-                </View>
-                <View style={styles.tag}>
-                  <Text style={styles.tagText}>{room.musical_key}</Text>
-                </View>
-              </>
+            {room.project_type === 'friends_highlights' ? (
+              <View style={[styles.tag, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
+                <Sparkles size={12} color="#F59E0B" />
+                <Text style={[styles.tagText, { color: '#F59E0B' }]}>Friends Highlights</Text>
+              </View>
+            ) : (
+              <View style={[styles.tag, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
+                <Text style={[styles.tagText, { color: '#10B981' }]}>30s Micro-Scene</Text>
+              </View>
             )}
-            <View style={[styles.tag, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-              <Text style={[styles.tagText, { color: '#10B981' }]}>
-                {room.project_type === 'music_video' ? '2m Music Video' : '30s Short Film'}
-              </Text>
-            </View>
             <View style={[styles.tag, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
               <Film size={12} color="#06B6D4" />
               <Text style={[styles.tagText, { color: '#06B6D4' }]}>FFmpeg Stitched MP4</Text>

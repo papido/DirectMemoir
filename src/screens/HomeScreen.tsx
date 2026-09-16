@@ -10,7 +10,7 @@ import {
   Share,
   Alert,
 } from 'react-native';
-import { Plus, Sparkles, Film, Music, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users } from 'lucide-react-native';
+import { Plus, Sparkles, Film, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
@@ -35,7 +35,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const user = useAuthStore((s) => s.user);
   const { userRooms, joinRoomById } = useRoomStore();
-  const [selectedMode, setSelectedMode] = useState<ProjectType>('normal_scene');
+  const [selectedMode, setSelectedMode] = useState<ProjectType>('friends_highlights');
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -133,44 +133,68 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Text style={styles.heroBadgeText}>AI CINEMA STUDIO</Text>
           </View>
 
-          {/* Mode Switcher: Normal Scene (30s) vs Music Video (2m) */}
-          <View style={styles.modeToggleRow}>
+          {/* Mode Selection: Friends Highlights ABOVE Micro-Scene */}
+          <View style={styles.modeToggleCol}>
             <TouchableOpacity
-              style={[styles.modeToggleTab, selectedMode === 'normal_scene' && styles.modeToggleTabActive]}
-              onPress={() => setSelectedMode('normal_scene')}
+              style={[styles.modeToggleTab, selectedMode === 'friends_highlights' && styles.modeToggleTabActiveAmber]}
+              onPress={() => setSelectedMode('friends_highlights')}
               activeOpacity={0.8}
             >
-              <Film size={14} color={selectedMode === 'normal_scene' ? '#FFF' : THEME.colors.textMuted} />
-              <Text style={[styles.modeToggleTabText, selectedMode === 'normal_scene' && styles.modeToggleTabTextActive]}>
-                Normal Scene (30s)
-              </Text>
+              <View style={[styles.modeIconWrap, selectedMode === 'friends_highlights' && styles.modeIconWrapActiveAmber]}>
+                <Sparkles size={16} color={selectedMode === 'friends_highlights' ? '#F59E0B' : THEME.colors.textMuted} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.modeToggleTabText, selectedMode === 'friends_highlights' && styles.modeToggleTabTextActiveAmber]}>
+                    Friends Highlights
+                  </Text>
+                  <View style={styles.featuredBadge}>
+                    <Text style={styles.featuredBadgeText}>Featured</Text>
+                  </View>
+                </View>
+                <Text style={styles.modeToggleSubText}>
+                  Multi-character highlight reel • Collaborative friend moments
+                </Text>
+              </View>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.modeToggleTab, selectedMode === 'music_video' && styles.modeToggleTabActivePink]}
-              onPress={() => setSelectedMode('music_video')}
+              style={[styles.modeToggleTab, selectedMode === 'micro_scene' && styles.modeToggleTabActive]}
+              onPress={() => setSelectedMode('micro_scene')}
               activeOpacity={0.8}
             >
-              <Music size={14} color={selectedMode === 'music_video' ? '#FFF' : THEME.colors.textMuted} />
-              <Text style={[styles.modeToggleTabText, selectedMode === 'music_video' && styles.modeToggleTabTextActive]}>
-                Music Video (2m)
-              </Text>
+              <View style={[styles.modeIconWrap, selectedMode === 'micro_scene' && styles.modeIconWrapActive]}>
+                <Film size={16} color={selectedMode === 'micro_scene' ? '#FFF' : THEME.colors.textMuted} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.modeToggleTabText, selectedMode === 'micro_scene' && styles.modeToggleTabTextActive]}>
+                    Micro-Scene
+                  </Text>
+                  <View style={styles.durationBadge}>
+                    <Text style={styles.durationBadgeText}>30s</Text>
+                  </View>
+                </View>
+                <Text style={styles.modeToggleSubText}>
+                  Directed 2-shot scenes with live voice dialogue & lip-sync
+                </Text>
+              </View>
             </TouchableOpacity>
           </View>
 
           <Text style={styles.heroTitle}>
-            {selectedMode === 'normal_scene'
-              ? 'Direct a 30-Second Scene With Friends'
-              : 'Direct a 2-Minute Music Video With Friends'}
+            {selectedMode === 'friends_highlights'
+              ? 'Direct Friends Highlights With Your Crew'
+              : 'Direct a 30-Second Micro-Scene With Friends'}
           </Text>
           <Text style={styles.heroDesc}>
-            {selectedMode === 'normal_scene'
-              ? 'Directed 2-shot scenes with voice recording and character dialogue lip-sync! 3 scenes, 30 seconds total.'
-              : 'Lock in a musical genre, generate an AI soundtrack, write 12 scenes, and let AI bring your song to life!'}
+            {selectedMode === 'friends_highlights'
+              ? 'Create high-energy cinematic highlight reels with your friends! Turn-by-turn directing with voice and character continuity.'
+              : 'Directed 2-shot scenes with voice recording and character dialogue lip-sync! 3 scenes, 30 seconds total.'}
           </Text>
 
           <TouchableOpacity
-            style={[styles.createBtn, selectedMode === 'music_video' && styles.createBtnPink]}
+            style={[styles.createBtn, selectedMode === 'friends_highlights' && styles.createBtnAmber]}
             onPress={() => {
               if (onOpenCrew) {
                 onOpenCrew(selectedMode);
@@ -182,7 +206,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           >
             <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
             <Text style={styles.createBtnText}>
-              {selectedMode === 'normal_scene' ? 'Start Normal Scene (30s)' : 'Start Music Video (2m)'}
+              {selectedMode === 'friends_highlights' ? 'Start Friends Highlights' : 'Start Micro-Scene (30s)'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -296,48 +320,79 @@ const styles = StyleSheet.create({
     marginLeft: 4,
     letterSpacing: 1,
   },
-  modeToggleRow: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    borderRadius: THEME.radius.md,
-    padding: 4,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+  modeToggleCol: {
+    gap: 8,
+    marginBottom: 16,
   },
   modeToggleTab: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: THEME.radius.sm,
-    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: THEME.radius.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderWidth: 1.5,
+    borderColor: THEME.colors.border,
+    gap: 10,
   },
   modeToggleTabActive: {
-    backgroundColor: THEME.colors.primary,
-    shadowColor: '#8B5CF6',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
+    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    borderColor: '#8B5CF6',
   },
-  modeToggleTabActivePink: {
-    backgroundColor: '#EC4899',
-    shadowColor: '#EC4899',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
+  modeToggleTabActiveAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderColor: '#F59E0B',
+  },
+  modeIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeIconWrapActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.25)',
+  },
+  modeIconWrapActiveAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.25)',
   },
   modeToggleTabText: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '700',
   },
   modeToggleTabTextActive: {
     color: '#FFF',
+  },
+  modeToggleTabTextActiveAmber: {
+    color: '#FBBF24',
+  },
+  modeToggleSubText: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  featuredBadge: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  featuredBadgeText: {
+    color: '#F59E0B',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  durationBadge: {
+    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  durationBadgeText: {
+    color: '#A78BFA',
+    fontSize: 10,
     fontWeight: '700',
   },
   heroTitle: {
@@ -361,8 +416,8 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.md,
     paddingVertical: 14,
   },
-  createBtnPink: {
-    backgroundColor: '#EC4899',
+  createBtnAmber: {
+    backgroundColor: '#D97706',
   },
   createBtnText: {
     color: '#FFF',

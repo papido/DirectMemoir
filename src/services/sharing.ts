@@ -9,12 +9,12 @@ export function getRoomInviteLink(roomId: string): string {
 }
 
 export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): string {
-  const isMusicVideo = room.project_type === 'music_video';
-  const modeDetails = isMusicVideo
-    ? `\n🎵 Format: 2-Minute Music Video`
-    : `\n🎬 Format: 30-Second Normal Scene (Voice & Lip-Sync)`;
+  const isFriendsHighlights = room.project_type === 'friends_highlights';
+  const modeDetails = isFriendsHighlights
+    ? `\n⭐ Format: Friends Highlights Reel`
+    : `\n🎬 Format: 30-Second Micro-Scene (Voice & Lip-Sync)`;
 
-  return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a ${isMusicVideo ? '2-minute music video' : '30-second short film'} together!\n\n🎞️ Film: "${room.title}"${modeDetails}\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
+  return `🎬 CineRelay Invite!\n\n${senderName} invited you to direct a ${isFriendsHighlights ? 'friends highlight reel' : '30-second micro-scene'} together!\n\n🎞️ Film: "${room.title}"${modeDetails}\n\n👉 Join Room Code: ${room.id}\nOr tap link: ${getRoomInviteLink(room.id)}`;
 }
 
 /**
@@ -99,9 +99,8 @@ export async function copyInviteLink(room: StoryRoom): Promise<boolean> {
  * Share completed film cut to social apps
  */
 export async function shareCompletedFilm(room: StoryRoom): Promise<boolean> {
-  const isMusicVideo = room.project_type === 'music_video';
-  const musicLine = isMusicVideo ? `\n🎵 Music: ${room.genre} @ ${room.bpm} BPM` : '';
-  const shareText = `🍿 Just premiered our collaborative ${isMusicVideo ? '2-minute music video' : '30-second AI movie'} "${room.title}" on CineRelay!${musicLine}\n🎬 Watch now: ${room.final_video_url || 'https://cinerelay.app'}`;
+  const isFriendsHighlights = room.project_type === 'friends_highlights';
+  const shareText = `🍿 Just premiered our collaborative ${isFriendsHighlights ? 'Friends Highlights' : '30-second Micro-Scene'} "${room.title}" on CineRelay!\n🎬 Watch now: ${room.final_video_url || 'https://cinerelay.app'}`;
 
   try {
     await Share.share({

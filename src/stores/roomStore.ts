@@ -162,8 +162,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       referenceImages = [],
       characterADesc,
       characterBDesc,
-      projectType = 'normal_scene',
-      audioTrackId = null
+      projectType = 'micro_scene'
     ) => {
       const user = useAuthStore.getState().user;
       if (!user) return null;
@@ -180,8 +179,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           uploadedImageUrls.push(publicUrl);
         }
 
-        const isMusicVideo = projectType === 'music_video';
-        const durationMode: DurationMode = isMusicVideo ? '2m' : '30s';
+        const durationMode: DurationMode = '30s';
 
         const newRoomData = {
           title,
@@ -199,7 +197,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
           character_b_desc: characterBDesc?.trim() || null,
           project_type: projectType,
           duration_mode: durationMode,
-          audio_track_id: audioTrackId,
         };
 
         const { data, error } = await supabase
@@ -471,7 +468,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true, error: null });
 
-        const maxTurns = (activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m') ? 12 : 3;
+        const maxTurns = 3;
 
         const isPrimaryRoomMovie = !activeRoom.movie_id || activeRoom.movie_id === activeRoom.id;
 
@@ -543,7 +540,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
           updatedTurns = [...priorTurns, newTurn].sort((a, b) => a.turn_index - b.turn_index);
         }
 
-        const isMusicVideo = activeRoom.project_type === 'music_video' || activeRoom.duration_mode === '2m';
         const isFinalCompletion = updatedTurns.length >= maxTurns;
         const currentTurnNumber = turnIndex;
 
@@ -648,17 +644,15 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
       const currentTurns = turnsData || get().turns;
       const hasImages = (activeRoom?.reference_images && activeRoom.reference_images.length > 0);
-      const isMusicVideo = activeRoom?.project_type === 'music_video' || activeRoom?.duration_mode === '2m';
       const sceneNum = turnIndex || (currentTurns.length || 1);
-      const totalScenes = isMusicVideo ? 12 : 3;
+      const isFriendsHighlights = activeRoom?.project_type === 'friends_highlights';
+      const totalScenes = isFriendsHighlights ? Math.max(1, get().members.length) : 3;
 
       set({
         isGenerating: true,
         generationStage: 1,
         extractedFrames: [],
-        generationProgress: isMusicVideo
-          ? `[Scene ${sceneNum}/${totalScenes}] Writing poetic lyrics & camera storyboard (GPT-5.6-Luna)...`
-          : `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with 2-shot voice lip-sync (GPT-5.6-Luna)...`,
+        generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with 2-shot voice lip-sync (GPT-5.6-Luna)...`,
       });
 
       // Deduct credit only on Scene 1
@@ -667,13 +661,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
         useAuthStore.getState().updateCreditsLocally(-1);
       }
 
-      // Stage 1 -> 2: Music & Audio Sync
+      // Stage 1 -> 2: Audio Sync
       setTimeout(() => {
         set({
           generationStage: 2,
-          generationProgress: isMusicVideo
-            ? `Syncing to 10s audio segment ${sceneNum} (${(sceneNum - 1) * 10}s - ${sceneNum * 10}s)...`
-            : `Syncing dialogue & sound effects for 10s Scene ${sceneNum}...`,
+          generationProgress: `Syncing dialogue & sound effects for 10s Scene ${sceneNum}...`,
         });
       }, 2500);
 
@@ -682,9 +674,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         if (get().isGenerating) {
           set({
             generationStage: 3,
-            generationProgress: isMusicVideo
-              ? `[Scene ${sceneNum}/${totalScenes}] Rendering 10s video with frame continuity (Fal.ai)...`
-              : `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai)...`,
+            generationProgress: `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai)...`,
           });
         }
       }, 5000);
@@ -695,9 +685,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           set({
             generationStage: 4,
             generationProgress: isFinal
-              ? (isMusicVideo
-                  ? 'Stitching all twelve 10s clips into final 2-minute master film with full soundtrack...'
-                  : 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...')
+              ? 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...'
               : `[Scene ${sceneNum}/${totalScenes}] Synthesizing cinematic motion & lighting...`,
           });
         }
@@ -832,12 +820,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         }
 
+        const isMovieComplete = isFinal || (isFriendsHighlights && updatedTurns.filter((t) => Boolean(t.clip_video_url)).length >= totalScenes);
+
         const finalizedRoom: StoryRoom = {
           ...(targetRoom || {} as StoryRoom),
-          status: isFinal ? 'completed' : 'in_progress',
+          status: isMovieComplete ? 'completed' : 'in_progress',
           final_song_url: edgeData?.finalSongUrl || targetRoom?.final_song_url || defaultAudio,
-          final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.final_video_url || null),
-          master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.master_video_url || null),
+          final_video_url: isMovieComplete ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.final_video_url || null),
+          master_video_url: isMovieComplete ? (edgeData?.masterVideoUrl || currentClipVideo) : (targetRoom?.master_video_url || null),
           block_video_urls: updatedBlocks,
           current_block_index: sceneNum,
           last_frame_url: extractedLastFrame || targetRoom?.last_frame_url || null,
@@ -854,7 +844,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           isGenerating: false,
           generationStage: 0,
           generationProgress: '',
-          completedFilms: isFinal
+          completedFilms: isMovieComplete
             ? [finalizedRoom, ...state.completedFilms.filter((f) => f.id !== finalizedRoom.id)]
             : state.completedFilms,
         }));
@@ -901,8 +891,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
             movies[idx] = {
               ...movies[idx],
               block_video_urls: newBlocks,
-              final_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].final_video_url || null),
-              master_video_url: isFinal ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].master_video_url || null),
+              final_video_url: isMovieComplete ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].final_video_url || null),
+              master_video_url: isMovieComplete ? (edgeData?.masterVideoUrl || currentClipVideo) : (movies[idx].master_video_url || null),
               turns: fullyMergedTurns,
               last_frame_url: extractedLastFrame || movies[idx].last_frame_url || null,
             };

@@ -110,9 +110,8 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const isMusicVideo = room.project_type === "music_video" || room.duration_mode === "2m";
-    const isNormalScene = !isMusicVideo;
-    const totalScenes = isMusicVideo ? 12 : 3;
+    const isFriendsHighlights = room.project_type === "friends_highlights";
+    const totalScenes = 3;
 
     // 2. Fetch Turns (strictly prioritize client payload turns for the active movie being directed)
     let allTurns: TurnData[] = [];
@@ -234,23 +233,16 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Determine target turns to process:
-    // If turnIndex is provided or music_video: process the single 10-second scene turn
-    // If blockIndex fallback: process block turns
+    // Determine target turn to process:
+    // Every project type (Micro-Scene or Friends Highlights) processes 10-second scene turns
     let currentBlockTurns: TurnData[] = [];
     let startTurnIdx = 0;
     let targetTurnNumber = turnIndex || (allTurns ? allTurns.length : 1);
 
-    if (turnIndex || isMusicVideo) {
-      targetTurnNumber = turnIndex || allTurns.length;
-      startTurnIdx = targetTurnNumber - 1;
-      const targetTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) || allTurns[allTurns.length - 1];
-      currentBlockTurns = [targetTurn];
-    } else {
-      startTurnIdx = (blockIndex - 1) * 3;
-      const endTurnIdx = startTurnIdx + 3;
-      currentBlockTurns = allTurns.slice(startTurnIdx, endTurnIdx);
-    }
+    targetTurnNumber = turnIndex || allTurns.length;
+    startTurnIdx = targetTurnNumber - 1;
+    const targetTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) || allTurns[allTurns.length - 1];
+    currentBlockTurns = [targetTurn];
 
     if (currentBlockTurns.length === 0) {
       return new Response(JSON.stringify({ error: `No turns found for processing` }), {
@@ -260,24 +252,11 @@ Deno.serve(async (req: Request) => {
     }
 
     console.log(
-      isMusicVideo
-        ? `🎬 [orchestrate-media] Music Video "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s)`
-        : `🎬 [orchestrate-media] Normal Scene "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`
+      `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`
     );
 
-    // 3. Fetch Audio Segments for this track (if associated with custom Suno track)
-    let audioSegments: any[] = [];
-    if (room.audio_track_id) {
-      const { data: segments } = await supabase
-        .from("audio_segments")
-        .select("*")
-        .eq("track_id", room.audio_track_id)
-        .order("segment_number", { ascending: true });
-      audioSegments = segments || [];
-    }
-
-    // Deduct credits on first turn / block if authenticated UUID user
-    const isFirstRun = isMusicVideo ? targetTurnNumber === 1 : blockIndex === 1;
+    // Deduct credits on first turn if authenticated UUID user
+    const isFirstRun = targetTurnNumber === 1;
     if (isFirstRun && room.status !== "completed" && room.created_by && isUuid) {
       try {
         await supabase.rpc("deduct_film_credit", { p_user_id: room.created_by });
@@ -291,7 +270,7 @@ Deno.serve(async (req: Request) => {
       try {
         await supabase.from("story_rooms").update({
           status: "generating_media",
-          current_block_index: isMusicVideo ? Math.ceil(targetTurnNumber / 3) : blockIndex,
+          current_block_index: 1,
         }).eq("id", roomId);
       } catch (err) {
         console.warn("[orchestrate-media] Status update warning:", err);
@@ -353,11 +332,10 @@ Deno.serve(async (req: Request) => {
     console.log(`- Character 2 (B): ${characterB || "none"}`);
 
     // =========================================================================
-    // STAGE 1: Prompt & Lyric Optimization with GPT-5.6-Luna
+    // STAGE 1: Prompt Optimization with Narrative Continuity
     // =========================================================================
-    console.log(`[Stage 1] Generating lyrics & video prompts`);
+    console.log(`[Stage 1] Generating video prompts with narrative continuity`);
 
-    let generatedLyrics: string[] = [];
     let videoPrompts: string[] = [];
 
     const expandShorthand = (text: string) => {
@@ -367,111 +345,25 @@ Deno.serve(async (req: Request) => {
         .replace(/\b[Cc]2\b/g, "Character 2");
     };
 
-    if (isNormalScene) {
-      console.log(`[Stage 1: Normal Scene] Using 2-shot directed templates with narrative continuity`);
-      const priorTurns = allTurns.filter((t: TurnData) => t.turn_index < targetTurnNumber);
-      const priorContext = priorTurns.length > 0
-        ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
-        : "";
+    const priorTurns = allTurns.filter((t: TurnData) => t.turn_index < targetTurnNumber);
+    const priorContext = priorTurns.length > 0
+      ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
+      : "";
 
-      videoPrompts = currentBlockTurns.map((t: TurnData) => {
-        const expanded = expandShorthand(t.scene_text);
-        if (hasCharacters) {
-          const char1Anchor = characterA
-            ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
-            : "";
-          const charDescriptions = [
-            charADesc ? `Character 1 appearance: ${charADesc}` : "",
-            charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
-          ].filter(Boolean).join(". ");
-          return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${priorContext ? `[Narrative Continuity: ${priorContext}]\n` : ""}${expanded}`.trim();
-        }
-        return priorContext ? `[Narrative Continuity: ${priorContext}]\n${expanded}` : expanded;
-      });
-      generatedLyrics = currentBlockTurns.map((_t: TurnData, i: number) => `Scene ${i + 1} (Dialogue Scene)`);
-    } else {
-      // Prior scenes context for narrative & camera continuity
-      const priorTurns = allTurns.filter((t: TurnData) => t.turn_index < targetTurnNumber);
-      const priorContext = priorTurns.length > 0
-        ? `\nPREVIOUS SCENES:\n${priorTurns.map((t: TurnData) => `Scene ${t.turn_index}: ${expandShorthand(t.scene_text)}`).join("\n")}`
-        : "";
-
-      const promptContext = `Scene ${targetTurnNumber}: ${expandShorthand(currentBlockTurns[0].scene_text)}`;
-
-      let charDescContext = "";
-      if (charADesc || charBDesc) {
-        charDescContext = `\nUSER-SPECIFIED CHARACTER DESCRIPTIONS:
-- Character A: ${charADesc || "Lead vocalist / protagonist"}
-- Character B: ${charBDesc || "Co-star / musical companion"}`;
+    videoPrompts = currentBlockTurns.map((t: TurnData) => {
+      const expanded = expandShorthand(t.scene_text);
+      if (hasCharacters) {
+        const char1Anchor = characterA
+          ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
+          : "";
+        const charDescriptions = [
+          charADesc ? `Character 1 appearance: ${charADesc}` : "",
+          charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
+        ].filter(Boolean).join(". ");
+        return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${priorContext ? `[Narrative Continuity: ${priorContext}]\n` : ""}${expanded}`.trim();
       }
-
-      const characterSystemGuidance = hasCharacters
-        ? `The starting reference image is Character 1 (lead character).${charDescContext}
-Maintain the exact identity, face, and visual consistency of Character 1 from the starting reference image throughout the video.
-Preserve facial features, hairstyle, clothing, body proportions, and overall appearance.`
-        : `Lead Characters: Character 1 and Character 2. Maintain identical visual features across all video cuts.`;
-
-      if (openAiKey && !forceMock) {
-        try {
-          const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${openAiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: "gpt-5.6-luna",
-              response_format: { type: "json_object" },
-              messages: [
-                {
-                  role: "system",
-                  content: `You are an elite cinematic music video director and lyricist.
-Given the current story scene (Scene ${targetTurnNumber} of 12 in a 2-minute music video):
-1. "lyrics": Array of poetic song lyrics (1 item for this 10-second scene) for a song in "${room.genre}" at ${room.bpm} BPM in ${room.musical_key}.
-2. "video_prompts": Array of detailed cinematic video prompts (1 item for this 10-second scene) formatted for Fal.ai MiniMax H3 Max Turbo, ensuring natural camera movement connecting from the prior scene.
-${characterSystemGuidance}
-Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
-                },
-                {
-                  role: "user",
-                  content: `Room: ${room.title}\nGenre: ${room.genre}\nScene Number: ${targetTurnNumber}/12${priorContext}\nCurrent Scene:\n${promptContext}`
-                }
-              ]
-            })
-          });
-
-          if (aiResponse.ok) {
-            const aiJson = await aiResponse.json();
-            const parsed = JSON.parse(aiJson.choices[0].message.content);
-            generatedLyrics = parsed.lyrics || [];
-            videoPrompts = parsed.video_prompts || [];
-          }
-        } catch (err) {
-          console.error("OpenAI prompt error, using fallback generator:", err);
-        }
-      }
-
-      if (generatedLyrics.length < currentBlockTurns.length) {
-        generatedLyrics = currentBlockTurns.map((t: TurnData) => {
-          return `[Scene ${targetTurnNumber}] ${t.scene_text.slice(0, 40)}... in the rhythm of ${room.genre}`;
-        });
-      }
-
-      if (videoPrompts.length < currentBlockTurns.length) {
-        const charAString = charADesc || "Lead performer, styled in cinematic costume";
-        const charBString = charBDesc || "Co-star performer, harmonizing and gesturing";
-
-        videoPrompts = currentBlockTurns.map((t: TurnData) => {
-          if (hasCharacters) {
-            const char1Anchor = characterA
-              ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
-              : "";
-            return `${char1Anchor} ${charDescContext} Character 1 and Character 2 are ${expandShorthand(t.scene_text)}. Cinematic lighting, natural movement, realistic facial expressions.`.trim();
-          }
-          return `Cinematic 16:9 ${room.genre} music video featuring two lead characters: ${charAString}, and ${charBString}. Character 1 and Character 2 are ${expandShorthand(t.scene_text)}. 35mm lens, smooth camera movement.`;
-        });
-      }
-    }
+      return priorContext ? `[Narrative Continuity: ${priorContext}]\n${expanded}` : expanded;
+    });
 
     // Save generated lyrics to turns
     if (isUuid) {
@@ -614,16 +506,15 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
     };
 
     for (let i = 0; i < currentBlockTurns.length; i++) {
-      const overallSceneIdx = isMusicVideo ? targetTurnNumber : startTurnIdx + i + 1;
+      const overallSceneIdx = targetTurnNumber;
       let clipUrl = "";
       let lastFrameUrl: string | null = null;
 
       // Audio conditioning
       const characterVoiceAudios = [currentBlockTurns[i]?.shot_1_audio_url, currentBlockTurns[i]?.shot_2_audio_url].filter(Boolean) as string[];
-      const currentSegment = audioSegments[overallSceneIdx - 1] || null;
       const segmentVocalAudioUrl = characterVoiceAudios.length > 0
         ? characterVoiceAudios[0]
-        : (currentSegment?.vocal_segment_url || currentSegment?.audio_segment_url || finalSongUrl);
+        : finalSongUrl;
 
       console.log(`[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}`);
 
@@ -631,89 +522,67 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         clipUrl = currentBlockTurns[i].clip_video_url!;
         console.log(`🎬 [Scene ${overallSceneIdx}] Final stitch mode: reusing existing clip: ${clipUrl}`);
       } else if (falKey && !forceMock) {
-        if (isNormalScene) {
-          // =========================================================================
-          // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
-          // =========================================================================
-          const t = currentBlockTurns[i];
-          const priorTurns = allTurns.filter((pt: TurnData) => pt.turn_index < overallSceneIdx);
-          // Visual Continuity Anchor without leaking previous action sequences into the current 10s video
-          const priorContext = priorTurns.length > 0
-            ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
-            : "";
+        // =========================================================================
+        // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
+        // =========================================================================
+        const t = currentBlockTurns[i];
+        const priorTurns = allTurns.filter((pt: TurnData) => pt.turn_index < overallSceneIdx);
+        // Visual Continuity Anchor without leaking previous action sequences into the current 10s video
+        const priorContext = priorTurns.length > 0
+          ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
+          : "";
 
-          // Resolve previous scene last-frame screenshot
-          const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
-          const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
-            (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
-            null;
+        // Resolve previous scene last-frame screenshot
+        const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
+        const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
+          (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
+          null;
 
-          const authorAvatar = (t as any).author_profile?.avatar_url || null;
-          let sceneStartingImage: string | null = null;
-          let charAnchor = "";
+        const authorAvatar = (t as any).author_profile?.avatar_url || null;
+        let sceneStartingImage: string | null = null;
+        let charAnchor = "";
 
-          // Character and visual continuity anchor:
-          // Use characterA (the user-uploaded lead character photo) as the primary visual reference across all scenes.
-          // This guarantees consistent character facial features, skin tone, and styling without risks of black or corrupt intermediate frames.
-          if (isRealPhotoUrl(characterA)) {
-            sceneStartingImage = characterA;
-            charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
-            console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
-          } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
-            sceneStartingImage = previousLastFrameUrl;
-            charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
-            console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
-          } else if (isRealPhotoUrl(authorAvatar)) {
-            sceneStartingImage = authorAvatar;
-          }
-
-          const sceneSubject = t.shot_1_subject || t.scene_text || "Lead character in cinematic environment";
-          const sceneCamera = t.shot_1_camera || "Smooth cinematic camera tracking, 35mm lens, atmospheric lighting";
-          const sceneAction = t.shot_1_action || "Engages naturally in the scene with expressive movement and presence";
-          const sceneDialogue = t.shot_1_dialogue || "";
-          const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
-
-          const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
-
-          const isFinalScene = overallSceneIdx >= 3;
-          let scenePrompt = basePrompt;
-          if (isFinalScene) {
-            // Scene 3 / Final Scene: let user decide the action completely without forced final-second directives
-            scenePrompt = basePrompt;
-          } else if (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera")) {
-            scenePrompt = `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
-          }
-
-          console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
-          console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
-
-          clipUrl = await renderFalMinimaxClip({
-            prompt: scenePrompt,
-            imageUrl: sceneStartingImage,
-            duration: 10,
-            label: `Scene ${overallSceneIdx} (10s Lead Cut)`
-          });
-        } else {
-          // Music Video: 10s clip with visual continuity
-          const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
-          const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
-            (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
-            null;
-
-          let startImageUrl: string | null = null;
-          if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
-            startImageUrl = previousLastFrameUrl;
-          } else if (isRealPhotoUrl(characterA)) {
-            startImageUrl = characterA;
-          }
-
-          clipUrl = await renderFalMinimaxClip({
-            prompt: videoPrompts[i],
-            imageUrl: startImageUrl,
-            duration: 10,
-            label: `Music Video Scene ${overallSceneIdx}`
-          });
+        // Character and visual continuity anchor:
+        // Use characterA (the user-uploaded lead character photo) as the primary visual reference across all scenes.
+        // This guarantees consistent character facial features, skin tone, and styling without risks of black or corrupt intermediate frames.
+        if (isRealPhotoUrl(characterA)) {
+          sceneStartingImage = characterA;
+          charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+          console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
+        } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+          sceneStartingImage = previousLastFrameUrl;
+          charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
+          console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
+        } else if (isRealPhotoUrl(authorAvatar)) {
+          sceneStartingImage = authorAvatar;
         }
+
+        const sceneSubject = t.shot_1_subject || t.scene_text || "Lead character in cinematic environment";
+        const sceneCamera = t.shot_1_camera || "Smooth cinematic camera tracking, 35mm lens, atmospheric lighting";
+        const sceneAction = t.shot_1_action || "Engages naturally in the scene with expressive movement and presence";
+        const sceneDialogue = t.shot_1_dialogue || "";
+        const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
+
+        const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+
+        const isFinalScene = overallSceneIdx >= totalScenes;
+        let scenePrompt = basePrompt;
+        if (isFriendsHighlights || isFinalScene) {
+          // Friends Highlights or Final Scene: direct action naturally without forced freeze-in-place directives
+          scenePrompt = basePrompt;
+        } else if (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera")) {
+          scenePrompt = `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
+        }
+
+        console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
+        console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
+
+        clipUrl = await renderFalMinimaxClip({
+          prompt: scenePrompt,
+          imageUrl: sceneStartingImage,
+          duration: 10,
+          label: `Scene ${overallSceneIdx} (10s Lead Cut)`
+        });
       }
 
       // If no video clip was produced, cancel generation immediately (no fallback)
@@ -970,11 +839,7 @@ Respond ONLY with JSON containing keys "lyrics" and "video_prompts".`
         }
       }
 
-      console.log(
-        isMusicVideo
-          ? `✅ [Scene ${targetTurnNumber} Done] 10s video saved. Ready for turn ${targetTurnNumber + 1}`
-          : `✅ [Block ${blockIndex} Done] 30s milestone saved.`
-      );
+      console.log(`✅ [Scene ${targetTurnNumber} Done] 10s video saved. Ready for next scene.`);
     }
 
     return new Response(

@@ -75,9 +75,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 }) => {
   const currentUser = useAuthStore((s) => s.user);
   const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } = useRoomStore();
+  const members = useRoomStore((s) => s.members);
   const [sceneText, setSceneText] = useState('');
   const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
-    room.project_type || 'normal_scene'
+    room.project_type || 'micro_scene'
   );
   const [currentGenre, setCurrentGenre] = useState<string>(
     room.genre || '80s Synthwave'
@@ -281,7 +282,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.");
       setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
       setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
-      setShot1Dialogue('Mia smirks: "Not on my watch, Leo!"');
+      setShot1Dialogue('Mia smirks: "Not on my watch, Leo!" while running.');
       setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
     } else {
       // Scene 3: The Payoff / Resolution (Peace & Sharing)
@@ -293,8 +294,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     }
   };
 
-  const isMusicVideo = currentProjectType === 'music_video';
-  const maxTurns = (isMusicVideo || room.duration_mode === '2m') ? 12 : 3;
+  const isFriendsHighlights = currentProjectType === 'friends_highlights';
+  const maxTurns = isFriendsHighlights ? Math.max(1, members.length) : 3;
 
   // Preserve targeted scene index in state so realtime room sync never reverts index back to 1
   const initialTargetIndex = room.target_scene_index && room.target_scene_index >= 1
@@ -407,7 +408,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     try {
       await updateRoom(room.id, {
         project_type: newType,
-        duration_mode: newType === 'music_video' ? '2m' : '30s',
+        duration_mode: '30s',
       });
     } catch (err) {
       console.warn('Failed to update room project type:', err);
@@ -587,10 +588,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
     const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
     const sSound = expandCharacterShorthand(shot1Sound.trim());
-    const isFinalScene = currentTurnIndex >= 3;
-    const finalEnding = isFinalScene
+    const isFinalScene = currentTurnIndex >= maxTurns;
+    const finalEnding = (isFriendsHighlights || isFinalScene)
       ? ''
-      : 'In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.';
+      : '\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.';
 
     return `[10-Second Cinematic Scene Directing]
 Subject: ${sSubject}
@@ -600,12 +601,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
   };
 
   const handleSubmit = async () => {
-    const isNormalScene = room.project_type !== 'music_video';
+    const isDirectedScene = true;
 
     let finalPrompt = '';
     let shotData: Partial<StoryTurn> | undefined = undefined;
 
-    if (isNormalScene) {
+    if (isDirectedScene) {
       finalPrompt = format10sPrompt();
 
       const sSubject = expandCharacterShorthand(shot1Subject.trim()) || 'Lead character in the scene.';
@@ -625,8 +626,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     } else {
       if (!sceneText.trim()) return;
       let text = expandCharacterShorthand(sceneText.trim());
-      const isFinalScene = currentTurnIndex >= 3;
-      if (!isFinalScene && !text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
+      const isFinalScene = currentTurnIndex >= maxTurns;
+      if (!isFriendsHighlights && !isFinalScene && !text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
         text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
       }
       finalPrompt = text;
@@ -745,6 +746,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
         setTempPhotoUri(result.assets[0].uri);
+        setTempDescText('');
       }
     } catch (err: any) {
       console.warn('Camera photo error:', err);
@@ -771,6 +773,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
         setTempPhotoUri(result.assets[0].uri);
+        setTempDescText('');
       }
     } catch (err: any) {
       console.warn('Gallery picker error:', err);
@@ -847,8 +850,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
   const handleSaveCharacterDetails = async () => {
     if (!activeSlotForModal) return;
     const slot = activeSlotForModal;
-    const trimmed = tempDescText.trim();
     const photoUriToSave = tempPhotoUri;
+    // When a photo is provided, clear appearance text so only the visual photo reference is used
+    const trimmed = photoUriToSave ? '' : tempDescText.trim();
     setIsSavingChar(true);
 
     try {
@@ -957,7 +961,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           </Text>
           <Text style={styles.headerSub}>
             Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns}
-            {isMusicVideo ? ' • 2m Scene' : ' • 30s Scene'}
+            {currentProjectType === 'friends_highlights' ? ' • Friends Highlights' : ' • 30s Micro-Scene'}
           </Text>
         </View>
         <CreditBadge />
@@ -1168,15 +1172,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           <View style={styles.editorHeader}>
             <Sparkles size={16} color="#8B5CF6" />
             <Text style={styles.editorHeading}>
-              {isMusicVideo
-                ? `Write Scene ${Math.min(maxTurns, currentTurnIndex)}`
-                : `Direct Scene ${Math.min(maxTurns, currentTurnIndex)} (10s Scene)`}
+              Direct Scene {Math.min(maxTurns, currentTurnIndex)} (10s Scene)
             </Text>
           </View>
 
-          {!isMusicVideo ? (
-            <>
-              {/* 10s Scene Studio Header Actions */}
+          {/* 10s Scene Studio Header Actions */}
               <View style={styles.directorActionRow}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <View style={styles.shotPill}>
@@ -1286,7 +1286,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                     currentTurnIndex === 1
                       ? 'e.g. Says: "There can only be one."'
                       : currentTurnIndex === 2
-                      ? 'e.g. Says: "Not on my watch, Leo!"'
+                      ? 'e.g. Says: "Not on my watch, Leo!" while running.'
                       : 'e.g. Says: "Truce. But coffee is on you next time."'
                   }
                   placeholderTextColor={THEME.colors.textDim}
@@ -1316,32 +1316,6 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   keyboardAppearance="dark"
                 />
               </View>
-            </>
-          ) : (
-            <>
-              {/* Music Video Freeform Prompt / Lyrics Studio */}
-              <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabel}>Scene Prompt & Lyrics</Text>
-                {renderRecordButton('mv_prompt')}
-              </View>
-
-              <Text style={styles.inspirationText}>
-                💡 Tip: Only 1 character is singing at a time
-              </Text>
-
-              <TextInput
-                style={styles.textArea}
-                placeholder="Describe Character A and Character B's actions, singing performance, lighting, and camera movements..."
-                placeholderTextColor={THEME.colors.textDim}
-                multiline
-                numberOfLines={5}
-                textAlignVertical="top"
-                value={sceneText}
-                onChangeText={setSceneText}
-                keyboardAppearance="dark"
-              />
-            </>
-          )}
 
           <TouchableOpacity
             style={[styles.submitBtn, isLoading && styles.disabledSubmitBtn]}
@@ -1356,7 +1330,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
                   {currentTurnIndex >= maxTurns
-                    ? (isMusicVideo ? 'Render & Stitch 2m Music Video' : 'Render & Stitch 30s Master Film')
+                    ? (isFriendsHighlights
+                        ? `Render Scene ${currentTurnIndex} (10s) & Complete Highlights`
+                        : 'Render & Stitch 30s Master Film')
                     : `Render Scene ${currentTurnIndex} (10s) & Pass Relay`}
                 </Text>
               </>
@@ -1473,35 +1449,45 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               <View style={styles.modalTextHeaderRow}>
                 <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE</Text>
                 <TouchableOpacity
-                  style={styles.fillHintBtn}
+                  style={[styles.fillHintBtn, Boolean(tempPhotoUri) && styles.fillHintBtnDisabled]}
                   onPress={() => {
+                    if (tempPhotoUri) return;
                     setTempDescText('Lead Character, tall athletic build, sharp jawline, short dark styled hair, wearing a tailored charcoal black jacket, intense focused eyes.');
                   }}
-                  activeOpacity={0.7}
+                  activeOpacity={tempPhotoUri ? 1 : 0.7}
+                  disabled={Boolean(tempPhotoUri)}
                 >
-                  <Sparkles size={11} color="#FACC15" />
-                  <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                  <Sparkles size={11} color={tempPhotoUri ? THEME.colors.textDim : "#FACC15"} />
+                  <Text style={[styles.fillHintBtnText, Boolean(tempPhotoUri) && styles.fillHintBtnTextDisabled]}>Fill Hints</Text>
                 </TouchableOpacity>
               </View>
 
               <TextInput
-                style={styles.charDescModalInput}
-                placeholder="e.g. Lead Character, tall athletic build, short dark hair, wearing a tailored jacket, intense focused eyes."
+                style={[
+                  styles.charDescModalInput,
+                  Boolean(tempPhotoUri) && styles.charDescModalInputDisabled,
+                ]}
+                placeholder={
+                  tempPhotoUri
+                    ? "Appearance locked to uploaded reference photo. Remove photo to describe manually."
+                    : "e.g. Lead Character, tall athletic build, short dark hair, wearing a tailored jacket, intense focused eyes."
+                }
                 placeholderTextColor={THEME.colors.textDim}
                 value={tempDescText}
                 onChangeText={setTempDescText}
+                editable={!tempPhotoUri}
                 multiline
                 numberOfLines={4}
                 textAlignVertical="top"
                 keyboardAppearance="dark"
               />
 
-              {/* In-Modal Notice when photo is inserted/snapped and text prompt is not empty */}
-              {tempPhotoUri && tempDescText.trim().length > 0 ? (
+              {/* In-Modal Notice when photo reference is active */}
+              {tempPhotoUri ? (
                 <View style={styles.modalNoticeBanner}>
-                  <AlertCircle size={15} color="#F59E0B" />
-                  <Text style={styles.modalNoticeBannerText}>
-                    Both photo reference & appearance text prompt will be used together for character consistency.
+                  <AlertCircle size={15} color="#10B981" />
+                  <Text style={[styles.modalNoticeBannerText, { color: '#6EE7B7' }]}>
+                    Photo reference is active. Appearance description and hints are locked to your uploaded photo. Remove the photo above if you wish to describe appearance with text.
                   </Text>
                 </View>
               ) : null}
@@ -2135,11 +2121,19 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     gap: 4,
   },
+  fillHintBtnDisabled: {
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    opacity: 0.5,
+  },
   fillHintBtnText: {
     color: '#FACC15',
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.3,
+  },
+  fillHintBtnTextDisabled: {
+    color: THEME.colors.textDim,
   },
   fieldLabelRow: {
     flexDirection: 'row',
@@ -2419,6 +2413,12 @@ const styles = StyleSheet.create({
     minHeight: 100,
     textAlignVertical: 'top',
     marginBottom: 16,
+  },
+  charDescModalInputDisabled: {
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    color: THEME.colors.textDim,
+    opacity: 0.65,
   },
   modalActionsRow: {
     flexDirection: 'row',

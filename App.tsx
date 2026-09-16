@@ -16,7 +16,6 @@ import { LobbyScreen } from './src/screens/LobbyScreen';
 import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
 import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
-import { MusicGenerationScreen } from './src/screens/MusicGenerationScreen';
 import { MainTabNavigator } from './src/navigation/MainTabNavigator';
 import { DirectorProfileModal } from './src/components/DirectorProfileModal';
 import { PaywallModal } from './src/components/PaywallModal';
@@ -32,7 +31,6 @@ export type RootStackParamList = {
   StoryRoom: { room: StoryRoom; originTab?: 'HomeTab' | 'CrewTab' };
   GenerationStudio: { room: StoryRoom };
   FilmPremiere: { room: StoryRoom };
-  MusicGeneration: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -123,7 +121,7 @@ export default function App() {
             {({ navigation }) => (
               <MainTabNavigator
                 onOpenCreate={(mode) => {
-                  navigation.navigate('CreateRoom', { initialProjectType: mode || 'normal_scene' });
+                  navigation.navigate('CreateRoom', { initialProjectType: mode || 'micro_scene' });
                 }}
                 onOpenRoom={(room, directToStory, originTab) => {
                   if (directToStory) {
@@ -151,13 +149,10 @@ export default function App() {
           <Stack.Screen name="CreateRoom">
             {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'CreateRoom'>) => (
               <CreateRoomScreen
-                initialProjectType={route.params?.initialProjectType || 'normal_scene'}
+                initialProjectType={route.params?.initialProjectType || 'micro_scene'}
                 onBack={() => navigation.goBack()}
                 onRoomCreated={(room) => {
                   navigation.replace('Lobby', { room });
-                }}
-                onOpenMusicStudio={() => {
-                  navigation.navigate('MusicGeneration');
                 }}
               />
             )}
@@ -220,18 +215,7 @@ export default function App() {
                 }}
                 onNewFilm={() => {
                   resetActiveRoom();
-                  navigation.navigate('CreateRoom', { initialProjectType: 'normal_scene' });
-                }}
-              />
-            )}
-          </Stack.Screen>
-
-          <Stack.Screen name="MusicGeneration">
-            {({ navigation }) => (
-              <MusicGenerationScreen
-                onBack={() => navigation.goBack()}
-                onTrackReady={(_trackId, _audioUrl) => {
-                  navigation.navigate('CreateRoom', { initialProjectType: 'music_video' });
+                  navigation.navigate('CreateRoom', { initialProjectType: 'micro_scene' });
                 }}
               />
             )}

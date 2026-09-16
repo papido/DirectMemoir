@@ -2,13 +2,9 @@
 
 export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'completed';
 
-export type TrackStatus = 'generating' | 'selection_pending' | 'separating' | 'ready' | 'failed';
+export type ProjectType = 'friends_highlights' | 'micro_scene';
 
-export type VocalistType = 'male' | 'female';
-
-export type ProjectType = 'normal_scene' | 'music_video';
-
-export type DurationMode = '30s' | '2m';
+export type DurationMode = '30s';
 
 export interface UserProfile {
   id: string;
@@ -18,58 +14,6 @@ export interface UserProfile {
   rc_customer_id?: string;
   device_id?: string;
   created_at?: string;
-}
-
-export interface CandidateTrack {
-  index: number;
-  id: string;
-  title: string;
-  audio_url: string;
-  image_url?: string;
-  duration?: number;
-  tags?: string[];
-}
-
-export interface AudioSegment {
-  id: string;
-  track_id: string;
-  room_id?: string | null;
-  segment_number: number;
-  start_time: number;
-  end_time: number;
-  audio_segment_url: string;
-  vocal_segment_url?: string | null;
-  instrumental_segment_url?: string | null;
-  is_chorus?: boolean;
-  segment_type?: string;
-  status: string;
-  created_at?: string;
-}
-
-export interface AudioTrack {
-  id: string;
-  user_id: string;
-  task_id?: string | null;
-  title?: string | null;
-  prompt: string;
-  tags?: string[];
-  vocalist_type?: VocalistType;
-  duration_mode?: DurationMode;
-  candidate_tracks?: CandidateTrack[];
-  selected_track_index?: number;
-  status: TrackStatus;
-  full_audio_path?: string | null;
-  vocals_path?: string | null;
-  instrumental_path?: string | null;
-  chorus_audio_path?: string | null;
-  chorus_start_time?: number;
-  chorus_end_time?: number;
-  duration_seconds?: number;
-  audio_metadata?: Record<string, any>;
-  metadata?: Record<string, any>;
-  error_message?: string | null;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface StoryRoom {
@@ -91,11 +35,10 @@ export interface StoryRoom {
   character_b_url?: string | null;
   character_a_desc?: string | null;
   character_b_desc?: string | null;
-  audio_track_id?: string | null; // Associated custom Suno v5.5 + Demucs stems track
   duration_mode?: DurationMode;
   project_type?: ProjectType;
-  block_video_urls?: string[]; // Array of 30s milestone video URLs (up to 4 for 2m cut)
-  current_block_index?: number; // 1 to 4
+  block_video_urls?: string[]; // Array of 30s milestone video URLs
+  current_block_index?: number; // 1 to 3
   last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
@@ -162,18 +105,6 @@ export interface RoomMember {
   profile?: UserProfile;
 }
 
-export interface GenreConfig {
-  id: string;
-  name: string;
-  tagline: string;
-  description: string;
-  defaultBpm: number;
-  defaultKey: string;
-  accentColor: string;
-  gradientColors: [string, string];
-  previewAudioUrl: string;
-  iconName: string;
-}
 
 export interface CreditPackage {
   id: string;

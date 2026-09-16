@@ -94,7 +94,7 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
           <CrewScreen
             route={route}
             onOpenRoom={onOpenRoom}
-            onOpenCreate={() => onOpenCreate('normal_scene')}
+            onOpenCreate={() => onOpenCreate('micro_scene')}
           />
         )}
       </Tab.Screen>
