@@ -66,7 +66,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <View style={styles.logoBadge}>
             <Film size={36} color="#8B5CF6" />
           </View>
-          <Text style={styles.brandTitle}>CINERELAY</Text>
+          <Text style={styles.brandTitle}>DIRECTMEMOIR</Text>
           <Text style={styles.brandSubtitle}>Collaborative AI Short Films With Friends</Text>
           <View style={styles.creditGiftBadge}>
             <Zap size={14} color="#F59E0B" fill="#F59E0B" />

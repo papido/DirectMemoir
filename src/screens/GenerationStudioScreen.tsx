@@ -74,7 +74,7 @@ export const GenerationStudioScreen: React.FC<GenerationStudioScreenProps> = ({
           <Text style={styles.title}>"{room.title}"</Text>
           {room.project_type === 'friends_highlights' ? (
             <Text style={[styles.genreTag, { color: '#F59E0B' }]}>
-              ⭐ Friends Highlights (Turn-by-Turn Assembly)
+              ⭐ Friends Highlights (Individual & Collaborative)
             </Text>
           ) : (
             <Text style={[styles.genreTag, { color: '#22D3EE' }]}>

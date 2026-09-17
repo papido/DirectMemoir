@@ -34,6 +34,7 @@ import {
   Lock,
   RotateCcw,
   X,
+  LogOut,
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
@@ -76,6 +77,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     createRoom,
     updateRoom,
     deleteRoom,
+    leaveRoom,
     fetchUserRooms,
     isLoading: isRoomLoading,
   } = useRoomStore();
@@ -158,8 +160,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [isDirectingScene, setIsDirectingScene] = useState(false);
   const [isStitching, setIsStitching] = useState(false);
 
-  // Find currently selected room
-  const selectedRoom = userRooms.find((r) => r.id === selectedRoomId) || (userRooms.length > 0 ? userRooms[0] : null);
+  // Find currently selected room (supports full UUID or prefix code matching across userRooms and activeRoom)
+  const selectedRoom =
+    userRooms.find((r) => r.id === selectedRoomId || (selectedRoomId && r.id.toLowerCase().startsWith(selectedRoomId.toLowerCase()))) ||
+    (activeRoom && (activeRoom.id === selectedRoomId || (selectedRoomId && activeRoom.id.toLowerCase().startsWith(selectedRoomId.toLowerCase()))) ? activeRoom : null) ||
+    (userRooms.length > 0 ? userRooms[0] : null);
+
+  // Sync selectedRoomId whenever selectedRoom is resolved
+  useEffect(() => {
+    if (selectedRoom && selectedRoom.id !== selectedRoomId) {
+      setSelectedRoomId(selectedRoom.id);
+    }
+  }, [selectedRoom?.id]);
 
   // Scroll Refs
   const verticalScrollRef = useRef<ScrollView>(null);
@@ -362,7 +374,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         });
       }
 
-      setShortMovies(list);
+      setShortMovies((prev) => {
+        if (JSON.stringify(prev) === JSON.stringify(list)) {
+          return prev;
+        }
+        return list;
+      });
       setSelectedMovieId((prev) => {
         if (prev && list.some((m) => m.id === prev)) return prev;
         return list[0]?.id || null;
@@ -370,7 +387,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     } catch (err) {
       console.warn('Failed to load short movies:', err);
     }
-  }, [selectedRoom?.id, selectedRoom?.final_video_url, selectedRoom?.master_video_url, selectedRoom?.title, selectedRoom?.character_a_url, selectedRoom?.character_b_url, selectedRoom?.character_a_desc, selectedRoom?.character_b_desc, selectedRoom?.reference_images, selectedRoom?.block_video_urls]);
+  }, [
+    selectedRoom?.id,
+    selectedRoom?.final_video_url,
+    selectedRoom?.master_video_url,
+    selectedRoom?.title,
+    selectedRoom?.character_a_url,
+    selectedRoom?.character_b_url,
+    selectedRoom?.character_a_desc,
+    selectedRoom?.character_b_desc,
+    (selectedRoom?.reference_images || []).join(','),
+    (selectedRoom?.block_video_urls || []).join(','),
+  ]);
 
   useEffect(() => {
     loadShortMoviesForRoom();
@@ -451,8 +479,47 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     return Array.from(map.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
   }, [isSelectedMovieActiveRoom, turns, activeRoom?.movie_id, activeRoom?.id, currentMovie.id, currentMovie.turns, selectedRoom?.block_video_urls, currentMovie?.block_video_urls]);
 
+  // Resolve Admin vs Director Crew Members
+  const roomCreatorId = selectedRoom?.created_by;
+  const adminMember = (roomCreatorId ? members.find((m) => m.user_id === roomCreatorId) : null) || (
+    roomCreatorId && currentUser?.id === roomCreatorId
+      ? {
+          room_id: selectedRoom?.id || '',
+          user_id: currentUser.id,
+          joined_at: selectedRoom?.created_at || new Date().toISOString(),
+          profile: currentUser,
+        }
+      : (members.length > 0 ? members[0] : null)
+  );
+
+  const adminProfile = adminMember?.profile;
+  const isAdminSelf = Boolean(currentUser?.id && adminMember?.user_id === currentUser.id);
+
+  // Director members (all members except the admin)
+  const directorMembers: typeof members = [];
+  const seenDirectorIds = new Set<string>();
+
+  members.forEach((m) => {
+    if (m.user_id && m.user_id !== adminMember?.user_id && !seenDirectorIds.has(m.user_id)) {
+      seenDirectorIds.add(m.user_id);
+      directorMembers.push(m);
+    }
+  });
+
+  // If current user is not admin and not yet in directorMembers, ensure they appear as a joined Director
+  if (currentUser?.id && currentUser.id !== adminMember?.user_id && !seenDirectorIds.has(currentUser.id)) {
+    directorMembers.push({
+      room_id: selectedRoom?.id || '',
+      user_id: currentUser.id,
+      joined_at: new Date().toISOString(),
+      profile: currentUser,
+    });
+  }
+
+  const effectiveTotalCrew = Math.max(1, (adminMember ? 1 : 0) + directorMembers.length);
+
   const isFriendsHighlights = (currentMovie.project_type || selectedRoom?.project_type) === 'friends_highlights';
-  const totalCrewCount = Math.max(1, members.length);
+  const totalCrewCount = effectiveTotalCrew;
   const totalScenesInCarousel = isFriendsHighlights ? totalCrewCount : 3;
   const requiredScenes = totalScenesInCarousel;
   const allScenesCompleted = activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= requiredScenes;
@@ -545,19 +612,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     fetchUserRooms();
   }, [currentUser?.id]);
 
-  // Synchronize selection on mount or when userRooms change
-  useEffect(() => {
-    if (!selectedRoomId && userRooms.length > 0) {
-      setSelectedRoomId(userRooms[0].id);
-    }
-  }, [userRooms, selectedRoomId]);
-
   // Load selected room turns, members, and details & subscribe to real-time events
   useEffect(() => {
     if (selectedRoom?.id) {
       loadRoomDetails(selectedRoom.id);
       subscribeToRoom(selectedRoom.id);
     }
+  }, [selectedRoom?.id]);
+
+  // Periodic refresh when viewing a room to guarantee live sync of crew members and room status
+  useEffect(() => {
+    if (!selectedRoom?.id) return;
+    const interval = setInterval(() => {
+      loadRoomDetails(selectedRoom.id);
+    }, 4000);
+    return () => clearInterval(interval);
   }, [selectedRoom?.id]);
 
   const isAnySceneRendering = activeTurns.some((t) => Boolean(t) && !t.clip_video_url) || isGenerating;
@@ -572,15 +641,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [selectedRoom?.id, isAnySceneRendering, loadShortMoviesForRoom]);
+  }, [selectedRoom?.id, isAnySceneRendering]);
 
-  // When generation state changes (e.g. completes), immediately reload short movies and room details
+  // When generation completes, immediately reload short movies and room details
+  const prevIsGeneratingRef = useRef(isGenerating);
   useEffect(() => {
-    if (!isGenerating && selectedRoom?.id) {
+    if (prevIsGeneratingRef.current && !isGenerating && selectedRoom?.id) {
       loadShortMoviesForRoom();
       loadRoomDetails(selectedRoom.id);
     }
-  }, [isGenerating, selectedRoom?.id, loadShortMoviesForRoom]);
+    prevIsGeneratingRef.current = isGenerating;
+  }, [isGenerating, selectedRoom?.id]);
 
   // Synchronize roomStore turns changes into the short movie cache and shortMovies state immediately
   useEffect(() => {
@@ -651,28 +722,47 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [roomToEdit, setRoomToEdit] = useState<StoryRoom | null>(null);
   const [editRoomTitleText, setEditRoomTitleText] = useState('');
 
-  // Edit or Delete Crew Room on Long Press with action alert (like short movies item)
+  // Edit or Delete Crew Room on Long Press with action alert (restricted by role)
   const handleLongPressRoom = (room: StoryRoom) => {
-    Alert.alert(
-      room.title,
-      'Choose an action for this crew room:',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Edit Title',
-          onPress: () => {
-            setRoomToEdit(room);
-            setEditRoomTitleText(room.title);
-            setIsEditRoomTitleModalOpen(true);
+    const isHost = Boolean(currentUser?.id && room.created_by === currentUser.id);
+
+    if (isHost) {
+      // Host / Admin: Can Edit Title or Delete Room
+      Alert.alert(
+        room.title,
+        'Choose an action for this crew room (Host / Admin):',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Edit Title',
+            onPress: () => {
+              setRoomToEdit(room);
+              setEditRoomTitleText(room.title);
+              setIsEditRoomTitleModalOpen(true);
+            },
           },
-        },
-        {
-          text: 'Delete Room',
-          style: 'destructive',
-          onPress: () => handleDeleteRoom(room),
-        },
-      ]
-    );
+          {
+            text: 'Delete Room',
+            style: 'destructive',
+            onPress: () => handleDeleteRoom(room),
+          },
+        ]
+      );
+    } else {
+      // Non-Admin Director: Can only Leave Room (cannot edit title or delete)
+      Alert.alert(
+        room.title,
+        'Choose an action for this crew room (Director):',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Leave Room',
+            style: 'destructive',
+            onPress: () => handleLeaveRoom(room),
+          },
+        ]
+      );
+    }
   };
 
   const handleSaveEditedRoomTitle = async () => {
@@ -691,7 +781,33 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     setRoomToEdit(null);
   };
 
-  // Delete Crew Room on Long Press with confirmation alert
+  // Leave Crew Room for non-admin members with confirmation alert
+  const handleLeaveRoom = (room: StoryRoom) => {
+    Alert.alert(
+      'Leave Crew Room',
+      `Are you sure you want to leave "${room.title}"? You will be removed from this crew.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave Room',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              if (selectedRoomId === room.id) {
+                const remaining = userRooms.filter((r) => r.id !== room.id);
+                setSelectedRoomId(remaining.length > 0 ? remaining[0].id : null);
+              }
+              await leaveRoom(room.id);
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to leave crew room.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // Delete Crew Room on Long Press with confirmation alert (for Host/Admin)
   const handleDeleteRoom = (room: StoryRoom) => {
     Alert.alert(
       'Delete Crew Room',
@@ -703,11 +819,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteRoom(room.id);
               if (selectedRoomId === room.id) {
                 const remaining = userRooms.filter((r) => r.id !== room.id);
                 setSelectedRoomId(remaining.length > 0 ? remaining[0].id : null);
               }
+              await deleteRoom(room.id);
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to delete crew room.');
             }
@@ -1314,10 +1430,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                   <Text style={styles.membersSectionTitle}>Crew Members</Text>
                   <View style={styles.memberCountBadge}>
                     <Text style={styles.memberCountText}>
-                      {members.length > 0 ? members.length : 1}
+                      {effectiveTotalCrew}
                     </Text>
                   </View>
                 </View>
+
+                {/* Non-Admin Members can easily Leave Room from header */}
+                {!isAdminSelf && selectedRoom && (
+                  <TouchableOpacity
+                    style={styles.leaveRoomHeaderBtn}
+                    onPress={() => handleLeaveRoom(selectedRoom)}
+                    activeOpacity={0.7}
+                  >
+                    <LogOut size={13} color="#EF4444" style={{ marginRight: 4 }} />
+                    <Text style={styles.leaveRoomHeaderBtnText}>Leave Room</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               {/* Members Avatar Row */}
@@ -1327,47 +1455,58 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                 nestedScrollEnabled={true}
                 contentContainerStyle={styles.membersAvatarRow}
               >
-                {/* Admin Member (Always shown first) */}
-                <View style={styles.memberAvatarCol}>
-                  <View style={styles.avatarBorderWrapper}>
-                    <Image
-                      source={{
-                        uri:
-                          (members[0]?.profile?.avatar_url) ||
-                          currentUser?.avatar_url ||
-                          'https://api.dicebear.com/7.x/bottts/png?seed=admin',
-                      }}
-                      style={styles.memberAvatarImg}
-                    />
-                    <View style={styles.adminCrownBadge}>
-                      <Crown size={10} color="#000" />
-                    </View>
-                  </View>
-                  <Text style={styles.memberNameText} numberOfLines={1}>
-                    {members[0]?.profile?.username || currentUser?.username || 'Admin'}
-                  </Text>
-                  <Text style={styles.memberRoleTag}>Admin / Host</Text>
-                </View>
-
-                {/* Remaining Crew Members */}
-                {members.slice(1).map((m, idx) => (
-                  <View key={m.user_id || idx} style={styles.memberAvatarCol}>
-                    <View style={styles.avatarBorderWrapperMuted}>
+                {/* Admin Member (Host, always crowned and shown first) */}
+                {adminMember && (
+                  <View style={styles.memberAvatarCol}>
+                    <View style={styles.avatarBorderWrapper}>
                       <Image
                         source={{
                           uri:
-                            m.profile?.avatar_url ||
-                            `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id}`,
+                            adminProfile?.avatar_url ||
+                            (isAdminSelf ? currentUser?.avatar_url : undefined) ||
+                            `https://api.dicebear.com/7.x/bottts/png?seed=${adminMember.user_id || 'admin'}`,
                         }}
                         style={styles.memberAvatarImg}
                       />
+                      <View style={styles.adminCrownBadge}>
+                        <Crown size={10} color="#000" />
+                      </View>
                     </View>
                     <Text style={styles.memberNameText} numberOfLines={1}>
-                      {m.profile?.username || `Director ${idx + 2}`}
+                      {adminProfile?.username || (isAdminSelf ? (currentUser?.username || 'Host') : 'Admin / Host')}
                     </Text>
-                    <Text style={styles.memberRoleTag}>Director</Text>
+                    <Text style={styles.memberRoleTag}>
+                      {isAdminSelf ? 'Host (You)' : 'Admin / Host'}
+                    </Text>
                   </View>
-                ))}
+                )}
+
+                {/* Director Members (Invited and Joined Crew Members) */}
+                {directorMembers.map((m, idx) => {
+                  const isDirectorSelf = Boolean(currentUser?.id && m.user_id === currentUser.id);
+                  const directorName = m.profile?.username || (isDirectorSelf ? (currentUser?.username || 'Director') : `Director ${idx + 2}`);
+                  return (
+                    <View key={m.user_id || idx} style={styles.memberAvatarCol}>
+                      <View style={styles.avatarBorderWrapperMuted}>
+                        <Image
+                          source={{
+                            uri:
+                              m.profile?.avatar_url ||
+                              (isDirectorSelf ? currentUser?.avatar_url : undefined) ||
+                              `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id || idx}`,
+                          }}
+                          style={styles.memberAvatarImg}
+                        />
+                      </View>
+                      <Text style={styles.memberNameText} numberOfLines={1}>
+                        {isDirectorSelf ? `${directorName} (You)` : directorName}
+                      </Text>
+                      <Text style={styles.memberRoleTag}>
+                        {isDirectorSelf ? 'Director (You)' : 'Director'}
+                      </Text>
+                    </View>
+                  );
+                })}
 
                 {/* Quick Add Member Pill */}
                 <TouchableOpacity
@@ -2117,7 +2256,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
-                      Highlight reel • Multi-character friend moments
+                      Highlight reel • Single/Multi-character friend moments
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -2157,7 +2296,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
-                      3 scenes • 2 shots • Live voice dialogue
+                      3 continuous scenes • Live voice dialogue
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -2595,6 +2734,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 4,
+  },
+  leaveRoomHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.28)',
+  },
+  leaveRoomHeaderBtnText: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: '700',
   },
 
   /* Members Section */

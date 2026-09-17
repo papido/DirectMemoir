@@ -3,14 +3,14 @@
 -- to ('micro_scene', 'friends_highlights') and update advance_room_turn
 -- ==============================================================================
 
--- 1. Update existing story_rooms records
+-- 1. Drop the old check constraint
+ALTER TABLE public.story_rooms
+DROP CONSTRAINT IF EXISTS story_rooms_project_type_check;
+
+-- 2. Update existing story_rooms records
 UPDATE public.story_rooms
 SET project_type = 'micro_scene'
 WHERE project_type = 'normal_scene' OR project_type = 'music_video';
-
--- 2. Drop the old check constraint
-ALTER TABLE public.story_rooms
-DROP CONSTRAINT IF EXISTS story_rooms_project_type_check;
 
 -- 3. Add new check constraint
 ALTER TABLE public.story_rooms

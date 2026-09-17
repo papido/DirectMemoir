@@ -35,6 +35,17 @@ const DEVICE_CREDITS_KEY = '@cinerelay_device_credits_ledger';
 const DEVICE_CLAIMED_KEY = '@cinerelay_device_welcome_claimed';
 
 /**
+ * Generate standard UUID v4 string compatible with Postgres UUID columns
+ */
+export function generateUUID(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/**
  * Retrieve or generate persistent device identifier
  */
 export async function getOrCreateDeviceId(): Promise<string> {
@@ -94,7 +105,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Check for cached guest profile
         const cachedGuest = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
         if (cachedGuest) {
-          const profile: UserProfile = JSON.parse(cachedGuest);
+          let profile: UserProfile = JSON.parse(cachedGuest);
+          // Upgrade legacy non-uuid guest ID so it works cleanly with Postgres UUID columns
+          if (!profile.id || profile.id.startsWith('guest_') || profile.id.length !== 36) {
+            profile = { ...profile, id: generateUUID() };
+            await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(profile));
+          }
           const deviceCredits = await getDeviceRemainingCredits();
           const updatedProfile = { ...profile, credits_balance: Math.min(profile.credits_balance, deviceCredits) };
           set({ user: updatedProfile, session: null });
@@ -339,12 +355,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInAsGuest: async () => {
     set({ isLoading: true });
     const deviceId = await getOrCreateDeviceId();
-    const guestId = 'guest_' + Math.random().toString(36).substring(2, 9);
+    const guestId = generateUUID();
+    const guestShort = guestId.substring(0, 4).toUpperCase();
     const remainingCredits = await getDeviceRemainingCredits();
 
     const guestProfile: UserProfile = {
       id: guestId,
-      username: `Guest_${guestId.substring(6, 10).toUpperCase()}`,
+      username: `Director_${guestShort}`,
       avatar_url: `https://api.dicebear.com/7.x/bottts/png?seed=${guestId}`,
       credits_balance: remainingCredits,
       created_at: new Date().toISOString(),

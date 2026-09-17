@@ -68,13 +68,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <View style={[styles.genreBadge, { backgroundColor: 'rgba(245, 158, 11, 0.15)', borderColor: 'rgba(245, 158, 11, 0.3)' }]}>
               <Sparkles size={12} color="#F59E0B" />
               <Text style={[styles.genreBadgeText, { color: '#F59E0B' }]}>
-                ⭐ Friends Highlights • Multi-Character Cuts
+                ⭐ Friends Highlights • Single/Multi-Character Cuts
               </Text>
             </View>
           ) : (
             <View style={[styles.genreBadge, { backgroundColor: 'rgba(6, 182, 212, 0.15)', borderColor: 'rgba(6, 182, 212, 0.3)' }]}>
               <Text style={[styles.genreBadgeText, { color: '#22D3EE' }]}>
-                🎬 30s Micro-Scene (3 Scenes • 2 Shots/Scene)
+                🎬 30s Micro-Scene (3 Scenes • 10-seconds each)
               </Text>
             </View>
           )}

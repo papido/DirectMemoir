@@ -49,17 +49,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const activeRoom = userRooms.find((r) => r.status !== 'completed');
 
   const sanitizeRoomCode = (raw: string): string => {
-    let code = raw.trim();
-    if (code.includes('directmemoir://room/')) {
-      code = code.split('directmemoir://room/')[1] || code;
-    } else if (code.includes('cinerelay://room/')) {
-      code = code.split('cinerelay://room/')[1] || code;
-    } else if (code.includes('/room/')) {
-      code = code.split('/room/')[1] || code;
+    if (!raw) return '';
+    let text = raw.trim();
+
+    // 1. Check if user pasted full message containing "Room Code: ..."
+    const codeMatch = text.match(/Room Code:\s*([a-zA-Z0-9_-]+)/i);
+    if (codeMatch && codeMatch[1]) {
+      return codeMatch[1].trim();
     }
-    // Strip trailing query params or slashes
-    code = code.split('?')[0].split('#')[0].replace(/\/$/, '').trim();
-    return code;
+
+    // 2. Check if text contains deep link URL like directmemoir://room/{id} or /room/{id}
+    const urlMatch = text.match(/(?:directmemoir:\/\/|cinerelay:\/\/|https?:\/\/[^\/\s]+\/)room\/([a-zA-Z0-9_-]+)/i);
+    if (urlMatch && urlMatch[1]) {
+      return urlMatch[1].trim();
+    }
+
+    if (text.includes('/room/')) {
+      text = text.split('/room/')[1] || text;
+    }
+
+    // 3. Strip trailing parameters, hashes, or path slashes
+    text = text.split('?')[0].split('#')[0].replace(/\/$/, '').trim();
+
+    // 4. Extract UUID if present
+    const uuidMatch = text.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/);
+    if (uuidMatch) {
+      return uuidMatch[0];
+    }
+
+    return text;
   };
 
   const handleJoin = async () => {
@@ -171,7 +189,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </View>
                 </View>
                 <Text style={styles.modeToggleSubText}>
-                  Multi-character highlight reel • Collaborative friend moments
+                  Individual sharing scene • Collaborative friend moments
                 </Text>
               </View>
             </TouchableOpacity>
@@ -194,7 +212,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </View>
                 </View>
                 <Text style={styles.modeToggleSubText}>
-                  Directed 2-shot scenes with live voice dialogue & lip-sync
+                  Direct continuous 3 scenes with live voice dialogue & lip-sync
                 </Text>
               </View>
             </TouchableOpacity>
@@ -207,8 +225,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </Text>
           <Text style={styles.heroDesc}>
             {selectedMode === 'friends_highlights'
-              ? 'Create high-energy cinematic highlight reels with your friends! Turn-by-turn directing with voice and character continuity.'
-              : 'Directed 2-shot scenes with voice recording and character dialogue lip-sync! 3 scenes, 30 seconds total.'}
+              ? 'Create individual cinematic highlight reels with your friends! 10 seconds each scene.'
+              : 'Direct continuous scenes with your friends! 3 scenes, 30 seconds total.'}
           </Text>
 
           <TouchableOpacity
@@ -237,7 +255,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
           <Text style={styles.dispatchTitle}>Join a Production Crew</Text>
           <Text style={styles.dispatchDesc}>
-            Collaborate turn-by-turn with friends. Enter a writers room invite code or recruit directors to your film set.
+            Collaborate with friends. Enter a writers room invite code or recruit directors to your film set.
           </Text>
 
           {/* Join Code Input */}
@@ -307,7 +325,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: 60,
   },
   heroCard: {

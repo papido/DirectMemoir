@@ -203,8 +203,8 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               <Clock size={13} color={projectType === 'friends_highlights' ? '#F59E0B' : '#8B5CF6'} />
               <Text style={styles.projectTypeInfoText}>
                 {projectType === 'friends_highlights'
-                  ? 'Duration: Friends highlight reel (Turn-by-turn collaborative cuts with voice lip-sync)'
-                  : 'Duration: Strictly 30 seconds (3 scenes • 2 shots per scene with voice lip-sync)'}
+                  ? 'Duration: Friends highlight reel (Collaborative cuts with voice lip-sync)'
+                  : 'Duration: Strictly 30 seconds (3 continuous scenes • 10-seconds each with voice lip-sync)'}
               </Text>
             </View>
           </View>

@@ -163,8 +163,8 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             </Text>
             <Text style={styles.roomBannerSubtitle}>
               {room.project_type === 'friends_highlights'
-                ? '⭐ Friends Highlights • Multi-Character Cuts'
-                : '🎬 30s Micro-Scene • Voice & Lip-Sync'}
+                ? '⭐ Friends Highlights • Single/Multi-Character Cuts'
+                : '🎬 30s Continuous Micro-Scene • Voice & Lip-Sync'}
             </Text>
           </View>
 
