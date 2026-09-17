@@ -179,67 +179,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
           <ChevronRight size={18} color={THEME.colors.textMuted} />
         </TouchableOpacity>
 
-        {/* Director Handle Form */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>DIRECTOR HANDLE</Text>
-          <View style={styles.inputWrap}>
-            <Text style={styles.inputPrefix}>@</Text>
-            <TextInput
-              style={styles.input}
-              value={username}
-              onChangeText={setUsername}
-              placeholder="director_handle"
-              placeholderTextColor={THEME.colors.textDim}
-              autoCapitalize="none"
-              maxLength={20}
-            />
-          </View>
-        </View>
-
-        {/* Choose Director Avatar */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>CHOOSE PERSONA AVATAR</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.avatarScroll}
-            contentContainerStyle={styles.avatarList}
-          >
-            {AVATAR_SEEDS.map((seed) => {
-              const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
-              const isSelected = selectedAvatar === url;
-              return (
-                <TouchableOpacity
-                  key={seed}
-                  style={[styles.avatarOption, isSelected && styles.avatarOptionSelected]}
-                  onPress={() => setSelectedAvatar(url)}
-                  activeOpacity={0.8}
-                >
-                  <Image source={{ uri: url }} style={styles.avatarOptionImg} />
-                  {isSelected && (
-                    <View style={styles.selectedCheck}>
-                      <Check size={10} color="#FFF" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Save Button */}
-        <TouchableOpacity
-          style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
-          onPress={handleSave}
-          disabled={isSaving}
-          activeOpacity={0.8}
-        >
-          <Check size={18} color="#FFF" style={{ marginRight: 8 }} />
-          <Text style={styles.saveBtnText}>
-            {isSaving ? 'Saving Changes...' : savedNotice ? 'Saved Successfully! ✓' : 'Update Persona Profile'}
-          </Text>
-        </TouchableOpacity>
-
         {/* Switch / Sign Out Button */}
         <TouchableOpacity
           style={styles.signOutBtn}

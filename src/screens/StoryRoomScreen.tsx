@@ -1218,6 +1218,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
               {/* Unified 10-Second Scene Directing Inputs */}
               <View style={styles.shotCard}>
+                {/* Keyboard Microphone Voice Dictation Tip */}
+                <View style={styles.keyboardMicTipBanner}>
+                  <View style={styles.keyboardMicTipIconBadge}>
+                    <Mic size={13} color="#38BDF8" />
+                  </View>
+                  <Text style={styles.keyboardMicTipText}>
+                    <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
+                    Use the microphone on your keyboard to speak and dictate directly into the text box.
+                  </Text>
+                </View>
+
                 {/* 1. Subject */}
                 <Text style={styles.fieldLabel}>1. Subject (Character & Setting)</Text>
                 <TextInput
@@ -1481,6 +1492,19 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 textAlignVertical="top"
                 keyboardAppearance="dark"
               />
+
+              {/* Keyboard Microphone Voice Dictation Tip */}
+              {!tempPhotoUri && (
+                <View style={[styles.keyboardMicTipBanner]}>
+                  <View style={styles.keyboardMicTipIconBadge}>
+                    <Mic size={13} color="#38BDF8" />
+                  </View>
+                  <Text style={styles.keyboardMicTipText}>
+                    <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
+                    Use the microphone on your keyboard to speak and dictate directly into the text box.
+                  </Text>
+                </View>
+              )}
 
               {/* In-Modal Notice when photo reference is active */}
               {tempPhotoUri ? (
@@ -2135,6 +2159,36 @@ const styles = StyleSheet.create({
   fillHintBtnTextDisabled: {
     color: THEME.colors.textDim,
   },
+  keyboardMicTipBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.22)',
+    borderRadius: THEME.radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginBottom: 16,
+    gap: 8,
+  },
+  keyboardMicTipIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  keyboardMicTipText: {
+    flex: 1,
+    color: '#BAE6FD',
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  keyboardMicTipTitle: {
+    color: '#38BDF8',
+    fontWeight: '700',
+  },
   fieldLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2412,7 +2466,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     minHeight: 100,
     textAlignVertical: 'top',
-    marginBottom: 16,
+    marginBottom: 8,
   },
   charDescModalInputDisabled: {
     backgroundColor: 'rgba(255, 255, 255, 0.03)',
