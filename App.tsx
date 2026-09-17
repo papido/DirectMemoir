@@ -14,7 +14,6 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { CreateRoomScreen } from './src/screens/CreateRoomScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
-import { GenerationStudioScreen } from './src/screens/GenerationStudioScreen';
 import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
 import { MainTabNavigator } from './src/navigation/MainTabNavigator';
 import { DirectorProfileModal } from './src/components/DirectorProfileModal';
@@ -29,7 +28,6 @@ export type RootStackParamList = {
   CreateRoom: { initialProjectType?: ProjectType } | undefined;
   Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
   StoryRoom: { room: StoryRoom; originTab?: 'HomeTab' | 'CrewTab' };
-  GenerationStudio: { room: StoryRoom };
   FilmPremiere: { room: StoryRoom };
 };
 
@@ -176,7 +174,7 @@ export default function App() {
                   } else if (room.status === 'in_progress') {
                     navigation.navigate('StoryRoom', { room, originTab });
                   } else if (room.status === 'generating_media') {
-                    navigation.navigate('GenerationStudio', { room });
+                    navigation.navigate('MainTabs', { screen: 'CrewTab', params: { selectedRoomId: room.id } } as any);
                   } else {
                     navigation.navigate('Lobby', { room });
                   }
@@ -231,20 +229,6 @@ export default function App() {
                   } else {
                     navigation.navigate('MainTabs');
                   }
-                }}
-                onGenerationStarted={() => {
-                  navigation.replace('GenerationStudio', { room: route.params.room });
-                }}
-              />
-            )}
-          </Stack.Screen>
-
-          <Stack.Screen name="GenerationStudio">
-            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'GenerationStudio'>) => (
-              <GenerationStudioScreen
-                room={route.params.room}
-                onFinished={(completedRoom) => {
-                  navigation.replace('FilmPremiere', { room: completedRoom });
                 }}
               />
             )}

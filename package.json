@@ -34,6 +34,7 @@
     "expo-video-thumbnails": "~57.0.2",
     "expo-web-browser": "~57.0.3",
     "lucide-react-native": "^1.34.0",
+    "obscenity": "^0.4.6",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "react-native-purchases": "^8.4.1",

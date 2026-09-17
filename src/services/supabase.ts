@@ -164,11 +164,19 @@ export async function invokeOrchestrateMedia(
           if (typeof errorContext.json === 'function') {
             const jsonBody = await errorContext.json();
             console.error('🔴 [orchestrate-media] Edge function error response body:', jsonBody);
+            if (jsonBody?.error === 'content_policy_violation') {
+              const violationErr = new Error(jsonBody.reason || 'Prompt violated content safety policy.');
+              (violationErr as any).isContentViolation = true;
+              (violationErr as any).contentViolation = jsonBody;
+              throw violationErr;
+            }
           } else if (typeof errorContext.text === 'function') {
             const textBody = await errorContext.text();
             console.error('🔴 [orchestrate-media] Edge function error response text:', textBody);
           }
-        } catch {}
+        } catch (parseErr: any) {
+          if (parseErr?.isContentViolation) throw parseErr;
+        }
       }
       throw error;
     }

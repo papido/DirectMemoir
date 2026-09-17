@@ -60,18 +60,17 @@ import { extractLastFrameFromVideo, isFrameScreenshot } from '../services/videoF
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
 import { THEME } from '../constants/theme';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
+import { checkPromptObscenityLocal } from '../services/contentModeration';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface StoryRoomScreenProps {
   room: StoryRoom;
   onBack: () => void;
-  onGenerationStarted: () => void;
 }
 
 export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   room,
   onBack,
-  onGenerationStarted,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
   const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } = useRoomStore();
@@ -631,6 +630,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
       }
       finalPrompt = text;
+    }
+
+    // Layer 1 Filter (Obscenity & Profanity Filter)
+    const promptToCheck = [finalPrompt, descA, descB].filter(Boolean).join('\n');
+    const localSafetyCheck = checkPromptObscenityLocal(promptToCheck);
+    if (!localSafetyCheck.passed) {
+      Alert.alert(
+        'Content Flagged (Layer 1: Obscenity Filter)',
+        localSafetyCheck.reason || 'Prohibited language or explicit words detected. Please revise your scene prompt before rendering.'
+      );
+      return;
     }
 
     let finalCharA = charA;
@@ -2202,7 +2212,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    marginTop: 8,
     marginBottom: 4,
   },
   fieldInput: {

@@ -38,8 +38,8 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
      reference character art + user prompt 3.
 
 4. **Multi-Stage AI Generative Pipeline**:
-   - **Stage 1 (Narrative & Lyrics):** GPT-5.6-Luna refines scenes into poetic
-     30s song lyrics and visual camera prompts aligned with reference art.
+   - **Stage 1 (Narrative & Prompt Directing):** Refines scenes into visual camera
+     prompts with character and narrative continuity aligned with reference art.
    - **Stage 2 (Soundtrack Composition):** Suno API / Fal.ai MiniMax Music
      composes a 30-second soundtrack locked to the room's genre, BPM, and
      musical key.
@@ -92,7 +92,7 @@ CineRelay/
 │   ├── migrations/
 │   │   └── 20260826000000_cinerelay_init.sql  # DDL, RLS, Storage, Triggers, RPCs
 │   ├── functions/
-│   │   ├── orchestrate-media/index.ts         # AI generation pipeline (GPT-5.6-Luna, ApiFrame Suno v5.5, Fal.ai MiniMax H3 Max)
+│   │   ├── orchestrate-media/index.ts         # AI generation pipeline (ApiFrame Suno v5.5, Fal.ai MiniMax H3 Max)
 │   │   ├── revenuecat-webhook/index.ts        # RevenueCat purchase validation
 │   │   └── deno.json                          # Deno imports & config
 │   └── seed.sql                               # Demo showcase rooms and films

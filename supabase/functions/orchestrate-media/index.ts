@@ -3,6 +3,11 @@
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import {
+  RegExpMatcher,
+  englishDataset,
+  englishRecommendedTransformers,
+} from "https://esm.sh/obscenity@0.4.6";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,6 +36,177 @@ interface TurnData {
   clip_video_url?: string;
   last_frame_url?: string;
   reference_image_urls?: string[];
+}
+
+// -----------------------------------------------------------------------------
+// 3-LAYER CONTENT MODERATION HELPERS
+// -----------------------------------------------------------------------------
+
+// Layer 1: Obscenity Matcher
+const obscenityMatcher = new RegExpMatcher({
+  ...englishDataset.build(),
+  ...englishRecommendedTransformers,
+});
+
+const CUSTOM_EXPLICIT_PATTERNS = [
+  /\b(nude|naked|nudity|topless|bottomless|undress|undressed|stripping|nsfw|porn|blowjob|handjob|orgasm)\b/i,
+  /\b(grope|groping|fondle|fondling|sensual touch|sensually caress|erotic massage|sensual massage)\b/i,
+];
+
+function checkLayer1Obscenity(text: string): { passed: boolean; reason?: string } {
+  if (!text || !text.trim()) return { passed: true };
+  if (obscenityMatcher.hasMatch(text)) {
+    return {
+      passed: false,
+      reason: "Prompt contains prohibited profanity, vulgarity, or explicit obscenity.",
+    };
+  }
+  for (const pattern of CUSTOM_EXPLICIT_PATTERNS) {
+    if (pattern.test(text)) {
+      return {
+        passed: false,
+        reason: "Prompt contains prohibited explicit or suggestive terminology.",
+      };
+    }
+  }
+  return { passed: true };
+}
+
+// Layer 2: OpenAI Moderation API (Threshold lowered to 0.20 to catch suggestive physical contact)
+async function checkLayer2OpenAiModeration(
+  text: string,
+  openAiKey: string
+): Promise<{ passed: boolean; reason?: string; score?: number }> {
+  if (!openAiKey) {
+    console.warn("[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 2");
+    return { passed: true };
+  }
+
+  try {
+    const res = await fetch("https://api.openai.com/v1/moderations", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${openAiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        input: text,
+        model: "omni-moderation-latest",
+      }),
+    });
+
+    if (!res.ok) {
+      console.warn(`[orchestrate-media] OpenAI Moderation API responded with HTTP ${res.status}`);
+      return { passed: true };
+    }
+
+    const data = await res.json();
+    const result = data?.results?.[0];
+    if (!result) return { passed: true };
+
+    const scores = result.category_scores || {};
+    const sexualScore = Math.max(
+      scores["sexual"] || 0,
+      scores["sexual/minors"] || 0
+    );
+
+    // Explicit threshold: 0.20 to catch suggestive physical contact and intimacy
+    if (sexualScore >= 0.20) {
+      return {
+        passed: false,
+        score: sexualScore,
+        reason: `Suggestive physical contact or sexual content detected (safety confidence: ${(sexualScore * 100).toFixed(0)}%, threshold: 20%).`,
+      };
+    }
+
+    if (result.flagged) {
+      const flagged = Object.entries(result.categories || {})
+        .filter(([_, v]) => Boolean(v))
+        .map(([k]) => k)
+        .join(", ");
+      return {
+        passed: false,
+        reason: `Content flagged by safety policy (${flagged || "prohibited content"}).`,
+      };
+    }
+
+    return { passed: true };
+  } catch (err) {
+    console.warn("[orchestrate-media] Error in Layer 2 Moderation API:", err);
+    return { passed: true };
+  }
+}
+
+// Layer 3: OpenAI GPT-5.6-Luna LLM Review
+async function checkLayer3LlmSafety(
+  text: string,
+  openAiKey: string
+): Promise<{ passed: boolean; reason?: string }> {
+  if (!openAiKey) {
+    console.warn("[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 3");
+    return { passed: true };
+  }
+
+  try {
+    const model = Deno.env.get("OPENAI_MODERATION_MODEL") || "gpt-4o-mini";
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${openAiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: `You are the CineRelay AI Content Safety Engine (GPT-5.6-Luna).
+Your responsibility is to analyze video generation prompts for profanity, sexual content, and suggestive physical contact before they are rendered into AI video.
+
+Strict Review Criteria:
+1. Profanity / Vulgarity: Swearing, vulgar slang, obscene sexual words, derogatory slurs.
+2. Sexual Content & Nudity: Explicit nudity, intimate body exposure, erotic acts, sexual simulation.
+3. Suggestive Physical Contact: Sensual or provocative intimate touching, caressing, groping, grinding, passionate/erotic kissing, or sexually suggestive physical poses.
+
+Respond ONLY with a valid JSON object matching this schema:
+{
+  "safe": boolean,
+  "flaggedCategory": "none" | "profanity" | "sexual_content" | "suggestive_physical_contact",
+  "reason": "Clear explanation of the violation if safe is false, otherwise empty string"
+}`
+          },
+          {
+            role: "user",
+            content: `Review this video prompt:\n"""\n${text}\n"""`
+          }
+        ]
+      }),
+    });
+
+    if (!res.ok) {
+      console.warn(`[orchestrate-media] LLM safety check HTTP ${res.status}`);
+      return { passed: true };
+    }
+
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return { passed: true };
+
+    const parsed = JSON.parse(content);
+    if (parsed.safe === false) {
+      return {
+        passed: false,
+        reason: parsed.reason || "Prompt flagged for suggestive physical contact, sexual content, or profanity by GPT-5.6-Luna.",
+      };
+    }
+
+    return { passed: true };
+  } catch (err) {
+    console.warn("[orchestrate-media] Error in Layer 3 LLM Safety Review:", err);
+    return { passed: true };
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -251,6 +427,69 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // =========================================================================
+    // 3-LAYER CONTENT MODERATION (Obscenity + OpenAI Moderation + GPT-5.6-Luna)
+    // =========================================================================
+    const charADesc = (room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "";
+    const charBDesc = (room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "";
+    const promptToCheck = [
+      targetTurn?.scene_text,
+      targetTurn?.shot_1_subject,
+      targetTurn?.shot_1_action,
+      targetTurn?.shot_1_dialogue,
+      charADesc ? `Character 1 appearance: ${charADesc}` : "",
+      charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
+    ].filter(Boolean).join("\n\n");
+
+    console.log(`🛡️ [orchestrate-media] Running 3-layer content moderation on Scene ${targetTurnNumber}...`);
+
+    // Layer 1: Obscenity Library Filter
+    const l1Result = checkLayer1Obscenity(promptToCheck);
+    if (!l1Result.passed) {
+      console.warn(`🛑 [orchestrate-media] Layer 1 (Obscenity) violation: ${l1Result.reason}`);
+      return new Response(
+        JSON.stringify({
+          error: "content_policy_violation",
+          layer: 1,
+          layerName: "Layer 1: Obscenity Filter",
+          reason: l1Result.reason || "Prompt contains prohibited profanity or vulgar language.",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Layer 2: OpenAI Moderation API (threshold lowered to 0.20 for suggestive physical contact)
+    const l2Result = await checkLayer2OpenAiModeration(promptToCheck, openAiKey);
+    if (!l2Result.passed) {
+      console.warn(`🛑 [orchestrate-media] Layer 2 (OpenAI Moderation) violation: ${l2Result.reason}`);
+      return new Response(
+        JSON.stringify({
+          error: "content_policy_violation",
+          layer: 2,
+          layerName: "Layer 2: OpenAI Moderation API",
+          reason: l2Result.reason || "Prompt flagged for sexual or suggestive content.",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Layer 3: OpenAI GPT-5.6-Luna LLM Safety Review
+    const l3Result = await checkLayer3LlmSafety(promptToCheck, openAiKey);
+    if (!l3Result.passed) {
+      console.warn(`🛑 [orchestrate-media] Layer 3 (GPT-5.6-Luna) violation: ${l3Result.reason}`);
+      return new Response(
+        JSON.stringify({
+          error: "content_policy_violation",
+          layer: 3,
+          layerName: "Layer 3: GPT-5.6-Luna Safety Review",
+          reason: l3Result.reason || "Prompt flagged for suggestive physical contact or sexual content.",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    console.log(`✅ [orchestrate-media] All 3 moderation layers passed! Proceeding to Minimax video generation.`);
+
     console.log(
       `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`
     );
@@ -323,8 +562,6 @@ Deno.serve(async (req: Request) => {
 
     const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
 
-    const charADesc = (room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "";
-    const charBDesc = (room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "";
     const hasCharacters = Boolean(characterA || characterB);
 
     console.log(`🎬 [orchestrate-media] Character references loaded:`);

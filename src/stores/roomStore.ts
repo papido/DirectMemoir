@@ -925,7 +925,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         isGenerating: true,
         generationStage: 1,
         extractedFrames: [],
-        generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with 2-shot voice lip-sync (GPT-5.6-Luna)...`,
+        generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with voice lip-sync...`,
       });
 
       // Deduct credit only on Scene 1
@@ -933,44 +933,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
       if (isInitialRun) {
         useAuthStore.getState().updateCreditsLocally(-1);
       }
-
-      // Stage 1 -> 2: Audio Sync
-      setTimeout(() => {
-        set({
-          generationStage: 2,
-          generationProgress: `Syncing dialogue & sound effects for 10s Scene ${sceneNum}...`,
-        });
-      }, 2500);
-
-      // Stage 2 -> 3: Video Generation & Frame Chaining
-      setTimeout(() => {
-        if (get().isGenerating) {
-          set({
-            generationStage: 3,
-            generationProgress: `[Scene ${sceneNum}/${totalScenes}] Rendering 10s scene with frame continuity (Fal.ai)...`,
-          });
-        }
-      }, 5000);
-
-      // Stage 3 -> 4: Motion & Detail Synthesis
-      setTimeout(() => {
-        if (get().isGenerating) {
-          set({
-            generationStage: 4,
-            generationProgress: isFinal
-              ? 'Stitching all three 10s scene clips into 30-second master film with dialogue & audio...'
-              : `[Scene ${sceneNum}/${totalScenes}] Synthesizing cinematic motion & lighting...`,
-          });
-        }
-      }, 15000);
-
-      setTimeout(() => {
-        if (get().isGenerating) {
-          set({
-            generationProgress: `[Scene ${sceneNum}/${totalScenes}] Finalizing 10s video stream & saving to storage...`,
-          });
-        }
-      }, 30000);
 
       // Edge Function call in parallel
       try {
@@ -1177,10 +1139,43 @@ export const useRoomStore = create<RoomState>((set, get) => {
       } catch (err: any) {
         console.warn('Generation orchestration error:', err);
         set({ isGenerating: false, generationStage: 0, generationProgress: '' });
-        Alert.alert(
-          'Video Generation Canceled',
-          err?.message || 'fal-ai/minimax-h3-turbo/max-turbo video generation failed. Generation canceled.'
-        );
+
+        // Restore credit if deducted on Scene 1
+        if (isInitialRun) {
+          useAuthStore.getState().updateCreditsLocally(1);
+        }
+
+        if (err?.isContentViolation || err?.contentViolation) {
+          const info = err.contentViolation || {};
+
+          // Remove unrendered flagged turn from Supabase so it does not persist
+          if (targetRoomId && !targetRoomId.startsWith('room_')) {
+            supabase
+              .from('story_turns')
+              .delete()
+              .eq('room_id', targetRoomId)
+              .eq('turn_index', sceneNum)
+              .then(
+                () => {},
+                () => {}
+              );
+          }
+
+          // Remove unrendered flagged turn from local state
+          set((state) => ({
+            turns: state.turns.filter((t) => !(t.turn_index === sceneNum && !t.clip_video_url)),
+          }));
+
+          Alert.alert(
+            `Content Flagged (${info.layerName || 'Safety Filter'})`,
+            `${info.reason || err.message}\n\nPlease revise your scene prompt to remove any profanity, sexual content, or suggestive physical contact.`
+          );
+        } else {
+          Alert.alert(
+            'Video Generation Canceled',
+            err?.message || 'fal-ai/minimax video generation failed. Generation canceled.'
+          );
+        }
       }
     },
 
