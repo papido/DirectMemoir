@@ -301,16 +301,19 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
                 turnMap.set(mt.turn_index, mt);
               }
             }
-            // Merge with currentStoreTurns to guarantee no scene turns or last frame screenshots are lost
-            for (const st of currentStoreTurns) {
-              if (st && st.turn_index) {
-                const existing = turnMap.get(st.turn_index);
-                turnMap.set(st.turn_index, {
-                  ...(existing || {}),
-                  ...st,
-                  clip_video_url: st.clip_video_url || existing?.clip_video_url || null,
-                  last_frame_url: st.last_frame_url || existing?.last_frame_url || null,
-                });
+            // Merge with currentStoreTurns ONLY if store turns belong to THIS activeMovieId
+            const isStoreMatchingThisMovie = useRoomStore.getState().activeRoom?.movie_id === activeMovieId;
+            if (isStoreMatchingThisMovie) {
+              for (const st of currentStoreTurns) {
+                if (st && st.turn_index) {
+                  const existing = turnMap.get(st.turn_index);
+                  turnMap.set(st.turn_index, {
+                    ...(existing || {}),
+                    ...st,
+                    clip_video_url: st.clip_video_url || existing?.clip_video_url || null,
+                    last_frame_url: st.last_frame_url || existing?.last_frame_url || null,
+                  });
+                }
               }
             }
             // For any turn that already had last_frame_url in targetMovie, ensure it wasn't overwritten by a turn with null
@@ -322,10 +325,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
                 }
               }
             }
-            if (turnMap.size > 0) {
-              const merged = Array.from(turnMap.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
-              useRoomStore.setState({ turns: merged });
-            }
+            const merged = Array.from(turnMap.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+            useRoomStore.setState({ turns: merged });
           }
         }
       } catch (movieErr) {

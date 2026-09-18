@@ -234,22 +234,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       } else if (list.length > 0) {
         const storeState = useRoomStore.getState();
         const inMemoryTurns = Array.isArray(storeState.turns) ? storeState.turns : [];
-        const storeMovieId = storeState.activeRoom?.movie_id || storeState.activeRoom?.id;
+        const storeMovieId = storeState.activeRoom?.movie_id;
 
         list = list.map((movieItem) => {
-          const isStoreForThisMovie = storeMovieId
-            ? movieItem.id === storeMovieId
-            : movieItem.id === selectedRoom.id;
+          const isStoreForThisMovie = Boolean(storeMovieId && movieItem.id === storeMovieId);
 
           const existingTurns = movieItem.turns || [];
           const movieSavedBlocks = Array.isArray(movieItem.block_video_urls) ? movieItem.block_video_urls : [];
-          const roomSavedBlocks = movieItem.id === selectedRoom.id && Array.isArray(selectedRoom.block_video_urls)
+          const roomSavedBlocks = (movieItem.id === selectedRoom.id && list.length === 1 && !storeMovieId && Array.isArray(selectedRoom.block_video_urls))
             ? selectedRoom.block_video_urls
             : [];
           const b0 = movieSavedBlocks[0] || roomSavedBlocks[0] || null;
 
           const currentBlocks = existingTurns.map((et: any, idx: number) => {
-            const rawBlock = movieSavedBlocks[idx] || (movieItem.id === selectedRoom.id ? roomSavedBlocks[idx] : null);
+            const rawBlock = movieSavedBlocks[idx] || (movieItem.id === selectedRoom.id && list.length === 1 ? roomSavedBlocks[idx] : null);
             const sanitizedBlock = (idx > 0 && rawBlock && rawBlock === b0) ? null : rawBlock;
             return et.clip_video_url || sanitizedBlock || null;
           });
@@ -444,8 +442,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     };
   const isSelectedMovieActiveRoom = Boolean(
     selectedRoom &&
-      (currentMovie.id === selectedRoom.id ||
-        (shortMovies.length === 1 && currentMovie.id === selectedRoom.id))
+      currentMovie.id === selectedRoom.id &&
+      shortMovies.length === 1 &&
+      (Array.isArray(selectedRoom.block_video_urls) && selectedRoom.block_video_urls.length > 0)
   );
 
   // Merge turns for whichever movie is currently selected.
@@ -460,9 +459,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     // Check if the current in-memory store turns belong to this movie
     const isStoreTurnsMatchingCurrentMovie =
       baseTurns.length > 0 &&
-      (activeRoom?.movie_id
-        ? activeRoom.movie_id === currentMovie.id
-        : (isSelectedMovieActiveRoom && (activeRoom?.id === currentMovie.id || !activeRoom?.movie_id)));
+      Boolean(activeRoom?.movie_id && activeRoom.movie_id === currentMovie.id);
 
     const map = new Map<number, any>();
     for (const t of movieTurns) {
@@ -689,7 +686,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   useEffect(() => {
     if (!selectedRoom?.id || turns.length === 0) return;
 
-    const targetMovieId = activeRoom?.movie_id || currentMovie?.id || selectedRoom.id;
+    // Strictly sync ONLY if activeRoom has a movie_id explicitly matching the movie being directed
+    const targetMovieId = activeRoom?.movie_id;
+    if (!targetMovieId) return;
 
     setShortMovies((prev) => {
       if (prev.length === 0) return prev;
@@ -1317,9 +1316,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     } finally {
       setIsDirectingScene(false);
       setIsSceneTitleModalOpen(false);
-      setSceneTitleInput('');
-      // Reset roomStore turns to this movie's turns so previous movie's scenes don't leak
-      useRoomStore.setState({ turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [] });
+      // Reset roomStore turns and activeRoom to this movie so previous movie's scenes don't leak
+      useRoomStore.setState({
+        activeRoom: updatedRoom,
+        turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [],
+      });
       scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
       // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
       onOpenRoom(updatedRoom, true, 'CrewTab');
