@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { X, MessageSquare, MessageCircle, Copy, Check, Share2, Film } from 'lucide-react-native';
-import { inviteViaWhatsApp, inviteViaIMessage, copyInviteLink } from '../services/sharing';
+import { inviteViaWhatsApp, inviteViaIMessage, copyInviteLink, copyRoomCode } from '../services/sharing';
 import { useAuthStore } from '../stores/authStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
@@ -22,7 +22,8 @@ interface InviteModalProps {
 
 export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
   if (!room) return null;
@@ -39,11 +40,19 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
     setIsSending(false);
   };
 
-  const handleCopy = async () => {
+  const handleCopyLink = async () => {
     const ok = await copyInviteLink(room);
     if (ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
+  };
+
+  const handleCopyCode = async () => {
+    const ok = await copyRoomCode(room.id);
+    if (ok) {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
     }
   };
 
@@ -64,17 +73,36 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
             </TouchableOpacity>
           </View>
 
-          {/* Film Summary */}
+          {/* Film Summary & Tap-to-Copy Room Code */}
           <View style={styles.filmCard}>
             <Text style={styles.filmTitle}>"{room.title}"</Text>
-            <View style={styles.codeRow}>
-              <Text style={styles.codeLabel}>Room Code:</Text>
-              <Text style={styles.codeValue}>{room.id.slice(0, 8)}</Text>
-            </View>
+            <TouchableOpacity 
+              style={styles.codeRow} 
+              onPress={handleCopyCode} 
+              activeOpacity={0.7}
+            >
+              <View style={styles.codeTextGroup}>
+                <Text style={styles.codeLabel}>Room Code:</Text>
+                <Text style={styles.codeValue}>{room.id.slice(0, 8).toLowerCase()}</Text>
+              </View>
+              <View style={styles.codeCopyBadge}>
+                {copiedCode ? (
+                  <>
+                    <Check size={13} color="#10B981" />
+                    <Text style={[styles.codeCopyBadgeText, { color: '#10B981' }]}>Copied</Text>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} color="#F59E0B" />
+                    <Text style={styles.codeCopyBadgeText}>Tap to copy</Text>
+                  </>
+                )}
+              </View>
+            </TouchableOpacity>
           </View>
 
           <Text style={styles.sectionSubtitle}>
-            Direct invites will send friends the room link & project details:
+            Direct invites send friends the room code & project details:
           </Text>
 
           {/* WhatsApp Button */}
@@ -89,7 +117,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
             </View>
             <View style={styles.btnTextCol}>
               <Text style={styles.btnTitle}>Invite via WhatsApp</Text>
-              <Text style={styles.btnSub}>Opens chat with pre-written film invite</Text>
+              <Text style={styles.btnSub}>Opens chat with clean copyable room code</Text>
             </View>
           </TouchableOpacity>
 
@@ -105,25 +133,25 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
             </View>
             <View style={styles.btnTextCol}>
               <Text style={styles.btnTitle}>Invite via iMessage</Text>
-              <Text style={styles.btnSub}>Send text message with direct tap link</Text>
+              <Text style={styles.btnSub}>Send text message with room code</Text>
             </View>
           </TouchableOpacity>
 
-          {/* Copy Link Button */}
+          {/* Copy Room Code Button */}
           <TouchableOpacity
             style={styles.copyBtn}
-            onPress={handleCopy}
+            onPress={handleCopyCode}
             activeOpacity={0.8}
           >
-            {copied ? (
+            {copiedCode ? (
               <>
                 <Check size={18} color="#10B981" />
-                <Text style={[styles.copyBtnText, { color: '#10B981' }]}>Link Copied to Clipboard!</Text>
+                <Text style={[styles.copyBtnText, { color: '#10B981' }]}>Room Code Copied to Clipboard!</Text>
               </>
             ) : (
               <>
                 <Copy size={18} color="#A78BFA" />
-                <Text style={styles.copyBtnText}>Copy Invite Link</Text>
+                <Text style={styles.copyBtnText}>Copy Room Code</Text>
               </>
             )}
           </TouchableOpacity>
@@ -200,17 +228,46 @@ const styles = StyleSheet.create({
   codeRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.colors.surface,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: THEME.radius.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.25)',
+    marginTop: 6,
+  },
+  codeTextGroup: {
+    flex: 1,
+    marginRight: 8,
   },
   codeLabel: {
     color: THEME.colors.textMuted,
-    fontSize: 12,
-    marginRight: 6,
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 2,
   },
   codeValue: {
     color: '#F59E0B',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     fontFamily: 'monospace',
+  },
+  codeCopyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+  },
+  codeCopyBadgeText: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '600',
   },
   sectionSubtitle: {
     color: THEME.colors.textMuted,

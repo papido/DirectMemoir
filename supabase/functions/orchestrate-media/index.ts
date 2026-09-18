@@ -430,8 +430,13 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     // 3-LAYER CONTENT MODERATION (Obscenity + OpenAI Moderation + GPT-5.6-Luna)
     // =========================================================================
-    const charADesc = (room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "";
-    const charBDesc = (room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "";
+    const isFriendsScene2Plus = isFriendsHighlights && targetTurnNumber > 1;
+    const charADesc = isFriendsScene2Plus
+      ? (bodyRoom?.character_a_desc?.trim() || "")
+      : ((room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "");
+    const charBDesc = isFriendsScene2Plus
+      ? (bodyRoom?.character_b_desc?.trim() || "")
+      : ((room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "");
     const promptToCheck = [
       targetTurn?.scene_text,
       targetTurn?.shot_1_subject,
@@ -543,22 +548,50 @@ Deno.serve(async (req: Request) => {
       room.members?.map((m: any) => m.profile?.avatar_url).find((u: any) => isRealPhotoUrl(u)) ||
       null;
 
-    const rawCharA =
-      (typeof room.character_a_url === "string" && room.character_a_url.trim()) ||
-      getRefImg(room.reference_images, 0) ||
-      (typeof bodyRoom?.character_a_url === "string" && bodyRoom.character_a_url.trim()) ||
-      getRefImg(bodyRoom?.reference_images, 0) ||
-      firstAuthorAvatar ||
-      null;
+    const isFrameScreenshotUrl = (url: any): boolean => {
+      if (!url || typeof url !== "string") return false;
+      const u = url.trim();
+      return (
+        u.includes("last_frame") ||
+        u.includes("frames/") ||
+        u.includes("thumbnail") ||
+        u.includes("frame_") ||
+        u.includes("extracted") ||
+        u.includes("scene_frame")
+      );
+    };
+
+    const rawCharA = isFriendsScene2Plus
+      ? ((typeof bodyRoom?.character_a_url === "string" && !isFrameScreenshotUrl(bodyRoom.character_a_url) && bodyRoom.character_a_url.trim()) ||
+         getRefImg(bodyRoom?.reference_images, 0) ||
+         (typeof room.character_a_url === "string" && !isFrameScreenshotUrl(room.character_a_url) && room.character_a_url.trim()) ||
+         getRefImg(room.reference_images, 0) ||
+         (targetTurn?.reference_image_urls && targetTurn.reference_image_urls[0] && !isFrameScreenshotUrl(targetTurn.reference_image_urls[0]) && targetTurn.reference_image_urls[0].trim()) ||
+         null)
+      : ((isFriendsHighlights && typeof room.original_character_a_url === "string" && room.original_character_a_url.trim()) ||
+         (isFriendsHighlights && typeof bodyRoom?.original_character_a_url === "string" && bodyRoom.original_character_a_url.trim()) ||
+         (typeof room.character_a_url === "string" && (!isFriendsHighlights || !isFrameScreenshotUrl(room.character_a_url)) && room.character_a_url.trim()) ||
+         getRefImg(room.reference_images, 0) ||
+         (typeof bodyRoom?.character_a_url === "string" && (!isFriendsHighlights || !isFrameScreenshotUrl(bodyRoom.character_a_url)) && bodyRoom.character_a_url.trim()) ||
+         getRefImg(bodyRoom?.reference_images, 0) ||
+         (typeof room.original_character_a_url === "string" && room.original_character_a_url.trim()) ||
+         (typeof bodyRoom?.original_character_a_url === "string" && bodyRoom.original_character_a_url.trim()) ||
+         firstAuthorAvatar ||
+         null);
 
     const characterA = isRealPhotoUrl(rawCharA) ? rawCharA : null;
 
-    const rawCharB =
-      (typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
-      getRefImg(room.reference_images, 1) ||
-      (typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
-      getRefImg(bodyRoom?.reference_images, 1) ||
-      null;
+    const rawCharB = isFriendsScene2Plus
+      ? ((typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
+         getRefImg(bodyRoom?.reference_images, 1) ||
+         (typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
+         getRefImg(room.reference_images, 1) ||
+         null)
+      : ((typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
+         getRefImg(room.reference_images, 1) ||
+         (typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
+         getRefImg(bodyRoom?.reference_images, 1) ||
+         null);
 
     const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
 
@@ -765,18 +798,30 @@ Deno.serve(async (req: Request) => {
         let charAnchor = "";
 
         // Character and visual continuity anchor:
-        // Use characterA (the user-uploaded lead character photo) as the primary visual reference across all scenes.
-        // This guarantees consistent character facial features, skin tone, and styling without risks of black or corrupt intermediate frames.
-        if (isRealPhotoUrl(characterA)) {
-          sceneStartingImage = characterA;
-          charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
-          console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
-        } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
-          sceneStartingImage = previousLastFrameUrl;
-          charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
-          console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
-        } else if (isRealPhotoUrl(authorAvatar)) {
-          sceneStartingImage = authorAvatar;
+        // - For Friends Highlights: EVERY scene directly uses characterA (the user-uploaded character reference photo),
+        //   providing a fresh solo highlight spotlight without chaining intermediate video screenshot frames.
+        // - For Micro-Scene: Chains from previousLastFrameUrl if scene > 1, or uses characterA.
+        if (isFriendsHighlights) {
+          if (isRealPhotoUrl(characterA)) {
+            sceneStartingImage = characterA;
+            charAnchor = "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            console.log(`🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`);
+          } else if (isRealPhotoUrl(authorAvatar)) {
+            sceneStartingImage = authorAvatar;
+            charAnchor = "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+          }
+        } else {
+          if (isRealPhotoUrl(characterA)) {
+            sceneStartingImage = characterA;
+            charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
+          } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+            sceneStartingImage = previousLastFrameUrl;
+            charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
+            console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
+          } else if (isRealPhotoUrl(authorAvatar)) {
+            sceneStartingImage = authorAvatar;
+          }
         }
 
         const sceneSubject = t.shot_1_subject || t.scene_text || "Lead character in cinematic environment";

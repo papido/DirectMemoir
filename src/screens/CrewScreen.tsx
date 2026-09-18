@@ -260,7 +260,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
               : null;
             const rawBlock = movieSavedBlocks[idx] || (movieItem.id === selectedRoom.id ? roomSavedBlocks[idx] : null);
             const sanitizedBlock = (idx > 0 && rawBlock && rawBlock === b0) ? null : rawBlock;
-            const resolvedClip = storeTurn?.clip_video_url || et.clip_video_url || sanitizedBlock || null;
+            const turnIdx = et.turn_index || (idx + 1);
+            const isDupOfB0 = turnIdx > 1 && (
+              (et.clip_video_url && et.clip_video_url === b0) ||
+              (storeTurn?.clip_video_url && storeTurn.clip_video_url === b0)
+            );
+            const resolvedClip = isDupOfB0 ? null : (storeTurn?.clip_video_url || et.clip_video_url || sanitizedBlock || null);
             return {
               ...et,
               ...(storeTurn || {}),
@@ -272,7 +277,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           if (isStoreForThisMovie) {
             for (const st of inMemoryTurns) {
               if (st?.turn_index && !mergedTurns.find((mt) => mt.turn_index === st.turn_index)) {
-                mergedTurns.push(st);
+                const isDupOfB0 = st.turn_index > 1 && st.clip_video_url && st.clip_video_url === b0;
+                mergedTurns.push({
+                  ...st,
+                  clip_video_url: isDupOfB0 ? null : st.clip_video_url,
+                });
               }
             }
           }
@@ -280,12 +289,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           // If mergedTurns has fewer turns than movieSavedBlocks, synthesize turn placeholders from movieSavedBlocks
           for (let bi = 0; bi < movieSavedBlocks.length; bi++) {
             const turnIdx = bi + 1;
-            if (movieSavedBlocks[bi] && !mergedTurns.find((mt) => mt.turn_index === turnIdx)) {
+            const blockUrl = movieSavedBlocks[bi];
+            if (bi > 0 && blockUrl && blockUrl === b0) {
+              continue;
+            }
+            if (blockUrl && !mergedTurns.find((mt) => mt.turn_index === turnIdx)) {
               mergedTurns.push({
                 id: `turn_${movieItem.id}_${turnIdx}`,
                 room_id: selectedRoom.id,
                 turn_index: turnIdx,
-                clip_video_url: movieSavedBlocks[bi],
+                clip_video_url: blockUrl,
                 content: `Scene ${turnIdx}`,
               } as any);
             }
@@ -456,7 +469,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       if (t?.turn_index) {
         const rawFallback = movieBlocks[t.turn_index - 1] || (isSelectedMovieActiveRoom ? roomBlocks[t.turn_index - 1] : null);
         const fallback = (t.turn_index > 1 && rawFallback && rawFallback === b0) ? null : rawFallback;
-        map.set(t.turn_index, { ...t, clip_video_url: t.clip_video_url || fallback });
+        const isTurnDupB0 = t.turn_index > 1 && t.clip_video_url && t.clip_video_url === b0;
+        const safeClip = isTurnDupB0 ? null : (t.clip_video_url || fallback);
+        map.set(t.turn_index, { ...t, clip_video_url: safeClip });
       }
     }
 
@@ -466,10 +481,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           const existing = map.get(t.turn_index);
           const rawFallback = movieBlocks[t.turn_index - 1] || (isSelectedMovieActiveRoom ? roomBlocks[t.turn_index - 1] : null);
           const fallback = (t.turn_index > 1 && rawFallback && rawFallback === b0) ? null : rawFallback;
+          const isTurnDupB0 = t.turn_index > 1 && (
+            (t.clip_video_url && t.clip_video_url === b0) ||
+            (existing?.clip_video_url && existing.clip_video_url === b0)
+          );
+          const candidateClip = t.clip_video_url || existing?.clip_video_url || fallback;
+          const safeClip = isTurnDupB0 ? null : candidateClip;
           map.set(t.turn_index, {
             ...existing,
             ...t,
-            clip_video_url: t.clip_video_url || existing?.clip_video_url || fallback,
+            clip_video_url: safeClip,
             last_frame_url: t.last_frame_url || existing?.last_frame_url,
           });
         }
@@ -567,7 +588,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const lastTargetTurnRef = useRef<number | null>(null);
   useEffect(() => {
     if (isGenerating) {
-      const activeIdx = activeRoom?.current_block_index || activeRoom?.target_scene_index || activeTurns.length || 1;
+      const activeIdx = activeRoom?.target_scene_index || activeRoom?.current_block_index || 1;
       lastTargetTurnRef.current = activeIdx;
       
       // Auto-scroll main screen down to video generation workspace
@@ -579,9 +600,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       setTimeout(() => {
         const targetX = Math.max(0, (activeIdx - 1) * (CAROUSEL_CARD_WIDTH + 14));
         scenesCarouselScrollRef.current?.scrollTo({ x: targetX, animated: true });
-      }, 400);
+      }, 350);
     }
-  }, [isGenerating, activeRoom?.current_block_index, activeRoom?.target_scene_index, activeTurns.length]);
+  }, [isGenerating, activeRoom?.target_scene_index, activeRoom?.current_block_index]);
+
+  // Whenever selectedMovieId changes (e.g. creating a new short movie or selecting one), scroll carousel back to Scene 1
+  const prevSelectedMovieIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedMovieId && selectedMovieId !== prevSelectedMovieIdRef.current) {
+      prevSelectedMovieIdRef.current = selectedMovieId;
+      setTimeout(() => {
+        scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: true });
+      }, 200);
+    }
+  }, [selectedMovieId]);
 
   // Allow creating a new short movie once all scenes are completed (or final stitched video is ready):
   // - If shortMovies has 0 movies, user can create 1.
@@ -1234,6 +1266,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     setShortMovies(updatedMovies);
     setSelectedMovieId(activeMovieId);
     shortMoviesScrollRef.current?.scrollTo({ x: 0, animated: true });
+    scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
 
     try {
       await AsyncStorage.setItem(
@@ -1287,6 +1320,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       setSceneTitleInput('');
       // Reset roomStore turns to this movie's turns so previous movie's scenes don't leak
       useRoomStore.setState({ turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [] });
+      scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
       // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
       onOpenRoom(updatedRoom, true, 'CrewTab');
     }
@@ -1657,6 +1691,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     const rawBlockFallback = (isSelectedMovieActiveRoom ? selectedRoom?.block_video_urls?.[sceneNum - 1] : null) || currentMovie?.block_video_urls?.[sceneNum - 1] || null;
                     const blockFallback = (sceneNum > 1 && rawBlockFallback && rawBlockFallback === block0) ? null : rawBlockFallback;
 
+                    const rawTurnClip = turn?.clip_video_url;
+                    const sanitizedTurnClip = (sceneNum > 1 && rawTurnClip && rawTurnClip === block0) ? null : rawTurnClip;
+
                     // Detect if this scene is currently being rendered
                     const isThisSceneGenerating = isGenerating && (
                       activeRoom?.current_block_index === sceneNum ||
@@ -1665,7 +1702,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     );
 
                     // During active generation, resolvedClip MUST be null so the card displays the rendering spinner!
-                    const resolvedClip = isThisSceneGenerating ? null : (turn?.clip_video_url || blockFallback || null);
+                    const resolvedClip = isThisSceneGenerating ? null : (sanitizedTurnClip || blockFallback || null);
                     const hasClipVideo = Boolean(resolvedClip);
                     const movieCharA = currentMovie.character_a_url !== undefined
                       ? currentMovie.character_a_url
@@ -1676,10 +1713,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                     const rawTurnFrame = turn?.last_frame_url;
                     const hasRealTurnFrame = rawTurnFrame && !rawTurnFrame.includes('unsplash.com');
                     const prevTurnForChaining = activeTurns.find((t) => t.turn_index === sceneNum - 1);
-                    const chainedRefThumb = (sceneNum > 1 && prevTurnForChaining?.last_frame_url) ? prevTurnForChaining.last_frame_url : null;
-                    const thumbUrl = hasRealTurnFrame ? rawTurnFrame : (chainedRefThumb || movieCharA || movieRef0 || memberAvatar || null);
+                    const chainedRefThumb = (!isFriendsHighlights && sceneNum > 1 && prevTurnForChaining?.last_frame_url) ? prevTurnForChaining.last_frame_url : null;
+                    const sceneFallbackPhoto = (isFriendsHighlights && sceneNum > 1) ? null : (movieCharA || movieRef0);
+                    const thumbUrl = hasRealTurnFrame ? rawTurnFrame : (chainedRefThumb || sceneFallbackPhoto || memberAvatar || null);
                     const isVoiceAttached = Boolean(turn?.shot_1_audio_url || turn?.shot_2_audio_url);
-                    const isCompleted = Boolean(turn || resolvedClip || isThisSceneGenerating);
+                    const isCompleted = Boolean(hasClipVideo || isThisSceneGenerating);
 
                     // Check if previous scene has generated video clip so subsequent scene only unlocks when previous is generated
                     const prevTurnIndex = sceneNum - 1;
@@ -1707,21 +1745,64 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       setPreviewPrompt(turn?.scene_text || null);
                     };
 
-                    const handleDirectThisScene = () => {
+                    const handleDirectThisScene = async (isExplicitRetake?: boolean) => {
                       if (sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title)) {
                         handleOpenDirectFirstSceneModal();
                         return;
                       }
 
+                      const isFriendsMode = (currentMovie.project_type || selectedRoom.project_type) === 'friends_highlights';
+                      const existingTurnForScene = activeTurns.find((t) => t.turn_index === sceneNum) ||
+                        (Array.isArray(currentMovie.turns) ? currentMovie.turns.find((t: any) => t.turn_index === sceneNum) : null);
+                      const isRetake = isExplicitRetake !== undefined
+                        ? isExplicitRetake
+                        : Boolean(existingTurnForScene?.clip_video_url || existingTurnForScene?.scene_text);
+
+                      // For Friends Highlights retake, retrieve the past picture previously used for this scene
+                      let storedSceneCharA: string | null = null;
+                      let storedSceneDescA: string = '';
+                      if (isFriendsMode && isRetake) {
+                        try {
+                          const sceneCharKey = `@cinerelay_scene_char_${selectedRoom.id}_${currentMovie.id}_${sceneNum}`;
+                          const rawSceneChar = await AsyncStorage.getItem(sceneCharKey);
+                          if (rawSceneChar) {
+                            const parsed = JSON.parse(rawSceneChar);
+                            if (parsed.character_a_url) storedSceneCharA = parsed.character_a_url;
+                            if (parsed.character_a_desc) storedSceneDescA = parsed.character_a_desc;
+                          }
+                        } catch (_e) {}
+                      }
+
+                      const pastTurnCharA = existingTurnForScene?.reference_image_urls?.[0] ||
+                        (existingTurnForScene as any)?.character_a_url ||
+                        storedSceneCharA ||
+                        (sceneNum === 1
+                          ? (currentMovie.original_character_a_url || (!isFrameScreenshot(currentMovie.character_a_url) ? currentMovie.character_a_url : null) || selectedRoom.original_character_a_url || (!isFrameScreenshot(selectedRoom.character_a_url) ? selectedRoom.character_a_url : null))
+                          : null);
+
+                      const isFriendsScene2PlusNew = isFriendsMode && sceneNum > 1 && !isRetake;
+
                       // Original Lead Character Photo strictly for THIS movie (never bleed from Movie 1)
                       const isPrimaryRoomMovie = currentMovie.id === selectedRoom.id;
-                      const targetCharA = currentMovie.original_character_a_url ||
-                        (!isFrameScreenshot(currentMovie.character_a_url) ? currentMovie.character_a_url : null) ||
-                        (isPrimaryRoomMovie ? (selectedRoom.original_character_a_url || (!isFrameScreenshot(selectedRoom.character_a_url) ? selectedRoom.character_a_url : null)) : null) ||
-                        null;
-                      const targetCharB = currentMovie.character_b_url || (isPrimaryRoomMovie ? selectedRoom.character_b_url : null) || null;
-                      const targetDescA = currentMovie.character_a_desc || (isPrimaryRoomMovie ? selectedRoom.character_a_desc : '') || '';
-                      const targetDescB = currentMovie.character_b_desc || (isPrimaryRoomMovie ? selectedRoom.character_b_desc : '') || '';
+                      const targetCharA = isFriendsScene2PlusNew
+                        ? null
+                        : (isFriendsMode && isRetake
+                            ? (pastTurnCharA || null)
+                            : (currentMovie.original_character_a_url ||
+                              (!isFrameScreenshot(currentMovie.character_a_url) ? currentMovie.character_a_url : null) ||
+                              (isPrimaryRoomMovie ? (selectedRoom.original_character_a_url || (!isFrameScreenshot(selectedRoom.character_a_url) ? selectedRoom.character_a_url : null)) : null) ||
+                              null));
+                      const targetCharB = isFriendsScene2PlusNew
+                        ? null
+                        : (currentMovie.character_b_url || (isPrimaryRoomMovie ? selectedRoom.character_b_url : null) || null);
+                      const targetDescA = isFriendsScene2PlusNew
+                        ? ''
+                        : (isFriendsMode && isRetake
+                            ? (storedSceneDescA || (existingTurnForScene as any)?.character_a_desc || (sceneNum === 1 ? (currentMovie.character_a_desc || selectedRoom.character_a_desc || '') : ''))
+                            : (currentMovie.character_a_desc || (isPrimaryRoomMovie ? selectedRoom.character_a_desc : '') || ''));
+                      const targetDescB = isFriendsScene2PlusNew
+                        ? ''
+                        : (currentMovie.character_b_desc || (isPrimaryRoomMovie ? selectedRoom.character_b_desc : '') || '');
 
                       // For Scene > 1, chained frame strictly belongs to Scene (sceneNum - 1)
                       const prevTurnIndex = sceneNum - 1;
@@ -1733,26 +1814,37 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
                       // Scene 1 ALWAYS strictly uses user-uploaded lead character photo
                       // Scene 2 and 3 strictly prioritize the previous scene's extracted last second frame
-                      const effectiveSceneCharA = sceneNum > 1
-                        ? (chainedLastFrame || targetCharA || null)
-                        : (targetCharA || null);
+                      // For Friends Highlights:
+                      // - Directing new Scene 2+: starts EMPTY (null)
+                      // - Retaking any scene: keeps the past picture of that scene
+                      const effectiveSceneCharA = isFriendsMode
+                        ? (isRetake ? (pastTurnCharA || null) : (sceneNum === 1 ? targetCharA : null))
+                        : (sceneNum > 1
+                          ? (chainedLastFrame || targetCharA || null)
+                          : (targetCharA || null));
 
-                      const targetRefs = (currentMovie.reference_images && currentMovie.reference_images.length > 0)
-                        ? currentMovie.reference_images
-                        : (selectedRoom.reference_images && selectedRoom.reference_images.length > 0)
-                          ? selectedRoom.reference_images
-                          : [effectiveSceneCharA, targetCharB].filter(Boolean) as string[];
+                      const targetRefs = isFriendsScene2PlusNew
+                        ? []
+                        : (effectiveSceneCharA
+                          ? [effectiveSceneCharA]
+                          : ((currentMovie.reference_images && currentMovie.reference_images.length > 0)
+                            ? currentMovie.reference_images
+                            : (selectedRoom.reference_images && selectedRoom.reference_images.length > 0)
+                              ? selectedRoom.reference_images
+                              : [effectiveSceneCharA, targetCharB].filter(Boolean) as string[]));
 
                       // Preserve original_character_a_url and do not overwrite selectedRoom.character_a_url with screenshot
-                      updateRoom(selectedRoom.id, {
-                        original_character_a_url: targetCharA,
-                        character_a_url: sceneNum === 1 ? effectiveSceneCharA : (targetCharA || selectedRoom.character_a_url),
-                        character_b_url: targetCharB,
-                        character_a_desc: targetDescA,
-                        character_b_desc: targetDescB,
-                        reference_images: targetRefs,
-                        current_scene_title: currentMovie.title,
-                      }).catch((err) => console.warn('Sync room chars error:', err));
+                      if (!isFriendsScene2PlusNew) {
+                        updateRoom(selectedRoom.id, {
+                          original_character_a_url: (isFriendsMode && sceneNum > 1) ? selectedRoom.original_character_a_url : targetCharA,
+                          character_a_url: sceneNum === 1 ? effectiveSceneCharA : (targetCharA || selectedRoom.character_a_url),
+                          character_b_url: targetCharB,
+                          character_a_desc: targetDescA,
+                          character_b_desc: targetDescB,
+                          reference_images: targetRefs,
+                          current_scene_title: currentMovie.title,
+                        }).catch((err) => console.warn('Sync room chars error:', err));
+                      }
 
                       const movieTurns = Array.isArray(currentMovie.turns) ? currentMovie.turns : [];
                       const storeTurns = useRoomStore.getState().turns || [];
@@ -1796,14 +1888,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                         project_type: currentMovie.project_type || selectedRoom.project_type,
                         duration_mode: currentMovie.duration_mode || selectedRoom.duration_mode,
                         genre: currentMovie.genre || selectedRoom.genre,
-                        original_character_a_url: targetCharA,
+                        original_character_a_url: (isFriendsMode && sceneNum > 1 && !isRetake) ? null : targetCharA,
                         character_a_url: effectiveSceneCharA,
                         character_b_url: targetCharB,
                         character_a_desc: targetDescA,
                         character_b_desc: targetDescB,
                         reference_images: targetRefs,
                         block_video_urls: mergedBlocks,
-                      }, true, 'CrewTab');
+                        is_retake: isRetake,
+                      } as any, true, 'CrewTab');
                     };
 
                     return (
@@ -1830,7 +1923,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                                 <TouchableOpacity
                                   style={styles.retakeClipBtn}
                                   activeOpacity={0.8}
-                                  onPress={handleDirectThisScene}
+                                  onPress={() => handleDirectThisScene(true)}
                                 >
                                   <RotateCcw size={10} color="#CBD5E1" />
                                   <Text style={styles.retakeClipBtnText}>Retake</Text>
@@ -1898,7 +1991,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                           <TouchableOpacity
                             style={styles.carouselDirectActionBox}
                             activeOpacity={0.85}
-                            onPress={handleDirectThisScene}
+                            onPress={() => handleDirectThisScene(false)}
                           >
                             <View style={styles.carouselDirectIconCircle}>
                               {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title) ? (

@@ -771,6 +771,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const explicitSceneIndex = targetRoom?.target_scene_index;
         const turnIndex = (explicitSceneIndex && explicitSceneIndex >= 1) ? explicitSceneIndex : (turns.length + 1);
+        const refImagesForTurn = (targetRoom?.reference_images && targetRoom.reference_images.length > 0)
+          ? targetRoom.reference_images
+          : (targetRoom?.character_a_url ? [targetRoom.character_a_url] : []);
         const newTurn: StoryTurn = {
           id: 'turn_' + Math.random().toString(36).substring(2, 9),
           room_id: activeRoom.id,
@@ -779,6 +782,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           scene_text: sceneText,
           created_at: new Date().toISOString(),
           author_profile: user,
+          reference_image_urls: refImagesForTurn,
           ...shotData,
         };
 
@@ -818,18 +822,29 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const nextStatus = isFinalCompletion ? 'generating_media' : 'in_progress';
 
+        const isFriendsHighlights = (targetRoom?.project_type || activeRoom?.project_type) === 'friends_highlights';
+        const isFriendsScene2Plus = isFriendsHighlights && currentTurnNumber > 1;
+
         const updatedRoom: StoryRoom = {
           ...activeRoom,
           status: nextStatus,
           current_block_index: currentTurnNumber,
           current_turn_user_id: isFinalCompletion ? null : user.id,
-          character_a_url: targetRoom?.character_a_url || activeRoom.character_a_url || null,
-          character_b_url: targetRoom?.character_b_url || activeRoom.character_b_url || null,
-          character_a_desc: targetRoom?.character_a_desc || activeRoom.character_a_desc || '',
-          character_b_desc: targetRoom?.character_b_desc || activeRoom.character_b_desc || '',
-          reference_images: (targetRoom?.reference_images && targetRoom.reference_images.length > 0)
+          character_a_url: targetRoom?.character_a_url !== undefined
+            ? targetRoom.character_a_url
+            : (isFriendsScene2Plus ? null : (activeRoom.character_a_url || null)),
+          character_b_url: targetRoom?.character_b_url !== undefined
+            ? targetRoom.character_b_url
+            : (isFriendsScene2Plus ? null : (activeRoom.character_b_url || null)),
+          character_a_desc: targetRoom?.character_a_desc !== undefined
+            ? targetRoom.character_a_desc
+            : (isFriendsScene2Plus ? '' : (activeRoom.character_a_desc || '')),
+          character_b_desc: targetRoom?.character_b_desc !== undefined
+            ? targetRoom.character_b_desc
+            : (isFriendsScene2Plus ? '' : (activeRoom.character_b_desc || '')),
+          reference_images: targetRoom?.reference_images !== undefined
             ? targetRoom.reference_images
-            : (activeRoom.reference_images || []),
+            : (isFriendsScene2Plus ? [] : (activeRoom.reference_images || [])),
         };
 
         set((state) => ({

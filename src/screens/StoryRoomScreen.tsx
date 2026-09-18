@@ -63,6 +63,58 @@ import { ScenePreviewModal } from '../components/ScenePreviewModal';
 import { checkPromptObscenityLocal } from '../services/contentModeration';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+// Rotating cinematic themes for 1-person solo showcase in Friends Highlights
+export const FRIENDS_HIGHLIGHT_THEMES = [
+  {
+    name: 'Coastal Promenade (Golden Hour)',
+    subject: (name: string) => `${name} walking along a sun-drenched coastal promenade with palm trees and ocean horizon.`,
+    camera: "Cinematic smooth tracking shot moving backwards, golden hour backlight, 35mm lens, warm lens flare.",
+    action: (name: string) => `${name} walks briskly forward with confidence, adjusts sunglasses, turns to flash a radiant smile at the camera.`,
+    dialogue: (name: string) => `${name} says: "Best summer yet, let's make it count!"`,
+    sound: "Gentle ocean breeze, distant seagulls, warm acoustic guitar melody.",
+  },
+  {
+    name: 'Urban Rooftop (Twilight)',
+    subject: (name: string) => `${name} standing on a scenic urban rooftop overlooking a glowing cityscape at twilight.`,
+    camera: "Dynamic 360-degree orbiting camera movement around the character, city lights bokeh in background.",
+    action: (name: string) => `${name} leans casually against the rooftop railing, sipping a chilled drink, laughing and enjoying the breathtaking view.`,
+    dialogue: (name: string) => `${name} cheers: "To good times and great memories!"`,
+    sound: "Lively city ambience, ambient party laughter, uplifting synthwave melody.",
+  },
+  {
+    name: 'Beach Bonfire (Night)',
+    subject: (name: string) => `${name} sitting beside a warm cozy evening bonfire on the beach.`,
+    camera: "Intimate close medium shot, soft flickering firelight dancing across face and surroundings.",
+    action: (name: string) => `${name} plays acoustic guitar, looks up joyfully toward friends off-camera, singing along to the rhythm.`,
+    dialogue: (name: string) => `${name} says: "Here is to never growing up."`,
+    sound: "Crackling campfire embers, gentle beach waves, resonant acoustic guitar strum.",
+  },
+  {
+    name: 'Retro Neon Arcade (Vibrant)',
+    subject: (name: string) => `${name} having fun inside a vibrant retro neon arcade illuminated by colorful glowing lights.`,
+    camera: "Dynamic low-angle slow push-in, rich magenta and cyan neon lighting reflections, 50mm lens.",
+    action: (name: string) => `${name} triumphs at an arcade cabinet, punches the air in excitement, and grabs a retro milkshake with a grin.`,
+    dialogue: (name: string) => `${name} laughs: "New high score, beat that if you can!"`,
+    sound: "Retro 8-bit arcade chimes, mechanical coin drops, energetic synthpop groove.",
+  },
+  {
+    name: 'Mountain Road Overlook (Sunset)',
+    subject: (name: string) => `${name} standing at a scenic mountain overlook beside a classic convertible at golden sunset.`,
+    camera: "Sweeping cinematic drone pull-out revealing dramatic mountain peaks and glowing horizon.",
+    action: (name: string) => `${name} leans against the car hood, wind blowing through hair, looking out over the valley with pure joy.`,
+    dialogue: (name: string) => `${name} shouts: "Nothing beats the open road with this crew!"`,
+    sound: "Whooshing mountain breeze, rustling pines, uplifting indie-folk guitar melody.",
+  },
+  {
+    name: 'Music Festival (Electric)',
+    subject: (name: string) => `${name} immersed in an energetic outdoor music festival crowd under glowing stage lights.`,
+    camera: "Kinetic handheld camera weaving rhythmically with the crowd, beams of colorful stage lights.",
+    action: (name: string) => `${name} dances freely, jumps to the rhythm with glowsticks, cheering and smiling into the lens.`,
+    dialogue: (name: string) => `${name} cheers: "Turn the music up, tonight never ends!"`,
+    sound: "Pulsing bass beat, festival crowd cheering, sparkling electronic synth lead.",
+  },
+];
+
 interface StoryRoomScreenProps {
   room: StoryRoom;
   onBack: () => void;
@@ -83,23 +135,42 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     room.genre || '80s Synthwave'
   );
 
+  const isFriendsHighlights = (room.project_type || currentProjectType) === 'friends_highlights';
+  const initialTargetIndex = room.target_scene_index && room.target_scene_index >= 1
+    ? room.target_scene_index
+    : Math.max(1, turns.length + 1);
+  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(initialTargetIndex);
+
+  const isInitialRetake = (room as any).is_retake ?? turns.some((t) => t.turn_index === initialTargetIndex && Boolean(t.clip_video_url || t.scene_text));
+  const isFriendsScene2PlusNew = isFriendsHighlights && initialTargetIndex > 1 && !isInitialRetake;
+
   const isInitialPrimaryMovie = !room.movie_id || room.movie_id === room.id;
-  const rawInitA = isInitialPrimaryMovie
-    ? (room.original_character_a_url ||
-      (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
-      (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
-      null)
-    : null;
+  const rawInitA = isFriendsScene2PlusNew
+    ? null
+    : (room.character_a_url ||
+      (isInitialPrimaryMovie
+        ? (room.original_character_a_url ||
+          (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
+          (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
+          null)
+        : null));
   const [charA, setCharA] = useState<string | null>(rawInitA);
   const [charB, setCharB] = useState<string | null>(
-    isInitialPrimaryMovie
-      ? ((room.character_b_url && room.character_b_url.trim()) ||
-        (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-        null)
-      : null
+    isFriendsScene2PlusNew
+      ? null
+      : (room.character_b_url ||
+        (isInitialPrimaryMovie
+          ? ((room.character_b_url && room.character_b_url.trim()) ||
+            (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
+            null)
+          : null))
   );
-  const [descA, setDescA] = useState<string>(isInitialPrimaryMovie ? (room.character_a_desc || '') : '');
-  const [descB, setDescB] = useState<string>(isInitialPrimaryMovie ? (room.character_b_desc || '') : '');
+  const [descA, setDescA] = useState<string>(
+    isFriendsScene2PlusNew ? '' : (room.character_a_desc || (isInitialPrimaryMovie ? (room.character_a_desc || '') : ''))
+  );
+  const [descB, setDescB] = useState<string>(
+    isFriendsScene2PlusNew ? '' : (room.character_b_desc || (isInitialPrimaryMovie ? (room.character_b_desc || '') : ''))
+  );
   const [tempDescText, setTempDescText] = useState<string>('');
   const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
   const [isSavingChar, setIsSavingChar] = useState(false);
@@ -120,30 +191,78 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
     const loadMovieSpecificChars = async () => {
       let loadedFromStorage = false;
-      try {
-        const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
-        const stored = await AsyncStorage.getItem(movieCharKey);
-        if (stored && isMounted) {
-          const parsed = JSON.parse(stored);
-          const resolvedA = parsed.original_character_a_url ||
-            (!isFrameScreenshot(parsed.character_a_url) ? parsed.character_a_url : null);
-          if (resolvedA) {
-            setCharA(resolvedA);
+      const targetSceneIdx = (room.target_scene_index && room.target_scene_index >= 1)
+        ? room.target_scene_index
+        : initialTargetIndex;
+      const currentStoreTurns = useRoomStore.getState().turns;
+      const existingTurn = currentStoreTurns.find((t) => t.turn_index === targetSceneIdx);
+      const isTargetRetake = (room as any).is_retake ?? Boolean(existingTurn?.clip_video_url || existingTurn?.scene_text);
+      const isTargetFriendsScene2PlusNew = isFriendsHighlights && targetSceneIdx > 1 && !isTargetRetake;
+
+      if (isTargetFriendsScene2PlusNew) {
+        setCharA(null);
+        setCharB(null);
+        setDescA('');
+        setDescB('');
+      } else if (isFriendsHighlights && isTargetRetake) {
+        // For Retake in Friends Highlights: retrieve the past picture for this scene!
+        try {
+          const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${targetSceneIdx}`;
+          const rawScene = await AsyncStorage.getItem(sceneCharKey);
+          if (rawScene && isMounted) {
+            const parsed = JSON.parse(rawScene);
+            if (parsed.character_a_url) {
+              setCharA(parsed.character_a_url);
+              loadedFromStorage = true;
+            }
+            if (parsed.character_a_desc) {
+              setDescA(parsed.character_a_desc);
+            }
+          }
+        } catch (_e) {}
+
+        if (!loadedFromStorage && isMounted) {
+          const pastTurnPic = existingTurn?.reference_image_urls?.[0] || (existingTurn as any)?.character_a_url;
+          if (pastTurnPic) {
+            setCharA(pastTurnPic || null);
+            loadedFromStorage = true;
+          } else if (room.character_a_url) {
+            setCharA(room.character_a_url || null);
+            loadedFromStorage = true;
+          } else if (targetSceneIdx === 1 && (room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null))) {
+            setCharA(room.original_character_a_url || room.character_a_url || null);
             loadedFromStorage = true;
           }
-          if (parsed.character_b_url !== undefined && parsed.character_b_url !== null) {
-            setCharB(parsed.character_b_url);
-            loadedFromStorage = true;
-          }
-          if (parsed.character_a_desc !== undefined) {
-            setDescA(parsed.character_a_desc);
-          }
-          if (parsed.character_b_desc !== undefined) {
-            setDescB(parsed.character_b_desc);
+          if (room.character_a_desc) {
+            setDescA(room.character_a_desc);
           }
         }
-      } catch (e) {
-        console.warn('Failed to load movie chars from async storage:', e);
+      } else {
+        try {
+          const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+          const stored = await AsyncStorage.getItem(movieCharKey);
+          if (stored && isMounted) {
+            const parsed = JSON.parse(stored);
+            const resolvedA = parsed.original_character_a_url ||
+              (!isFrameScreenshot(parsed.character_a_url) ? parsed.character_a_url : null);
+            if (resolvedA) {
+              setCharA(resolvedA);
+              loadedFromStorage = true;
+            }
+            if (parsed.character_b_url !== undefined && parsed.character_b_url !== null) {
+              setCharB(parsed.character_b_url);
+              loadedFromStorage = true;
+            }
+            if (parsed.character_a_desc !== undefined) {
+              setDescA(parsed.character_a_desc);
+            }
+            if (parsed.character_b_desc !== undefined) {
+              setDescB(parsed.character_b_desc);
+            }
+          }
+        } catch (e) {
+          console.warn('Failed to load movie chars from async storage:', e);
+        }
       }
 
       try {
@@ -161,13 +280,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           const targetMovie = movies.find((m) => m.id === activeMovieId);
 
           if (targetMovie) {
-            if (!loadedFromStorage) {
-              const targetA = targetMovie.original_character_a_url ||
-                (!isFrameScreenshot(targetMovie.character_a_url) ? targetMovie.character_a_url : null);
+            if (!loadedFromStorage && !isTargetFriendsScene2PlusNew) {
+              const targetA = isFriendsHighlights
+                ? (isTargetRetake ? (existingTurn?.reference_image_urls?.[0] || (existingTurn as any)?.character_a_url) : null)
+                : (targetMovie.original_character_a_url || (!isFrameScreenshot(targetMovie.character_a_url) ? targetMovie.character_a_url : null));
               if (targetA) setCharA(targetA);
-              if (targetMovie.character_b_url) setCharB(targetMovie.character_b_url);
-              if (targetMovie.character_a_desc) setDescA(targetMovie.character_a_desc);
-              if (targetMovie.character_b_desc) setDescB(targetMovie.character_b_desc);
+              if (targetMovie.character_b_url && !isFriendsHighlights) setCharB(targetMovie.character_b_url);
+              if (targetMovie.character_a_desc && !isFriendsHighlights) setDescA(targetMovie.character_a_desc);
+              if (targetMovie.character_b_desc && !isFriendsHighlights) setDescB(targetMovie.character_b_desc);
               if (targetA || targetMovie.character_b_url) {
                 loadedFromStorage = true;
               }
@@ -212,23 +332,23 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         console.warn('Failed to load movie turns:', movieErr);
       }
 
-      if (isMounted && !loadedFromStorage) {
+      if (isMounted && !loadedFromStorage && !isTargetFriendsScene2PlusNew) {
         const isPrimaryRoomMovie = activeMovieId === room.id;
-        const rawA = isPrimaryRoomMovie
+        const rawA = room.character_a_url || (isPrimaryRoomMovie
           ? (room.original_character_a_url ||
             (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
             (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null))
-          : null;
+          : null);
         const validA = (rawA && rawA.trim()) || null;
-        const validB = isPrimaryRoomMovie
+        const validB = room.character_b_url || (isPrimaryRoomMovie
           ? ((room.character_b_url && room.character_b_url.trim()) ||
             (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
             null)
-          : null;
+          : null);
         setCharA(validA);
         setCharB(validB);
-        setDescA(isPrimaryRoomMovie && room.character_a_desc ? room.character_a_desc : '');
-        setDescB(isPrimaryRoomMovie && room.character_b_desc ? room.character_b_desc : '');
+        setDescA(room.character_a_desc || (isPrimaryRoomMovie && room.character_a_desc ? room.character_a_desc : ''));
+        setDescB(room.character_b_desc || (isPrimaryRoomMovie && room.character_b_desc ? room.character_b_desc : ''));
       }
     };
 
@@ -267,49 +387,67 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
-  // Autofill placeholder hints into 10-second scene directing inputs based on Option 3: The Last Doughnut
-  const handleFillHint = () => {
-    if (currentTurnIndex === 1) {
-      // Scene 1: The Hook (Standoff)
-      setShot1Subject("Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
-      setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
-      setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
-      setShot1Dialogue('Leo whispers: "There can only be one."');
-      setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
-    } else if (currentTurnIndex === 2) {
-      // Scene 2: The Action / Struggle (The Race)
-      setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.");
-      setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
-      setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
-      setShot1Dialogue('Mia smirks: "Not on my watch, Leo!" while running.');
-      setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
-    } else {
-      // Scene 3: The Payoff / Resolution (Peace & Sharing)
-      setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.");
-      setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows, 35mm lens.");
-      setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia.");
-      setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
-      setShot1Sound("Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.");
-    }
-  };
-
-  const isFriendsHighlights = currentProjectType === 'friends_highlights';
   const maxTurns = isFriendsHighlights ? Math.max(1, members.length) : 3;
-
-  // Preserve targeted scene index in state so realtime room sync never reverts index back to 1
-  const initialTargetIndex = room.target_scene_index && room.target_scene_index >= 1
-    ? room.target_scene_index
-    : Math.max(1, turns.length + 1);
-  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(initialTargetIndex);
 
   React.useEffect(() => {
     if (room.target_scene_index && room.target_scene_index >= 1) {
       setActiveSceneIndex(room.target_scene_index);
+      const isTurnRetake = (room as any).is_retake ?? turns.some((t) => t.turn_index === room.target_scene_index && Boolean(t.clip_video_url || t.scene_text));
+      if (isFriendsHighlights && room.target_scene_index > 1 && !isTurnRetake) {
+        setCharA(null);
+        setCharB(null);
+        setDescA('');
+        setDescB('');
+        setTempPhotoUri(null);
+        setTempDescText('');
+      }
     }
-  }, [room.target_scene_index]);
+  }, [room.target_scene_index, isFriendsHighlights, turns]);
 
   const currentTurnIndex = activeSceneIndex;
   const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
+  const activeFriendsTheme = isFriendsHighlights
+    ? FRIENDS_HIGHLIGHT_THEMES[Math.max(0, (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length)]
+    : null;
+
+  // Autofill placeholder hints:
+  // - Friends Highlights: Solo 1-person cinematic spotlight showcase rotating through diverse cinematic themes
+  // - Micro-Scene: 2-character comedic standoff (Leo & Mia)
+  const handleFillHint = () => {
+    if (isFriendsHighlights) {
+      // 1-Person Solo Highlight Reel: modulo rotation guarantees unique cinematic theme for any crew size
+      const actorName = currentUser?.username || `Friend ${currentTurnIndex}`;
+      const themeIndex = Math.max(0, (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length);
+      const theme = FRIENDS_HIGHLIGHT_THEMES[themeIndex];
+
+      setShot1Subject(theme.subject(actorName));
+      setShot1Camera(theme.camera);
+      setShot1Action(theme.action(actorName));
+      setShot1Dialogue(theme.dialogue(actorName));
+      setShot1Sound(theme.sound);
+    } else {
+      // 30s Micro-Scene: 2-Person Standoff (Leo & Mia)
+      if (currentTurnIndex === 1) {
+        setShot1Subject("Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
+        setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
+        setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
+        setShot1Dialogue('Leo whispers: "There can only be one."');
+        setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
+      } else if (currentTurnIndex === 2) {
+        setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.");
+        setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
+        setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
+        setShot1Dialogue('Mia smirks: "Not on my watch, Leo!" while running.');
+        setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
+      } else {
+        setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.");
+        setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows, 35mm lens.");
+        setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia.");
+        setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
+        setShot1Sound("Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.");
+      }
+    }
+  };
 
   // Visual Continuity: Chained last second frame from prior scene
   const prevSceneIndex = currentTurnIndex - 1;
@@ -664,13 +802,24 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     }
 
     const storeRoom = useRoomStore.getState().activeRoom;
-    // For Scene 2 and Scene 3: Screenshot of the last second of the prior scene REPLACES the lead character photo input!
-    const effectiveCharA = (currentTurnIndex > 1 && chainedPrevFrame)
+    // For Micro-Scene (Scene 2 & 3): Screenshot of last second of prior scene REPLACES the lead character photo.
+    // For Friends Highlights: Every scene uses the character photo reference directly (never chained frames).
+    // For Friends Highlights Scene 2+: Empty unless the user explicitly uploaded a photo for this scene!
+    const isFriendsScene2PlusDirect = isFriendsHighlights && currentTurnIndex > 1;
+    const effectiveCharA = (!isFriendsHighlights && currentTurnIndex > 1 && chainedPrevFrame)
       ? chainedPrevFrame
-      : (finalCharA || room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) || storeRoom?.character_a_url || null);
-    const effectiveCharB = finalCharB || room.character_b_url || storeRoom?.character_b_url || null;
-    const effectiveDescA = descA !== undefined ? descA : (room.character_a_desc || storeRoom?.character_a_desc || '');
-    const effectiveDescB = descB !== undefined ? descB : (room.character_b_desc || storeRoom?.character_b_desc || '');
+      : isFriendsScene2PlusDirect
+        ? (finalCharA || null)
+        : (finalCharA || room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) || storeRoom?.character_a_url || null);
+    const effectiveCharB = isFriendsScene2PlusDirect
+      ? (finalCharB || null)
+      : (finalCharB || room.character_b_url || storeRoom?.character_b_url || null);
+    const effectiveDescA = isFriendsScene2PlusDirect
+      ? (descA || '')
+      : (descA !== undefined ? descA : (room.character_a_desc || storeRoom?.character_a_desc || ''));
+    const effectiveDescB = isFriendsScene2PlusDirect
+      ? (descB || '')
+      : (descB !== undefined ? descB : (room.character_b_desc || storeRoom?.character_b_desc || ''));
     const effectiveRefs = [effectiveCharA, effectiveCharB].filter(Boolean) as string[];
 
     // Save characters to persistent movie storage WITHOUT destroying original lead character photo
@@ -682,31 +831,54 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         ? (finalCharA || existingChars.original_character_a_url || room.original_character_a_url)
         : (existingChars.original_character_a_url || room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null));
 
+      if (!isFriendsHighlights || currentTurnIndex === 1) {
+        await AsyncStorage.setItem(
+          movieCharKey,
+          JSON.stringify({
+            ...existingChars,
+            original_character_a_url: originalA,
+            character_a_url: currentTurnIndex === 1 ? finalCharA : (originalA || existingChars.character_a_url),
+            character_b_url: effectiveCharB,
+            character_a_desc: effectiveDescA,
+            character_b_desc: effectiveDescB,
+          })
+        );
+      }
+    } catch (saveErr) {
+      console.warn('Failed to persist movie chars on submit:', saveErr);
+    }
+
+    // Save scene-specific character photo for retakes
+    try {
+      const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
       await AsyncStorage.setItem(
-        movieCharKey,
+        sceneCharKey,
         JSON.stringify({
-          ...existingChars,
-          original_character_a_url: originalA,
-          character_a_url: currentTurnIndex === 1 ? finalCharA : (originalA || existingChars.character_a_url),
+          character_a_url: effectiveCharA,
           character_b_url: effectiveCharB,
           character_a_desc: effectiveDescA,
           character_b_desc: effectiveDescB,
+          reference_images: effectiveRefs,
         })
       );
-    } catch (saveErr) {
-      console.warn('Failed to persist movie chars on submit:', saveErr);
+    } catch (err) {
+      console.warn('Failed to persist scene char for retake:', err);
     }
 
     const updatedRoom: StoryRoom = {
       ...room,
       movie_id: activeMovieId,
       target_scene_index: currentTurnIndex,
-      original_character_a_url: currentTurnIndex === 1 ? finalCharA : (room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null)),
+      original_character_a_url: isFriendsScene2PlusDirect
+        ? room.original_character_a_url
+        : (currentTurnIndex === 1 ? finalCharA : (room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null))),
       character_a_url: effectiveCharA,
       character_b_url: effectiveCharB,
       character_a_desc: effectiveDescA,
       character_b_desc: effectiveDescB,
-      reference_images: effectiveRefs.length > 0 ? effectiveRefs : (room.reference_images || []),
+      reference_images: isFriendsScene2PlusDirect
+        ? effectiveRefs
+        : (effectiveRefs.length > 0 ? effectiveRefs : (room.reference_images || [])),
     };
 
     const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
@@ -908,8 +1080,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         }
       }
 
+      const shouldSaveAsLeadPhoto = !isFriendsHighlights || currentTurnIndex === 1;
+
       const movieCharData = {
-        ...(slot === 'A' ? { original_character_a_url: updatedCharA } : {}),
+        ...((slot === 'A' && shouldSaveAsLeadPhoto) ? { original_character_a_url: updatedCharA } : {}),
         character_a_url: updatedCharA,
         character_b_url: updatedCharB,
         character_a_desc: updatedDescA,
@@ -917,31 +1091,48 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         reference_images: updatedRefs,
       };
 
-      // 1. Save to movie-specific storage
-      await AsyncStorage.setItem(
-        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
-        JSON.stringify(movieCharData)
-      );
+      if (shouldSaveAsLeadPhoto) {
+        // 1. Save to movie-specific storage
+        await AsyncStorage.setItem(
+          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+          JSON.stringify(movieCharData)
+        );
 
-      // 2. Sync to short movies array in AsyncStorage
-      try {
-        const moviesKey = `@cinerelay_short_movies_${room.id}`;
-        const storedMovies = await AsyncStorage.getItem(moviesKey);
-        if (storedMovies) {
-          const list: any[] = JSON.parse(storedMovies);
-          const idx = list.findIndex((m) => m.id === activeMovieId);
-          if (idx >= 0) {
-            list[idx] = { ...list[idx], ...movieCharData };
-            await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+        // 2. Sync to short movies array in AsyncStorage
+        try {
+          const moviesKey = `@cinerelay_short_movies_${room.id}`;
+          const storedMovies = await AsyncStorage.getItem(moviesKey);
+          if (storedMovies) {
+            const list: any[] = JSON.parse(storedMovies);
+            const idx = list.findIndex((m) => m.id === activeMovieId);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], ...movieCharData };
+              await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+            }
           }
+        } catch (err) {
+          console.warn('Failed to update short movie list on save character:', err);
         }
-      } catch (err) {
-        console.warn('Failed to update short movie list on save character:', err);
       }
+
+      // Save scene-specific character details for retake
+      try {
+        const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
+        await AsyncStorage.setItem(
+          sceneCharKey,
+          JSON.stringify({
+            character_a_url: updatedCharA,
+            character_b_url: updatedCharB,
+            character_a_desc: updatedDescA,
+            character_b_desc: updatedDescB,
+            reference_images: updatedRefs,
+          })
+        );
+      } catch (_e) {}
 
       // 3. Update active room for edge functions & video generation
       await updateRoom(room.id, {
-        ...(slot === 'A' ? { original_character_a_url: updatedCharA } : {}),
+        ...((slot === 'A' && shouldSaveAsLeadPhoto) ? { original_character_a_url: updatedCharA } : {}),
         character_a_desc: updatedDescA,
         character_a_url: updatedCharA,
         character_b_desc: updatedDescB,
@@ -1026,18 +1217,18 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         <View style={styles.characterContinuityCard}>
           <View style={styles.characterContinuityHeader}>
             <View style={styles.charHeaderLeft}>
-              {currentTurnIndex > 1 ? (
+              {currentTurnIndex > 1 && !isFriendsHighlights ? (
                 <Film size={16} color="#06B6D4" />
               ) : (
                 <UserCheck size={16} color="#EC4899" />
               )}
               <Text style={styles.charSectionTitle}>
-                {currentTurnIndex > 1
+                {currentTurnIndex > 1 && !isFriendsHighlights
                   ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
                   : 'Visual Character Reference (Optional)'}
               </Text>
             </View>
-            {currentTurnIndex > 1 && prevSceneVideoUrl ? (
+            {currentTurnIndex > 1 && !isFriendsHighlights && prevSceneVideoUrl ? (
               <TouchableOpacity
                 style={styles.recaptureFrameBtn}
                 onPress={handleRecapturePrevFrame}
@@ -1056,8 +1247,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             ) : null}
           </View>
 
-          {currentTurnIndex > 1 ? (
-            /* SCENE 2 & 3: Screenshot of last second of prior scene REPLACES lead character photo input */
+          {currentTurnIndex > 1 && !isFriendsHighlights ? (
+            /* SCENE 2 & 3 (Micro-Scene Only): Screenshot of last second of prior scene REPLACES lead character photo input */
             <TouchableOpacity
               style={[
                 styles.singleLeadCharCard,
@@ -1147,7 +1338,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   <View style={styles.leadCharActiveInfo}>
                     <View style={styles.leadCharBadgeRow}>
                       <View style={styles.leadCharPill}>
-                        <Text style={styles.leadCharPillText}>LEAD CHARACTER</Text>
+                        <Text style={styles.leadCharPillText}>
+                          {isFriendsHighlights && currentTurnIndex > 1 ? `FRIEND ${currentTurnIndex} (LEAD)` : 'LEAD CHARACTER'}
+                        </Text>
                       </View>
                     </View>
                     <Text style={styles.leadCharDescPreview} numberOfLines={2}>
@@ -1165,9 +1358,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                     <UserPlus size={20} color="#EC4899" />
                   </View>
                   <View style={styles.emptyLeadCharTextCol}>
-                    <Text style={styles.emptyLeadCharTitle}>Add Lead Character Photo</Text>
+                    <Text style={styles.emptyLeadCharTitle}>
+                      {isFriendsHighlights && currentTurnIndex > 1 ? `Add Friend ${currentTurnIndex} Photo` : 'Add Lead Character Photo'}
+                    </Text>
                     <Text style={styles.emptyLeadCharSub}>
-                      Upload photo for consistent AI character generation across 10s scenes
+                      {isFriendsHighlights
+                        ? `Upload photo for Friend ${currentTurnIndex}'s solo highlight (optional)`
+                        : 'Upload photo for consistent AI character generation across 10s scenes'}
                     </Text>
                   </View>
                 </View>
@@ -1244,7 +1441,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
                   placeholder={
-                    currentTurnIndex === 1
+                    activeFriendsTheme
+                      ? activeFriendsTheme.subject(currentUser?.username || `Friend ${currentTurnIndex}`)
+                      : currentTurnIndex === 1
                       ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
                       : currentTurnIndex === 2
                       ? "Leo and Mia sprinting across the breakroom toward the central kitchen island."
@@ -1263,7 +1462,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
                   placeholder={
-                    currentTurnIndex === 1
+                    activeFriendsTheme
+                      ? activeFriendsTheme.camera
+                      : currentTurnIndex === 1
                       ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
                       : currentTurnIndex === 2
                       ? "Dynamic low-angle tracking shot with rapid cuts showing sneakers and slow-motion sprint."
@@ -1282,7 +1483,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
                   placeholder={
-                    currentTurnIndex === 1
+                    activeFriendsTheme
+                      ? activeFriendsTheme.action(currentUser?.username || `Friend ${currentTurnIndex}`)
+                      : currentTurnIndex === 1
                       ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
                       : currentTurnIndex === 2
                       ? "Both lunge forward, sliding hands across countertop until touching opposite sides of the box."
@@ -1304,7 +1507,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                     styles.fieldInputMulti,
                   ]}
                   placeholder={
-                    currentTurnIndex === 1
+                    activeFriendsTheme
+                      ? `e.g. ${activeFriendsTheme.dialogue(currentUser?.username || `Friend ${currentTurnIndex}`)}`
+                      : currentTurnIndex === 1
                       ? 'e.g. Says: "There can only be one."'
                       : currentTurnIndex === 2
                       ? 'e.g. Says: "Not on my watch, Leo!" while running.'
@@ -1323,7 +1528,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <TextInput
                   style={[styles.fieldInput, styles.fieldInputMulti]}
                   placeholder={
-                    currentTurnIndex === 1
+                    activeFriendsTheme
+                      ? activeFriendsTheme.sound
+                      : currentTurnIndex === 1
                       ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
                       : currentTurnIndex === 2
                       ? "Fast energetic timpani drum roll, sliding squeak on polished floor, whoosh FX."
@@ -2224,6 +2431,7 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 13,
     minHeight: 40,
+    marginBottom: 12,
   },
   fieldInputMulti: {
     minHeight: 56,

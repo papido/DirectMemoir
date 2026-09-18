@@ -12,7 +12,8 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { Plus, Sparkles, Film, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users } from 'lucide-react-native';
+import { Plus, Sparkles, Film, UserPlus, ArrowRight, MessageCircle, MessageSquare, Clapperboard, Users, ClipboardPaste } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { CreditBadge } from '../components/CreditBadge';
@@ -52,8 +53,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (!raw) return '';
     let text = raw.trim();
 
-    // 1. Check if user pasted full message containing "Room Code: ..."
-    const codeMatch = text.match(/Room Code:\s*([a-zA-Z0-9_-]+)/i);
+    // 1. Check if user pasted full message containing "*ROOM CODE:*" or "Room Code: ..."
+    const codeMatch = text.match(/(?:\*?ROOM\s+CODE:\*?|Room\s+Code:?)\s*([a-zA-Z0-9_-]+)/i);
     if (codeMatch && codeMatch[1]) {
       return codeMatch[1].trim();
     }
@@ -77,7 +78,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return uuidMatch[0];
     }
 
+    // 5. If it contains "enter or paste code: abcdef12", extract code
+    const pasteCodeMatch = text.match(/(?:code:?\s*)([a-zA-Z0-9_-]{6,12})/i);
+    if (pasteCodeMatch && pasteCodeMatch[1]) {
+      return pasteCodeMatch[1].trim();
+    }
+
     return text;
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const clipText = await Clipboard.getStringAsync();
+      if (clipText && clipText.trim()) {
+        const cleaned = sanitizeRoomCode(clipText.trim());
+        setJoinCode(cleaned);
+      }
+    } catch (err) {
+      console.warn('Failed to read from clipboard:', err);
+    }
   };
 
   const handleJoin = async () => {
@@ -262,12 +281,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <View style={styles.joinInputRow}>
             <TextInput
               style={styles.joinInput}
-              placeholder="Enter Room Code (e.g. abcd1234)..."
+              placeholder="Enter or paste code..."
               placeholderTextColor={THEME.colors.textDim}
               value={joinCode}
               onChangeText={setJoinCode}
               autoCapitalize="none"
             />
+            <TouchableOpacity
+              style={styles.pasteBtn}
+              onPress={handlePasteFromClipboard}
+              activeOpacity={0.8}
+            >
+              <ClipboardPaste size={14} color="#A78BFA" />
+              <Text style={styles.pasteBtnText}>Paste</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.joinBtn}
               onPress={handleJoin}
@@ -516,6 +543,23 @@ const styles = StyleSheet.create({
     height: 44,
     color: '#FFF',
     fontSize: 13,
+  },
+  pasteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: 12,
+    height: 44,
+    gap: 4,
+  },
+  pasteBtnText: {
+    color: '#A78BFA',
+    fontSize: 12,
+    fontWeight: '700',
   },
   joinBtn: {
     backgroundColor: THEME.colors.primary,

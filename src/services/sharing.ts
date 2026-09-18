@@ -18,12 +18,21 @@ export function getRoomInviteLink(roomId: string): string {
 export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): string {
   const isFriendsHighlights = room.project_type === 'friends_highlights';
   const modeDetails = isFriendsHighlights
-    ? `\n⭐ Format: Friends Highlights Reel`
-    : `\n🎬 Format: 30-Second Micro-Scene (Voice & Lip-Sync)`;
+    ? `⭐ Format: Friends Highlights Reel`
+    : `🎬 Format: 30-Second Micro-Scene`;
+  const shortCode = (room.id || '').slice(0, 8).toLowerCase();
 
-  const inviteLink = getRoomInviteLink(room.id);
+  return `🎬 *CineRelay Crew Invite!*
 
-  return `🎬 CineRelay Crew Invite!\n\n${senderName} invited you to join the Film Crew for "${room.title}"!${modeDetails}\n\n👉 Room Code: ${room.id}\n🔗 Join Link: ${inviteLink}\n\n(Open CineRelay, paste the Room Code or tap the link to join our crew members!)`;
+${senderName} invited you to join the Film Crew for *"${room.title}"*!
+${modeDetails}
+
+📋 *ROOM CODE:*
+${shortCode}
+
+👉 *How to join:*
+1. Open CineRelay
+2. Tap "Join Room" and enter or paste code: ${shortCode}`;
 }
 
 /**
@@ -100,6 +109,20 @@ export async function copyInviteLink(room: StoryRoom): Promise<boolean> {
     return true;
   } catch (err) {
     console.warn('Could not copy link to clipboard:', err);
+    return false;
+  }
+}
+
+/**
+ * Copy 8-character short room code to system clipboard
+ */
+export async function copyRoomCode(roomId: string): Promise<boolean> {
+  try {
+    const shortCode = (roomId || '').slice(0, 8).toLowerCase();
+    await Clipboard.setStringAsync(shortCode);
+    return true;
+  } catch (err) {
+    console.warn('Could not copy room code to clipboard:', err);
     return false;
   }
 }
