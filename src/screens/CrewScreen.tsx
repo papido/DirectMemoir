@@ -35,14 +35,16 @@ import {
   RotateCcw,
   X,
   LogOut,
+  Bell,
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { invokeOrchestrateMedia } from '../services/supabase';
 import { CreditBadge } from '../components/CreditBadge';
 import { InviteModal } from '../components/InviteModal';
+import { NudgeModal } from '../components/NudgeModal';
 import { ScenePreviewModal } from '../components/ScenePreviewModal';
-import { StoryRoom, StoryTurn, ProjectType, DurationMode, ShortMovieItem } from '../types';
+import { StoryRoom, StoryTurn, ProjectType, DurationMode, ShortMovieItem, RoomMember } from '../types';
 import { THEME } from '../constants/theme';
 import { isFrameScreenshot } from '../services/videoFrame';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -85,6 +87,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   // Selected Room ID in Crew Tab
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
+  const [nudgeModalVisible, setNudgeModalVisible] = useState(false);
+  const [nudgeSceneNum, setNudgeSceneNum] = useState<number>(1);
+  const [nudgeTargetMember, setNudgeTargetMember] = useState<RoomMember | null>(null);
+
+  const handleOpenNudgeModal = (sceneNum: number, member?: RoomMember | null) => {
+    setNudgeSceneNum(sceneNum);
+    setNudgeTargetMember(member || null);
+    setNudgeModalVisible(true);
+  };
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
@@ -538,9 +549,41 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
   const isFriendsHighlights = (currentMovie.project_type || selectedRoom?.project_type) === 'friends_highlights';
   const totalCrewCount = effectiveTotalCrew;
-  const totalScenesInCarousel = isFriendsHighlights ? totalCrewCount : 3;
-  const requiredScenes = totalScenesInCarousel;
-  const allScenesCompleted = activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= requiredScenes;
+
+  // Find the highest scene number that has already generated a video clip
+  const highestGeneratedScene = Math.max(
+    0,
+    ...activeTurns.filter((t) => Boolean(t.clip_video_url)).map((t) => t.turn_index || 0),
+    ...(Array.isArray(currentMovie.block_video_urls)
+      ? currentMovie.block_video_urls.map((u, idx) => (u ? idx + 1 : 0))
+      : []),
+    ...(isSelectedMovieActiveRoom && Array.isArray(selectedRoom?.block_video_urls)
+      ? selectedRoom.block_video_urls.map((u, idx) => (u ? idx + 1 : 0))
+      : [])
+  );
+  const highestActiveTurnScene = Math.max(
+    0,
+    ...activeTurns.map((t) => t.turn_index || 0),
+    activeRoom?.target_scene_index || 0,
+    activeRoom?.current_block_index || 0
+  );
+
+  // For Friends Highlights:
+  // Shows scenes based on crew count, AND once those are generated, always keeps 1 more scene to direct on deck!
+  // After each subsequent video is generated, it dynamically expands to add 1 more scene.
+  const totalScenesInCarousel = isFriendsHighlights
+    ? Math.max(
+        totalCrewCount,
+        highestGeneratedScene + 1,
+        highestActiveTurnScene
+      )
+    : 3;
+
+  const minCrewScenesRequired = isFriendsHighlights ? totalCrewCount : 3;
+  const requiredScenes = minCrewScenesRequired;
+  const allScenesCompleted = isFriendsHighlights
+    ? highestGeneratedScene >= minCrewScenesRequired
+    : activeTurns.filter((t) => Boolean(t.clip_video_url)).length >= 3;
 
   // Helper to ensure individual scene clips (like Scene 3) never masquerade as the stitched final cut
   const isIndividualClip = (url: string | null | undefined) => {
@@ -1376,67 +1419,68 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         <CreditBadge />
       </View>
 
+      {/* Horizontal Crew Rooms Bar (Sticky and cannot scroll vertically) */}
+      <View style={styles.crewBarSection}>
+        <View style={styles.crewBarHeaderRow}>
+          <Text style={styles.crewBarTitle}>CREW ROOMS</Text>
+          <Text style={styles.crewBarSubtitle}>Select a room or start a new set</Text>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          nestedScrollEnabled={true}
+          contentContainerStyle={styles.horizontalRoomsList}
+        >
+          {/* Horizontal Crew Room Cards (Rendered on the left) */}
+          {userRooms.map((room) => {
+            const isSelected = selectedRoom?.id === room.id;
+
+            return (
+              <TouchableOpacity
+                key={room.id}
+                style={[
+                  styles.roomChipCard,
+                  isSelected && styles.roomChipCardSelected,
+                ]}
+                onPress={() => handleSelectRoom(room.id)}
+                onLongPress={() => handleLongPressRoom(room)}
+                delayLongPress={500}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.roomChipTitle} numberOfLines={2}>
+                  {room.title}
+                </Text>
+                {isSelected && <View style={styles.activeDotBadge} />}
+              </TouchableOpacity>
+            );
+          })}
+
+          {/* Start New Crew Room Button (Rendered on the right of rooms) */}
+          <TouchableOpacity
+            style={styles.addRoomCard}
+            onPress={() => setIsCreateModalOpen(true)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.addRoomCircle}>
+              <Plus size={20} color="#FFF" />
+            </View>
+          </TouchableOpacity>
+        </ScrollView>
+      </View>
+
       <ScrollView
         ref={verticalScrollRef}
         style={styles.verticalScrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        bounces={true}
-        alwaysBounceVertical={true}
-        scrollEnabled={true}
+        bounces={false}
+        alwaysBounceVertical={false}
+        scrollEnabled={false}
+        overScrollMode="never"
         nestedScrollEnabled={true}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Horizontal Crew Rooms Bar */}
-        <View style={styles.crewBarSection}>
-          <View style={styles.crewBarHeaderRow}>
-            <Text style={styles.crewBarTitle}>CREW ROOMS</Text>
-            <Text style={styles.crewBarSubtitle}>Select a room or start a new set</Text>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            nestedScrollEnabled={true}
-            contentContainerStyle={styles.horizontalRoomsList}
-          >
-            {/* Horizontal Crew Room Cards (Rendered on the left) */}
-            {userRooms.map((room) => {
-              const isSelected = selectedRoom?.id === room.id;
-
-              return (
-                <TouchableOpacity
-                  key={room.id}
-                  style={[
-                    styles.roomChipCard,
-                    isSelected && styles.roomChipCardSelected,
-                  ]}
-                  onPress={() => handleSelectRoom(room.id)}
-                  onLongPress={() => handleLongPressRoom(room)}
-                  delayLongPress={500}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.roomChipTitle} numberOfLines={2}>
-                    {room.title}
-                  </Text>
-                  {isSelected && <View style={styles.activeDotBadge} />}
-                </TouchableOpacity>
-              );
-            })}
-
-            {/* Start New Crew Room Button (Rendered on the right of rooms) */}
-            <TouchableOpacity
-              style={styles.addRoomCard}
-              onPress={() => setIsCreateModalOpen(true)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.addRoomCircle}>
-                <Plus size={20} color="#FFF" />
-              </View>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-
         {/* Selected Room Content Area (Below Horizontal Crew Rooms Bar) */}
         {!selectedRoom ? (
           <View style={styles.emptyStateCard}>
@@ -1709,7 +1753,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       ? currentMovie.character_a_url
                       : (currentMovie.id === selectedRoom.id ? selectedRoom.character_a_url : null);
                     const movieRef0 = (currentMovie.reference_images && currentMovie.reference_images[0]) || (currentMovie.id === selectedRoom.id ? selectedRoom.reference_images?.[0] : null);
-                    const assignedMember = members[sceneNum - 1];
+                    const assignedMember = (members.length > 0 ? members[(sceneNum - 1) % members.length] : null) || members[sceneNum - 1] || null;
                     const memberAvatar = assignedMember?.profile?.avatar_url || null;
                     const rawTurnFrame = turn?.last_frame_url;
                     const hasRealTurnFrame = rawTurnFrame && !rawTurnFrame.includes('unsplash.com');
@@ -1872,7 +1916,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       const currentMovieBlocks = Array.isArray(currentMovie.block_video_urls) ? currentMovie.block_video_urls : [];
                       const currentRoomBlocks = Array.isArray(selectedRoom.block_video_urls) ? selectedRoom.block_video_urls : [];
                       const mergedBlocks: string[] = [];
-                      const maxBlocks = Math.max(currentMovieBlocks.length, currentRoomBlocks.length, 3);
+                      const maxBlocks = Math.max(currentMovieBlocks.length, currentRoomBlocks.length, sceneNum, 3);
                       for (let bi = 0; bi < maxBlocks; bi++) {
                         const mBlock = currentMovieBlocks[bi];
                         const rBlock = currentRoomBlocks[bi];
@@ -1989,29 +2033,43 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             <Text style={styles.carouselRenderingSub}>Fal.ai MiniMax AI Engine</Text>
                           </View>
                         ) : isCurrentActiveTurn ? (
-                          <TouchableOpacity
-                            style={styles.carouselDirectActionBox}
-                            activeOpacity={0.85}
-                            onPress={() => handleDirectThisScene(false)}
-                          >
-                            <View style={styles.carouselDirectIconCircle}>
-                              {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title) ? (
-                                <Plus size={22} color="#06B6D4" />
-                              ) : (
-                                <Clapperboard size={20} color="#06B6D4" />
-                              )}
-                            </View>
-                            <Text style={styles.carouselDirectPromptTitle}>
-                              {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title)
-                                ? 'Tap + New Movie to start'
-                                : `Action! Direct Scene ${sceneNum}`}
-                            </Text>
-                            <Text style={styles.carouselDirectPromptSub}>
-                              {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title)
-                                ? 'Tap to name your movie and direct Scene 1'
-                                : 'Tap to write script & render 10s video'}
-                            </Text>
-                          </TouchableOpacity>
+                          <>
+                            <TouchableOpacity
+                              style={styles.carouselDirectActionBox}
+                              activeOpacity={0.85}
+                              onPress={() => handleDirectThisScene(false)}
+                            >
+                              <View style={styles.carouselDirectIconCircle}>
+                                {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title) ? (
+                                  <Plus size={22} color="#06B6D4" />
+                                ) : (
+                                  <Clapperboard size={20} color="#06B6D4" />
+                                )}
+                              </View>
+                              <Text style={styles.carouselDirectPromptTitle}>
+                                {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title)
+                                  ? 'Tap + New Movie to start'
+                                  : `Action! Direct Scene ${sceneNum}`}
+                              </Text>
+                              <Text style={styles.carouselDirectPromptSub}>
+                                {sceneNum === 1 && (shortMovies.length === 0 || !currentMovie.title)
+                                  ? 'Tap to name your movie and direct Scene 1'
+                                  : 'Tap to write script & render 10s video'}
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.carouselNudgeActionBtn}
+                              activeOpacity={0.8}
+                              onPress={() => handleOpenNudgeModal(sceneNum, assignedMember)}
+                            >
+                              <Bell size={12} color="#F59E0B" />
+                              <Text style={styles.carouselNudgeActionText} numberOfLines={1}>
+                                {assignedMember?.profile?.username && assignedMember.user_id !== currentUser?.id
+                                  ? `Nudge @${assignedMember.profile.username} to Direct`
+                                  : 'Nudge Crew to Direct'}
+                              </Text>
+                            </TouchableOpacity>
+                          </>
                         ) : (
                           <View style={styles.carouselLockedBox}>
                             <View style={styles.carouselLockedIconWrap}>
@@ -2597,6 +2655,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         />
       )}
 
+      {/* WhatsApp & iMessage Scene Directing Nudge Modal */}
+      {selectedRoom && (
+        <NudgeModal
+          visible={nudgeModalVisible}
+          room={selectedRoom}
+          movieTitle={currentMovie?.title}
+          sceneNum={nudgeSceneNum}
+          targetMember={nudgeTargetMember}
+          allMembers={members}
+          onClose={() => setNudgeModalVisible(false)}
+        />
+      )}
+
       {/* 10-Second Scene Video Preview Modal & 30s Master Cut Playlist */}
       {previewVideoUrl && (
         <ScenePreviewModal
@@ -2666,17 +2737,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 100,
+    paddingBottom: 0,
     flexGrow: 1,
   },
 
-  /* Horizontal Crew Rooms Bar */
+  /* Horizontal Crew Rooms Bar (Sticky) */
   crewBarSection: {
     paddingTop: 6,
     paddingBottom: 8,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
-    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+    backgroundColor: THEME.colors.background,
+    zIndex: 10,
   },
   crewBarHeaderRow: {
     flexDirection: 'row',
@@ -2802,7 +2874,7 @@ const styles = StyleSheet.create({
   roomDetailWorkspace: {
     paddingHorizontal: 8,
     paddingTop: 8,
-    paddingBottom: 4,
+    paddingBottom: 0,
   },
 
   /* Big Unified Card (Crew Members + Member Video Generation) */
@@ -2811,7 +2883,7 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.lg,
     paddingHorizontal: 8,
     paddingTop: 8,
-    paddingBottom: 14,
+    paddingBottom: 6,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
@@ -3615,6 +3687,60 @@ const styles = StyleSheet.create({
     color: THEME.colors.textDim,
     fontSize: 9,
     fontWeight: '800',
+  },
+  nudgeCardHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3.5,
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  nudgeCardHeaderBtnText: {
+    color: '#F59E0B',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  carouselNudgeActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(245, 158, 11, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.28)',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginTop: 6,
+    marginBottom: 6,
+  },
+  carouselNudgeActionText: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  carouselNudgeLockedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(139, 92, 246, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.25)',
+    borderRadius: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    marginTop: 6,
+    marginBottom: 6,
+  },
+  carouselNudgeLockedText: {
+    color: '#A78BFA',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   carouselFormatCard: {
     width: 306,

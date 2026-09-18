@@ -128,6 +128,154 @@ export async function copyRoomCode(roomId: string): Promise<boolean> {
 }
 
 /**
+ * Format alert nudge message to remind/alert crew members to direct their scene
+ */
+export function formatNudgeMessage(
+  room: StoryRoom,
+  sceneNum: number,
+  targetMemberName?: string,
+  senderName?: string,
+  movieTitle?: string
+): string {
+  const isFriendsHighlights = room.project_type === 'friends_highlights';
+  const effectiveTitle = movieTitle?.trim() || room.title;
+  const shortCode = (room.id || '').slice(0, 8).toLowerCase();
+  const formatName = isFriendsHighlights ? 'Friends Highlights Reel' : '30s Micro-Scene';
+  const greeting = targetMemberName ? `Hey @${targetMemberName}!` : 'Hey Crew!';
+  const senderCallout = senderName ? `${senderName} is nudging you` : "You're up next";
+
+  return `🎬 *Action Call: Your Scene is Ready!* 🍿
+
+${greeting} ${senderCallout} to direct *Scene ${sceneNum}* for *"${effectiveTitle}"* (${formatName})! 🎥✨
+
+The director's chair is waiting — jump in now to write your script & render your 10s video!
+
+📋 *ROOM CODE:*
+${shortCode}
+
+👉 *How to join & direct:*
+1. Open CineRelay
+2. Enter room code: *${shortCode}*
+3. Tap "Direct Scene ${sceneNum}" to bring your vision to life! 🚀`;
+}
+
+/**
+ * Open WhatsApp directly with pre-filled scene nudge message
+ */
+export async function nudgeViaWhatsApp(
+  room: StoryRoom,
+  sceneNum: number,
+  targetMemberName?: string,
+  senderName?: string,
+  movieTitle?: string
+): Promise<boolean> {
+  const message = formatNudgeMessage(room, sceneNum, targetMemberName, senderName, movieTitle);
+  const encoded = encodeURIComponent(message);
+
+  const appUrl = `whatsapp://send?text=${encoded}`;
+  const webUrl = `https://api.whatsapp.com/send?text=${encoded}`;
+
+  try {
+    const canOpen = await Linking.canOpenURL(appUrl);
+    if (canOpen) {
+      await Linking.openURL(appUrl);
+      return true;
+    } else {
+      await Linking.openURL(webUrl);
+      return true;
+    }
+  } catch (err) {
+    console.warn('Could not open WhatsApp for nudge:', err);
+    try {
+      await Linking.openURL(webUrl);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
+ * Open iMessage / SMS with pre-filled scene nudge message
+ */
+export async function nudgeViaIMessage(
+  room: StoryRoom,
+  sceneNum: number,
+  targetMemberName?: string,
+  senderName?: string,
+  movieTitle?: string
+): Promise<boolean> {
+  const message = formatNudgeMessage(room, sceneNum, targetMemberName, senderName, movieTitle);
+  const encoded = encodeURIComponent(message);
+
+  const smsUrl = Platform.select({
+    ios: `sms:&body=${encoded}`,
+    android: `sms:?body=${encoded}`,
+    default: `sms:?body=${encoded}`,
+  });
+
+  try {
+    const canOpen = await Linking.canOpenURL(smsUrl);
+    if (canOpen) {
+      await Linking.openURL(smsUrl);
+      return true;
+    } else {
+      await Share.share({
+        title: `Action Call: Scene ${sceneNum} on CineRelay`,
+        message,
+      });
+      return true;
+    }
+  } catch (err) {
+    console.warn('Could not open SMS / iMessage for nudge:', err);
+    return false;
+  }
+}
+
+/**
+ * Copy pre-formatted scene nudge message to clipboard
+ */
+export async function copyNudgeMessage(
+  room: StoryRoom,
+  sceneNum: number,
+  targetMemberName?: string,
+  senderName?: string,
+  movieTitle?: string
+): Promise<boolean> {
+  try {
+    const message = formatNudgeMessage(room, sceneNum, targetMemberName, senderName, movieTitle);
+    await Clipboard.setStringAsync(message);
+    return true;
+  } catch (err) {
+    console.warn('Could not copy nudge message to clipboard:', err);
+    return false;
+  }
+}
+
+/**
+ * Open native share sheet for scene nudge
+ */
+export async function shareNudge(
+  room: StoryRoom,
+  sceneNum: number,
+  targetMemberName?: string,
+  senderName?: string,
+  movieTitle?: string
+): Promise<boolean> {
+  try {
+    const message = formatNudgeMessage(room, sceneNum, targetMemberName, senderName, movieTitle);
+    await Share.share({
+      title: `Direct Scene ${sceneNum} for "${movieTitle || room.title}"`,
+      message,
+    });
+    return true;
+  } catch (err) {
+    console.warn('Share nudge error:', err);
+    return false;
+  }
+}
+
+/**
  * Share completed film cut to social apps
  */
 export async function shareCompletedFilm(room: StoryRoom): Promise<boolean> {

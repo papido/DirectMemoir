@@ -388,7 +388,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
-  const maxTurns = isFriendsHighlights ? Math.max(1, members.length) : 3;
+  const maxTurns = isFriendsHighlights ? Math.max(1, members.length, activeSceneIndex, turns.length) : 3;
 
   React.useEffect(() => {
     if (room.target_scene_index && room.target_scene_index >= 1) {
@@ -1162,8 +1162,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             {room.current_scene_title || room.title}
           </Text>
           <Text style={styles.headerSub}>
-            Scene {Math.min(maxTurns, currentTurnIndex)} of {maxTurns}
-            {currentProjectType === 'friends_highlights' ? ' • Friends Highlights' : ' • 30s Micro-Scene'}
+            {currentProjectType === 'friends_highlights'
+              ? `Scene ${currentTurnIndex} • Friends Highlights`
+              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 30s Micro-Scene`}
           </Text>
         </View>
         <CreditBadge />
@@ -1205,9 +1206,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   )}
                 </View>
                 <Text style={styles.trackerStepLabel}>
-                  {maxTurns > 3
-                    ? (step === 12 ? 'Final (2m)' : `S${step} (10s)`)
-                    : (step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut')}
+                  {isFriendsHighlights
+                    ? `Scene ${step}`
+                    : (maxTurns > 3
+                        ? (step === 12 ? 'Final (2m)' : `S${step} (10s)`)
+                        : (step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut'))}
                 </Text>
               </View>
             );
@@ -1380,7 +1383,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           <View style={styles.editorHeader}>
             <Sparkles size={16} color="#8B5CF6" />
             <Text style={styles.editorHeading}>
-              Direct Scene {Math.min(maxTurns, currentTurnIndex)} (10s Scene)
+              Direct Scene {isFriendsHighlights ? currentTurnIndex : Math.min(maxTurns, currentTurnIndex)} (10s Scene)
             </Text>
           </View>
 
@@ -1558,11 +1561,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               <>
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
-                  {currentTurnIndex >= maxTurns
-                    ? (isFriendsHighlights
-                        ? `Render Scene ${currentTurnIndex} (10s) & Complete Highlights`
-                        : 'Render & Stitch 30s Master Film')
-                    : `Render Scene ${currentTurnIndex} (10s) & Pass Relay`}
+                  {isFriendsHighlights
+                    ? `Render Scene ${currentTurnIndex} (10s)`
+                    : (currentTurnIndex >= maxTurns
+                        ? 'Render & Stitch 30s Master Film'
+                        : `Render Scene ${currentTurnIndex} (10s) & Pass Relay`)}
                 </Text>
               </>
             )}

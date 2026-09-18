@@ -934,7 +934,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       const hasImages = (activeRoom?.reference_images && activeRoom.reference_images.length > 0);
       const sceneNum = turnIndex || (currentTurns.length || 1);
       const isFriendsHighlights = activeRoom?.project_type === 'friends_highlights';
-      const totalScenes = isFriendsHighlights ? Math.max(1, get().members.length) : 3;
+      const totalScenes = isFriendsHighlights ? Math.max(1, get().members.length, sceneNum) : 3;
 
       set({
         isGenerating: true,
