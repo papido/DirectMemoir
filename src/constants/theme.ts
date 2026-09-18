@@ -1,4 +1,4 @@
-// CineRelay Theme Constants - Cinema Dark Aesthetics
+// DirectMemoir Theme Constants - Cinema Dark Aesthetics
 
 export const THEME = {
   colors: {

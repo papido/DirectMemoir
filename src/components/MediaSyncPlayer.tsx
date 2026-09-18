@@ -5,6 +5,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { Play, Pause, Volume2, VolumeX, RotateCcw } from 'lucide-react-native';
 import { StoryTurn } from '../types';
 import { THEME } from '../constants/theme';
+import { WatermarkOverlay } from './WatermarkOverlay';
 
 interface MediaSyncPlayerProps {
   videoUrl: string;
@@ -12,12 +13,14 @@ interface MediaSyncPlayerProps {
   turns: StoryTurn[];
   title: string;
   genre: string;
+  watermarked?: boolean;
 }
 
 export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
   videoUrl,
   turns,
   genre,
+  watermarked = false,
 }) => {
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
@@ -128,6 +131,9 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
           contentFit="cover"
           nativeControls={false}
         />
+
+        {/* Watermark Overlay for free/unpaid preview renders */}
+        <WatermarkOverlay watermarked={watermarked} />
 
         {isLoading && (
           <View style={styles.loaderOverlay}>

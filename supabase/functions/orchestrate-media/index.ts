@@ -343,11 +343,12 @@ Deno.serve(async (req: Request) => {
       let finalSongUrl = room.final_song_url || "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
       let masterVideoUrl = "master_stitched_playlist";
       let stitchedSuccess = false;
+      const isWatermarked = Boolean(body.is_watermarked || bodyRoom?.is_watermarked || room?.is_watermarked);
 
       // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
-          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook}`);
+          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`);
           const modalRes = await fetch(modalFfmpegWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -358,6 +359,7 @@ Deno.serve(async (req: Request) => {
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
+              is_watermarked: isWatermarked,
             }),
           });
 

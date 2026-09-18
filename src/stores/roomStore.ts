@@ -943,11 +943,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
         generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with voice lip-sync...`,
       });
 
-      // Deduct credit only on Scene 1
-      const isInitialRun = sceneNum === 1;
-      if (isInitialRun) {
-        useAuthStore.getState().updateCreditsLocally(-1);
-      }
+      // Deduct 1 credit for every 10-second scene render or retake
+      useAuthStore.getState().updateCreditsLocally(-1);
+      const creditDeducted = true;
 
       // Edge Function call in parallel
       try {
@@ -1155,8 +1153,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
         console.warn('Generation orchestration error:', err);
         set({ isGenerating: false, generationStage: 0, generationProgress: '' });
 
-        // Restore credit if deducted on Scene 1
-        if (isInitialRun) {
+        // Immediately refund 1 credit if deducted when generation fails
+        if (creditDeducted) {
           useAuthStore.getState().updateCreditsLocally(1);
         }
 

@@ -204,7 +204,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               <Text style={styles.projectTypeInfoText}>
                 {projectType === 'friends_highlights'
                   ? 'Duration: Friends highlight reel (Collaborative cuts with voice lip-sync)'
-                  : 'Duration: Strictly 30 seconds (3 continuous scenes • 10-seconds each with voice lip-sync)'}
+                  : 'Duration: Strictly under 30 seconds (3 continuous scenes stitched together)'}
               </Text>
             </View>
           </View>

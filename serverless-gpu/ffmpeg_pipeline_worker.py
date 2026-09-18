@@ -165,10 +165,12 @@ def stitch_master_film(
     room_id: str,
     supabase_url: str,
     service_role_key: str,
-    movie_id: str = None
+    movie_id: str = None,
+    is_watermarked: bool = False
 ) -> str:
     """
     Downloads all 10-second video clips and master MP3, stitches them sequentially,
+    optionally burns a DirectMemoir preview watermark into the MP4,
     adds master soundtrack, and uploads the final master .mp4 to Supabase Storage.
     """
     import requests
@@ -184,11 +186,11 @@ def stitch_master_film(
 
         for idx, url in enumerate(video_clip_urls):
             clip_path = os.path.join(tmp_dir, f"clip_{idx}.mp4")
-            r = requests.get(url, stream=True)
-            r.raise_for_status()
-            with open(clip_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    f.write(chunk)
+            with requests.get(url, stream=True, timeout=30) as r:
+                r.raise_for_status()
+                with open(clip_path, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=8192):
+                        f.write(chunk)
             local_video_paths.append(clip_path)
 
             # 2. Normalize and trim each clip according to configured scene cut windows:
@@ -262,32 +264,38 @@ def stitch_master_film(
             except Exception as a_err:
                 print(f"Audio download notice, continuing with video audio: {a_err}")
 
-        # 4. Concatenate all 3 scenes (10s + 10s + 10s = 30s continuous cut)
+        # 4. Concatenate scenes (with optional burned-in watermark filter)
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
+        
+        # Watermark filter: center semi-transparent banner and bottom watermark
+        watermark_vf = (
+            "drawtext=text='DIRECTMEMOIR • PREVIEW':fontcolor=white@0.65:fontsize=28:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10,"
+            "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
+        ) if is_watermarked else None
+
+        concat_cmd = [
+            "ffmpeg", "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", concat_list_file
+        ]
         if audio_path:
-            concat_cmd = [
-                "ffmpeg", "-y",
-                "-f", "concat",
-                "-safe", "0",
-                "-i", concat_list_file,
-                "-i", audio_path,
-                "-c:v", "libx264",
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                "-b:a", "320k",
-                final_mp4_path
-            ]
+            concat_cmd.extend(["-i", audio_path])
+
+        if watermark_vf:
+            concat_cmd.extend(["-vf", watermark_vf])
+
+        concat_cmd.extend([
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p"
+        ])
+
+        if audio_path:
+            concat_cmd.extend(["-c:a", "aac", "-b:a", "320k"])
         else:
-            concat_cmd = [
-                "ffmpeg", "-y",
-                "-f", "concat",
-                "-safe", "0",
-                "-i", concat_list_file,
-                "-c:v", "libx264",
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                final_mp4_path
-            ]
+            concat_cmd.extend(["-c:a", "aac"])
+
+        concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)
 
         # 4. Upload to Supabase Storage in dedicated movie folder with timestamp to bust cache
@@ -333,8 +341,8 @@ if app is not None:
         return slice_audio_segments(input_audio_url, track_id, supabase_url, service_role_key)
 
     @app.function(cpu=2.0, memory=4096, timeout=900)
-    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None):
-        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id)
+    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False):
+        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked)
 
     @app.function(cpu=2.0, memory=4096, timeout=900)
     @modal.fastapi_endpoint(method="POST")
@@ -346,6 +354,7 @@ if app is not None:
             master_audio_url = data.get("master_audio_url", "")
             supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+            is_watermarked = bool(data.get("is_watermarked", False))
 
             if not room_id or not video_clip_urls:
                 return {"error": "Missing room_id or video_clip_urls", "success": False}
@@ -356,9 +365,10 @@ if app is not None:
                 room_id,
                 supabase_url,
                 service_role_key,
-                movie_id=movie_id
+                movie_id=movie_id,
+                is_watermarked=is_watermarked
             )
-            return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url}
+            return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url, "is_watermarked": is_watermarked}
         except Exception as e:
             print(f"🔴 [webhook_stitch_film] Error: {e}")
             return {"success": False, "error": str(e)}

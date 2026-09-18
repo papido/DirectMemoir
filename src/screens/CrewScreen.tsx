@@ -36,10 +36,14 @@ import {
   X,
   LogOut,
   Bell,
+  Download,
+  CheckCircle2,
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
+import { usePaywallStore } from '../stores/paywallStore';
 import { invokeOrchestrateMedia } from '../services/supabase';
+import { saveVideoToDevice } from '../services/sharing';
 import { CreditBadge } from '../components/CreditBadge';
 import { InviteModal } from '../components/InviteModal';
 import { NudgeModal } from '../components/NudgeModal';
@@ -164,6 +168,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
+  const [previewWatermarked, setPreviewWatermarked] = useState(false);
+  const [downloadingClipMap, setDownloadingClipMap] = useState<Record<string, boolean>>({});
+  const [downloadedClipMap, setDownloadedClipMap] = useState<Record<string, boolean>>({});
 
   // Direct first scene title modal state
   const [isSceneTitleModalOpen, setIsSceneTitleModalOpen] = useState(false);
@@ -1050,8 +1057,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
     }
   }, [selectedRoom?.id, selectedRoom?.project_type, route?.params?.initialMode]);
 
-  // Manual Final Stitch trigger: Only initiates when user explicitly presses "Stitch Final Cut"
-  const handleTriggerManualStitch = async () => {
+  // Manual Final Stitch trigger: Supports 1-credit deduction, watermark fallback on 0 credits, and refund on failure
+  const handleTriggerManualStitch = async (forceWatermark = false) => {
     if (!selectedRoom || isStitching) return;
 
     const clipsToStitch = activeTurns
@@ -1064,6 +1071,37 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       return;
     }
 
+    const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
+    const shouldDeductCredit = currentCredits >= 1 && !forceWatermark;
+    const isWatermarkedCut = !shouldDeductCredit;
+
+    // If user has 0 credits and didn't explicitly choose watermarked, offer choice
+    if (currentCredits < 1 && !forceWatermark) {
+      Alert.alert(
+        '🎬 Master Stitch (1 Credit)',
+        'Stitching your scenes into a pristine 30s master cut costs 1 credit. You can get credits or stitch with a watermark for free.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Watch with Watermark (Free)',
+            style: 'default',
+            onPress: () => handleTriggerManualStitch(true),
+          },
+          {
+            text: 'Get Credits',
+            style: 'default',
+            onPress: () => usePaywallStore.getState().openPaywall(),
+          },
+        ]
+      );
+      return;
+    }
+
+    // Deduct 1 credit if eligible
+    if (shouldDeductCredit) {
+      useAuthStore.getState().updateCreditsLocally(-1);
+    }
+
     try {
       setIsStitching(true);
 
@@ -1074,6 +1112,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
         ...selectedRoom,
         movie_id: targetMovieId,
         block_video_urls: clipsToStitch,
+        is_watermarked: isWatermarkedCut,
       };
 
       // Invoke orchestrate-media with isFinal = true to trigger FFmpeg master stitch
@@ -1103,6 +1142,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              is_watermarked: isWatermarkedCut,
               status: 'completed' as const,
             };
             useRoomStore.setState({
@@ -1122,6 +1162,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              is_watermarked: isWatermarkedCut,
             };
           }
           return m;
@@ -1145,6 +1186,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              is_watermarked: isWatermarkedCut,
               status: 'completed',
             });
           } catch (updateErr) {
@@ -1152,7 +1194,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           }
         }
 
-        Alert.alert('🎬 Master Cut Ready', 'Your final 23-second stitched cut (Scene 1 + Scene 2 + Scene 3) is ready to watch!');
+        Alert.alert(
+          '🎬 Master Cut Ready',
+          isWatermarkedCut
+            ? 'Your 23-second stitched cut is ready to watch (Watermarked Edition).'
+            : 'Your final 23-second stitched master cut (Scene 1 + Scene 2 + Scene 3) is ready to watch!'
+        );
       } else {
         Alert.alert('Stitch Notice', 'Video stitch completed. Refreshing...');
       }
@@ -1163,7 +1210,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
       await loadShortMoviesForRoom();
     } catch (err: any) {
       console.warn('Manual stitch error:', err);
-      Alert.alert('Stitch Error', err?.message || 'Could not complete master stitch.');
+      // Immediately refund the deducted credit if stitch failed
+      if (shouldDeductCredit) {
+        useAuthStore.getState().updateCreditsLocally(1);
+      }
+      Alert.alert('Stitch Error', (err?.message || 'Could not complete master stitch.') + (shouldDeductCredit ? ' (1 Credit Refunded)' : ''));
     } finally {
       setIsStitching(false);
     }
@@ -1171,14 +1222,83 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
 
   const handleConfirmRestitch = () => {
     if (!selectedRoom || isStitching) return;
+    const credits = useAuthStore.getState().user?.credits_balance ?? 0;
+    const costNotice = credits >= 1
+      ? 'Re-stitch Scene 1, 2, and 3 (including retakes) into a new 30s master film? (Costs 1 Credit)'
+      : 'You have 0 credits. You can re-stitch with a DirectMemoir watermark for free, or get credits for a clean cut.';
+
     Alert.alert(
       'Re-stitch Master Cut',
-      'Re-stitch Scene 1, 2, and 3 (including retakes) into a new 30s master film?',
+      costNotice,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Re-stitch', style: 'default', onPress: () => handleTriggerManualStitch() },
+        credits < 1
+          ? { text: 'Watch with Watermark (Free)', style: 'default', onPress: () => handleTriggerManualStitch(true) }
+          : { text: 'Re-stitch (1 Credit)', style: 'default', onPress: () => handleTriggerManualStitch(false) },
+        ...(credits < 1
+          ? [{ text: 'Get Credits', style: 'default' as const, onPress: () => usePaywallStore.getState().openPaywall() }]
+          : []),
       ]
     );
+  };
+
+  // Direct video clip download handler for individual 10s scene clips and master stitch
+  const handleDownloadDirectClip = async (videoUrl: string | null | undefined, clipTitle: string, isWatermarked = false) => {
+    if (!videoUrl || (!videoUrl.startsWith('http://') && !videoUrl.startsWith('https://'))) {
+      Alert.alert('Download Unavailable', 'No playable video URL is available to download.');
+      return;
+    }
+
+    const performDownload = async () => {
+      try {
+        setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: true }));
+        const sanitized = clipTitle.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const result = await saveVideoToDevice(videoUrl, sanitized);
+
+        if (result.success) {
+          setDownloadedClipMap((prev) => ({ ...prev, [videoUrl]: true }));
+          Alert.alert(
+            '🎬 Saved to Camera Roll!',
+            isWatermarked
+              ? `"${clipTitle}" (Watermarked Preview) has been saved directly to your device photo gallery.`
+              : `"${clipTitle}" has been saved directly to your device photo gallery in high definition!`,
+            [{ text: 'Great' }]
+          );
+          setTimeout(() => {
+            setDownloadedClipMap((prev) => ({ ...prev, [videoUrl]: false }));
+          }, 3500);
+        } else {
+          Alert.alert('Save Failed', result.error || 'Could not save video to camera roll.');
+        }
+      } catch (err: any) {
+        Alert.alert('Save Error', err?.message || 'Failed to save video to gallery.');
+      } finally {
+        setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: false }));
+      }
+    };
+
+    if (isWatermarked) {
+      Alert.alert(
+        '🎬 Watermarked Preview Cut',
+        `"${clipTitle}" was created as a free preview with a DirectMemoir watermark.\n\nWould you like to save the watermarked preview to your device, or unlock the watermark-free master cut?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Save Watermarked (Free)',
+            style: 'default',
+            onPress: performDownload,
+          },
+          {
+            text: 'Unlock Clean Cut (1 Credit)',
+            style: 'default',
+            onPress: () => usePaywallStore.getState().openPaywall(),
+          },
+        ]
+      );
+      return;
+    }
+
+    await performDownload();
   };
 
   // Open modal to insert/edit scene title before directing
@@ -1803,6 +1923,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                         ? isExplicitRetake
                         : Boolean(existingTurnForScene?.clip_video_url || existingTurnForScene?.scene_text);
 
+                      const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
+                      if (isRetake && currentCredits < 1) {
+                        Alert.alert(
+                          '🎬 1 Credit Needed for Retake',
+                          `Retaking Scene ${sceneNum} requires 1 credit.`,
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Get Credits',
+                              style: 'default',
+                              onPress: () => usePaywallStore.getState().openPaywall(),
+                            },
+                          ]
+                        );
+                        return;
+                      }
+
                       // For Friends Highlights retake, retrieve the past picture previously used for this scene
                       let storedSceneCharA: string | null = null;
                       let storedSceneDescA: string = '';
@@ -1973,6 +2110,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                                   <RotateCcw size={10} color="#CBD5E1" />
                                   <Text style={styles.retakeClipBtnText}>Retake</Text>
                                 </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={[styles.downloadClipBtn, downloadedClipMap[resolvedClip] && styles.downloadClipBtnSuccess]}
+                                  activeOpacity={0.8}
+                                  disabled={downloadingClipMap[resolvedClip]}
+                                  onPress={() => handleDownloadDirectClip(resolvedClip, `${currentMovie.title || 'Scene'}_Scene_${sceneNum}`, false)}
+                                >
+                                  {downloadingClipMap[resolvedClip] ? (
+                                    <ActivityIndicator size="small" color="#10B981" />
+                                  ) : downloadedClipMap[resolvedClip] ? (
+                                    <CheckCircle2 size={11} color="#10B981" />
+                                  ) : (
+                                    <Download size={11} color="#CBD5E1" />
+                                  )}
+                                </TouchableOpacity>
                               </View>
                             ) : (
                               <View style={styles.generatingClipBadge}>
@@ -2137,6 +2288,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                       setPreviewAudioUrl(activeFinalSong || null);
                       setPreviewTitle(`${currentMovie.title} (Final 23s Master Cut)`);
                       setPreviewPrompt(null);
+                      setPreviewWatermarked(Boolean(currentMovie.is_watermarked || (selectedRoom as any).is_watermarked));
                     };
 
                     return (
@@ -2167,6 +2319,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                               >
                                 <RotateCcw size={10} color="#CBD5E1" />
                                 <Text style={styles.restitchBtnText}>Re-stitch</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[styles.downloadClipBtn, downloadedClipMap[activeFinalVideo] && styles.downloadClipBtnSuccess]}
+                                activeOpacity={0.8}
+                                disabled={downloadingClipMap[activeFinalVideo]}
+                                onPress={() => handleDownloadDirectClip(activeFinalVideo, `${currentMovie.title || 'Movie'}_MasterCut`, Boolean(currentMovie.is_watermarked))}
+                              >
+                                {downloadingClipMap[activeFinalVideo] ? (
+                                  <ActivityIndicator size="small" color="#10B981" />
+                                ) : downloadedClipMap[activeFinalVideo] ? (
+                                  <CheckCircle2 size={11} color="#10B981" />
+                                ) : (
+                                  <Download size={11} color="#CBD5E1" />
+                                )}
                               </TouchableOpacity>
                             </View>
                           ) : (
@@ -2234,7 +2400,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
                             <TouchableOpacity
                               style={styles.startStitchBtn}
                               activeOpacity={0.85}
-                              onPress={handleTriggerManualStitch}
+                              onPress={() => handleTriggerManualStitch(false)}
                             >
                               <Sparkles size={14} color="#FFF" />
                               <Text style={styles.startStitchBtnText}>Stitch Final Cut (23s)</Text>
@@ -2679,6 +2845,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
           audioUrl={previewAudioUrl}
           title={previewTitle}
           prompt={previewPrompt}
+          watermarked={previewWatermarked}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewPlaylistUrls(undefined);
@@ -2686,6 +2853,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({ route, onOpenRoom, onOpe
             setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
             setPreviewPrompt(null);
+            setPreviewWatermarked(false);
           }}
         />
       )}
@@ -3416,6 +3584,21 @@ const styles = StyleSheet.create({
     color: '#CBD5E1',
     fontSize: 10,
     fontWeight: '600',
+  },
+  downloadClipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  downloadClipBtnSuccess: {
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    borderColor: '#10B981',
   },
   generatingClipBadge: {
     flexDirection: 'row',

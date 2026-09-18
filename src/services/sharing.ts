@@ -22,7 +22,7 @@ export function formatInviteMessage(room: StoryRoom, senderName = 'A friend'): s
     : `🎬 Format: 30-Second Micro-Scene`;
   const shortCode = (room.id || '').slice(0, 8).toLowerCase();
 
-  return `🎬 *CineRelay Crew Invite!*
+  return `🎬 *DirectMemoir Crew Invite!*
 
 ${senderName} invited you to join the Film Crew for *"${room.title}"*!
 ${modeDetails}
@@ -31,7 +31,7 @@ ${modeDetails}
 ${shortCode}
 
 👉 *How to join:*
-1. Open CineRelay
+1. Open DirectMemoir
 2. Tap "Join Room" and enter or paste code: ${shortCode}`;
 }
 
@@ -88,7 +88,7 @@ export async function inviteViaIMessage(room: StoryRoom, senderName?: string): P
     } else {
       // Fallback to native system share sheet
       await Share.share({
-        title: `Join "${room.title}" on CineRelay`,
+        title: `Join "${room.title}" on DirectMemoir`,
         message,
       });
       return true;
@@ -154,7 +154,7 @@ The director's chair is waiting — jump in now to write your script & render yo
 ${shortCode}
 
 👉 *How to join & direct:*
-1. Open CineRelay
+1. Open DirectMemoir
 2. Enter room code: *${shortCode}*
 3. Tap "Direct Scene ${sceneNum}" to bring your vision to life! 🚀`;
 }
@@ -280,11 +280,11 @@ export async function shareNudge(
  */
 export async function shareCompletedFilm(room: StoryRoom): Promise<boolean> {
   const isFriendsHighlights = room.project_type === 'friends_highlights';
-  const shareText = `🍿 Just premiered our collaborative ${isFriendsHighlights ? 'Friends Highlights' : '30-second Micro-Scene'} "${room.title}" on CineRelay!\n🎬 Watch now: ${room.final_video_url || 'https://cinerelay.app'}`;
+  const shareText = `🍿 Just premiered our collaborative ${isFriendsHighlights ? 'Friends Highlights' : '30-second Micro-Scene'} "${room.title}" on DirectMemoir!\n🎬 Watch now: ${room.final_video_url || 'https://directmemoir.com'}`;
 
   try {
     await Share.share({
-      title: `Watch "${room.title}" on CineRelay`,
+      title: `Watch "${room.title}" on DirectMemoir`,
       message: shareText,
       url: room.final_video_url || undefined,
     });
@@ -300,7 +300,7 @@ export async function shareCompletedFilm(room: StoryRoom): Promise<boolean> {
  */
 export async function saveVideoToDevice(
   videoUrl: string,
-  fileName = 'CineRelay_Movie'
+  fileName = 'DirectMemoir_Movie'
 ): Promise<{ success: boolean; error?: string }> {
   try {
     if (!videoUrl) {
@@ -330,13 +330,13 @@ export async function saveVideoToDevice(
     // 3. Save file into the device photo library / camera roll
     const asset = await MediaLibrary.createAssetAsync(downloadResult.uri);
     
-    // Attempt to organize into a dedicated "CineRelay" album
+    // Attempt to organize into a dedicated "DirectMemoir" album
     try {
-      const album = await MediaLibrary.getAlbumAsync('CineRelay');
+      const album = await MediaLibrary.getAlbumAsync('DirectMemoir');
       if (album) {
         await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
       } else {
-        await MediaLibrary.createAlbumAsync('CineRelay', asset, false);
+        await MediaLibrary.createAlbumAsync('DirectMemoir', asset, false);
       }
     } catch (albumErr) {
       console.warn('Album organization warning (saved to camera roll):', albumErr);

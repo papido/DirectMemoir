@@ -8,10 +8,14 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
-import { Play, X, FileText } from 'lucide-react-native';
+import { Play, X, FileText, Download, CheckCircle2 } from 'lucide-react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { THEME } from '../constants/theme';
+import { WatermarkOverlay } from './WatermarkOverlay';
+import { saveVideoToDevice } from '../services/sharing';
+import { usePaywallStore } from '../stores/paywallStore';
+import { ActivityIndicator, Alert } from 'react-native';
 
 interface ScenePreviewModalProps {
   videoUrl: string;
@@ -21,6 +25,7 @@ interface ScenePreviewModalProps {
   audioUrl?: string | null;
   title: string;
   prompt?: string | null;
+  watermarked?: boolean;
   onClose: () => void;
 }
 
@@ -32,8 +37,11 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   audioUrl,
   title,
   prompt,
+  watermarked = false,
   onClose,
 }) => {
+  const [isSaving, setIsSaving] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState(false);
   const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
   const [currentPlaylistIdx, setCurrentPlaylistIdx] = useState(0);
   const isTransitioningRef = useRef(false);
@@ -159,8 +167,69 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 
   const hasPrompt = Boolean(prompt && prompt.trim());
 
+  const handleDownloadVideo = async () => {
+    const targetUrl = activeVideoUrl;
+    if (!targetUrl || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) {
+      Alert.alert('Download Unavailable', 'No playable video URL is available to download.');
+      return;
+    }
+
+    const performDownload = async () => {
+      try {
+        setIsSaving(true);
+        const cleanTitle = (title || 'DirectMemoir_Scene').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const result = await saveVideoToDevice(targetUrl, cleanTitle);
+        if (result.success) {
+          setSavedSuccess(true);
+          Alert.alert(
+            '🎬 Saved to Camera Roll!',
+            watermarked
+              ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery.`
+              : `Saved "${title}" in high definition to your photo gallery!`,
+            [{ text: 'Great' }]
+          );
+          setTimeout(() => setSavedSuccess(false), 3000);
+        } else {
+          Alert.alert('Download Failed', result.error || 'Could not save video to photo gallery.');
+        }
+      } catch (err: any) {
+        Alert.alert('Save Error', err?.message || 'Failed to save video.');
+      } finally {
+        setIsSaving(false);
+      }
+    };
+
+    if (watermarked) {
+      Alert.alert(
+        '🎬 Watermarked Preview Cut',
+        `"${title}" is a free preview containing the DirectMemoir watermark.\n\nWould you like to save this watermarked copy to your camera roll, or unlock the watermark-free high-definition cut?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Save Watermarked (Free)',
+            style: 'default',
+            onPress: performDownload,
+          },
+          {
+            text: 'Unlock Clean Cut (1 Credit)',
+            style: 'default',
+            onPress: () => usePaywallStore.getState().openPaywall(),
+          },
+        ]
+      );
+      return;
+    }
+
+    await performDownload();
+  };
+
   return (
-    <Modal visible={true} transparent animationType="fade" onRequestClose={handleClose}>
+    <Modal
+      visible={true}
+      transparent
+      animationType="fade"
+      onRequestClose={handleClose}
+    >
       <TouchableOpacity
         style={previewStyles.overlay}
         activeOpacity={1}
@@ -183,14 +252,37 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                   {hasPlaylist ? `MASTER CUT • PLAYING SCENE ${currentPlaylistIdx + 1}/${playlist.length}` : '10-SECOND SCENE CUT'}
                 </Text>
               </View>
-              <TouchableOpacity
-                onPress={handleClose}
-                style={previewStyles.closeBtn}
-                activeOpacity={0.8}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={20} color="#FFF" />
-              </TouchableOpacity>
+
+              <View style={previewStyles.headerRightActions}>
+                {/* Download Button */}
+                <TouchableOpacity
+                  onPress={handleDownloadVideo}
+                  style={[previewStyles.downloadBtn, savedSuccess && previewStyles.downloadBtnSuccess]}
+                  activeOpacity={0.8}
+                  disabled={isSaving}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  {isSaving ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : savedSuccess ? (
+                    <CheckCircle2 size={15} color="#10B981" />
+                  ) : (
+                    <Download size={15} color="#FFF" />
+                  )}
+                  <Text style={[previewStyles.downloadBtnText, savedSuccess && { color: '#10B981' }]}>
+                    {isSaving ? 'Saving...' : savedSuccess ? 'Saved' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleClose}
+                  style={previewStyles.closeBtn}
+                  activeOpacity={0.8}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <X size={20} color="#FFF" />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <Text style={previewStyles.modalTitle}>{title}</Text>
@@ -202,6 +294,8 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 contentFit="cover"
                 nativeControls={true}
               />
+              {/* Watermark Overlay for free/unpaid preview renders */}
+              <WatermarkOverlay watermarked={watermarked} />
             </View>
 
             {/* Interactive Scene Navigation Strip for Multi-Scene Master Cut */}
@@ -296,6 +390,31 @@ const previewStyles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.5,
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  downloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.4)',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+  },
+  downloadBtnSuccess: {
+    backgroundColor: 'rgba(16, 185, 129, 0.35)',
+    borderColor: '#10B981',
+  },
+  downloadBtnText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
   closeBtn: {
     padding: 4,

@@ -1,4 +1,4 @@
-// CineRelay Core Type Definitions
+// DirectMemoir Core Type Definitions
 
 export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'completed';
 
@@ -45,6 +45,7 @@ export interface StoryRoom {
   current_scene_title?: string | null;
   movie_id?: string | null;
   target_scene_index?: number;
+  is_watermarked?: boolean;
   created_at: string;
   members_count?: number;
 }
@@ -67,6 +68,7 @@ export interface ShortMovieItem {
   reference_images?: string[];
   block_video_urls?: string[] | null;
   last_frame_url?: string | null;
+  is_watermarked?: boolean;
 }
 
 export interface StoryTurn {

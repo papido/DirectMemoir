@@ -14,10 +14,10 @@
         "UIBackgroundModes": [
           "audio"
         ],
-        "NSMicrophoneUsageDescription": "CineRelay needs microphone access for voice-assisted turn recording.",
-        "NSPhotoLibraryUsageDescription": "CineRelay allows you to upload reference art and save your generated 30-second movies to your camera roll.",
-        "NSPhotoLibraryAddUsageDescription": "CineRelay allows you to save finished AI music videos and movies to your device photo gallery.",
-        "NSCameraUsageDescription": "CineRelay allows you to capture reference photos for AI video generation."
+        "NSMicrophoneUsageDescription": "DirectMemoir needs microphone access for voice-assisted turn recording.",
+        "NSPhotoLibraryUsageDescription": "DirectMemoir allows you to upload reference art and save your generated 30-second movies to your camera roll.",
+        "NSPhotoLibraryAddUsageDescription": "DirectMemoir allows you to save finished AI music videos and movies to your device photo gallery.",
+        "NSCameraUsageDescription": "DirectMemoir allows you to capture reference photos for AI video generation."
       }
     },
     "android": {
@@ -41,7 +41,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow CineRelay to access your microphone for recording voice turns."
+          "microphonePermission": "Allow DirectMemoir to access your microphone for recording voice turns."
         }
       ],
       [
@@ -53,8 +53,8 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow CineRelay to access your photo gallery to save completed videos.",
-          "savePhotosPermission": "Allow CineRelay to save your generated films to your camera roll."
+          "photosPermission": "Allow DirectMemoir to access your photo gallery to save completed videos.",
+          "savePhotosPermission": "Allow DirectMemoir to save your generated films to your camera roll."
         }
       ],
       "expo-sharing",

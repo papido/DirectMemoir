@@ -55,6 +55,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { CreditBadge } from '../components/CreditBadge';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
+import { usePaywallStore } from '../stores/paywallStore';
 import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio } from '../services/supabase';
 import { extractLastFrameFromVideo, isFrameScreenshot } from '../services/videoFrame';
 import { StoryRoom, StoryTurn, ProjectType } from '../types';
@@ -739,6 +740,24 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
   };
 
   const handleSubmit = async () => {
+    // 1. Credit Check: Render/retake requires 1 credit
+    const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
+    if (currentCredits < 1) {
+      Alert.alert(
+        '🎬 1 Credit Needed',
+        'You need at least 1 credit to direct and render a 10-second scene.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Get Credits',
+            style: 'default',
+            onPress: () => usePaywallStore.getState().openPaywall(),
+          },
+        ]
+      );
+      return;
+    }
+
     const isDirectedScene = true;
 
     let finalPrompt = '';
@@ -1562,10 +1581,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
                   {isFriendsHighlights
-                    ? `Render Scene ${currentTurnIndex} (10s)`
+                    ? `Render Scene ${currentTurnIndex} (1 Credit)`
                     : (currentTurnIndex >= maxTurns
-                        ? 'Render & Stitch 30s Master Film'
-                        : `Render Scene ${currentTurnIndex} (10s) & Pass Relay`)}
+                        ? 'Render & Stitch 30s Film (1 Credit)'
+                        : `Render Scene ${currentTurnIndex} (1 Credit)`)}
                 </Text>
               </>
             )}

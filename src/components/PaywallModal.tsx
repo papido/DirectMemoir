@@ -168,7 +168,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
               </View>
               <Text style={styles.mainTitle}>Get Film Credits</Text>
               <Text style={styles.mainSub}>
-                1 Credit = 1 complete 30s AI short film with custom soundtrack and 3 cinematic video scenes.
+                1 Credit = 1 cinematic 10-second scene cut, scene retake, or watermark-free 30s master film stitch.
               </Text>
             </View>
 

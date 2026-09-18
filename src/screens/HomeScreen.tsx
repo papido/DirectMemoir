@@ -245,7 +245,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <Text style={styles.heroDesc}>
             {selectedMode === 'friends_highlights'
               ? 'Create individual cinematic highlight reels with your friends! 10 seconds each scene.'
-              : 'Direct continuous scenes with your friends! 3 scenes, 30 seconds total.'}
+              : 'Direct continuous scenes with your friends! 3 scenes beautifully stitch together.'}
           </Text>
 
           <TouchableOpacity

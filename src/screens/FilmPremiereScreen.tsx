@@ -17,6 +17,7 @@ import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDe
 import { useRoomStore } from '../stores/roomStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
+import { usePaywallStore } from '../stores/paywallStore';
 
 interface FilmPremiereScreenProps {
   room: StoryRoom;
@@ -49,26 +50,54 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
       return;
     }
 
-    try {
-      setIsSaving(true);
-      const urlToSave = room.master_video_url || room.final_video_url || videoSource;
-      const result = await saveVideoToDevice(urlToSave, room.title);
+    const isWatermarked = Boolean(room.is_watermarked);
+    const performSave = async () => {
+      try {
+        setIsSaving(true);
+        const urlToSave = room.master_video_url || room.final_video_url || videoSource;
+        const result = await saveVideoToDevice(urlToSave, room.title);
 
-      if (result.success) {
-        setSavedSuccess(true);
-        Alert.alert(
-          '🎬 Saved to Camera Roll!',
-          `"${room.title}" has been saved directly to your device's photo gallery in high definition.\n\nNote: Cloud storage copies automatically expire after 30 days to free up server space, so your local camera roll copy is safely yours forever!`,
-          [{ text: 'Great!' }]
-        );
-      } else {
-        Alert.alert('Could Not Save Video', result.error || 'Failed to save video to camera roll.');
+        if (result.success) {
+          setSavedSuccess(true);
+          Alert.alert(
+            '🎬 Saved to Camera Roll!',
+            isWatermarked
+              ? `"${room.title}" (Watermarked Preview) has been saved directly to your device's photo gallery.\n\nNote: Cloud storage copies automatically expire after 30 days, so your saved copy is safely yours forever!`
+              : `"${room.title}" has been saved directly to your device's photo gallery in high definition.\n\nNote: Cloud storage copies automatically expire after 30 days, so your saved copy is safely yours forever!`,
+            [{ text: 'Great!' }]
+          );
+        } else {
+          Alert.alert('Could Not Save Video', result.error || 'Failed to save video to camera roll.');
+        }
+      } catch (err: any) {
+        Alert.alert('Save Error', err?.message || 'Unexpected error while saving video.');
+      } finally {
+        setIsSaving(false);
       }
-    } catch (err: any) {
-      Alert.alert('Save Error', err?.message || 'Unexpected error while saving video.');
-    } finally {
-      setIsSaving(false);
+    };
+
+    if (isWatermarked) {
+      Alert.alert(
+        '🎬 Watermarked Preview Cut',
+        `"${room.title}" was rendered as a preview with the DirectMemoir watermark.\n\nWould you like to save this watermarked copy to your camera roll, or unlock the watermark-free high-definition cut?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Save Watermarked (Free)',
+            style: 'default',
+            onPress: performSave,
+          },
+          {
+            text: 'Unlock Clean Cut (1 Credit)',
+            style: 'default',
+            onPress: () => usePaywallStore.getState().openPaywall(),
+          },
+        ]
+      );
+      return;
     }
+
+    await performSave();
   };
 
   return (
@@ -95,6 +124,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           turns={turns}
           title={room.title}
           genre={room.genre}
+          watermarked={Boolean(room.is_watermarked)}
         />
 
         {/* Film Title & Metadata */}
@@ -247,7 +277,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
               </View>
               <View style={styles.creditContent}>
                 <Text style={styles.creditRole}>DIRECTED COLLABORATIVELY</Text>
-                <Text style={styles.creditName}>CineRelay Filmmakers</Text>
+                <Text style={styles.creditName}>DirectMemoir Filmmakers</Text>
               </View>
             </View>
           )}
