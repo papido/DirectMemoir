@@ -234,22 +234,6 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
               })}
             </View>
 
-            {/* Features Checklist */}
-            <View style={styles.featuresList}>
-              <View style={styles.featureItem}>
-                <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>10s photorealistic video scenes (Fal.ai MiniMax H3 Turbo)</Text>
-              </View>
-              <View style={styles.featureItem}>
-                <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>Instant 10s Friends Highlights & comedy clips</Text>
-              </View>
-              <View style={styles.featureItem}>
-                <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>Watermark-free master HD film export & camera roll download</Text>
-              </View>
-            </View>
-
             {/* Purchase CTA */}
             <TouchableOpacity
               style={styles.purchaseBtn}

@@ -6,18 +6,23 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "scheme": ["directmemoir", "cinerelay"],
+    "scheme": [
+      "directmemoir",
+      "cinerelay"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.directmemoir.app",
       "infoPlist": {
         "UIBackgroundModes": [
+          "audio",
           "audio"
         ],
         "NSMicrophoneUsageDescription": "DirectMemoir needs microphone access for voice-assisted turn recording.",
         "NSPhotoLibraryUsageDescription": "DirectMemoir allows you to upload reference art and save your generated 30-second movies to your camera roll.",
         "NSPhotoLibraryAddUsageDescription": "DirectMemoir allows you to save finished AI music videos and movies to your device photo gallery.",
-        "NSCameraUsageDescription": "DirectMemoir allows you to capture reference photos for AI video generation."
+        "NSCameraUsageDescription": "DirectMemoir allows you to capture reference photos for AI video generation.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -27,11 +32,18 @@
       },
       "package": "com.directmemoir.app",
       "permissions": [
-        "RECORD_AUDIO",
-        "INTERNET",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
-        "CAMERA"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
       ]
     },
     "web": {
@@ -71,6 +83,11 @@
       "expo-audio",
       "expo-asset",
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b935fda0-034b-471e-8bcc-0d21b0ffc2a3"
+      }
+    }
   }
 }

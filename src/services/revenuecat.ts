@@ -42,7 +42,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   {
     id: 'pack_pocket',
     identifier: 'directmemoir_4_credits',
-    title: 'Pocket Pack',
+    title: 'Pocket Pack (4 Credits)',
     subtitle: '1 Full Clean Film OR 4 Friends Highlights',
     credits: 4,
     priceString: '$1.99',
@@ -51,7 +51,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   {
     id: 'pack_creator',
     identifier: 'directmemoir_7_credits',
-    title: 'Creator Pack',
+    title: 'Creator Pack (7 Credits)',
     subtitle: '1 Clean Film + 3 Highlights (or retakes)',
     credits: 7,
     priceString: '$2.99',
@@ -60,7 +60,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   {
     id: 'pack_director',
     identifier: 'directmemoir_16_credits',
-    title: 'Director Pass',
+    title: 'Director Pass (16 Credits)',
     subtitle: '4 Full Clean Films OR 16 Highlights',
     credits: 16,
     priceString: '$5.99',
