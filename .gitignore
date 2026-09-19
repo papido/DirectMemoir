@@ -14,3 +14,6 @@ npm-debug.*
 web-build/
 /ios
 /android
+build/
+*.ipa
+entitlements.plist

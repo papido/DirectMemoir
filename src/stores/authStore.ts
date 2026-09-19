@@ -1,10 +1,10 @@
 // Zustand Auth Store: Supabase Session, Profiles, Device-Bound Credits & Multi-Provider Auth
-import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as WebBrowser from 'expo-web-browser';
-import { supabase } from '../services/supabase';
-import { identifyUser, initRevenueCat } from '../services/revenuecat';
-import { UserProfile } from '../types';
+import { create } from "zustand";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as WebBrowser from "expo-web-browser";
+import { supabase } from "../services/supabase";
+import { identifyUser, initRevenueCat } from "../services/revenuecat";
+import { UserProfile } from "../types";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -14,33 +14,40 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   deviceId: string | null;
-  
+
   initialize: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
-  signUpWithEmail: (email: string, password: string, username: string) => Promise<boolean>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    username: string,
+  ) => Promise<boolean>;
   signInWithGoogle: () => Promise<boolean>;
   signInWithApple: () => Promise<boolean>;
   handleOAuthCallback: (url: string) => Promise<boolean>;
   signInAsGuest: () => Promise<void>;
-  updateProfile: (updates: { username?: string; avatar_url?: string }) => Promise<boolean>;
+  updateProfile: (updates: {
+    username?: string;
+    avatar_url?: string;
+  }) => Promise<boolean>;
   updateCreditsLocally: (delta: number) => void;
   refreshProfile: () => Promise<void>;
   syncDeviceCreditsWithServer: (userId: string) => Promise<number>;
   signOut: () => Promise<void>;
 }
 
-const GUEST_STORAGE_KEY = '@cinerelay_guest_profile';
-const DEVICE_ID_KEY = '@cinerelay_device_id';
-const DEVICE_CREDITS_KEY = '@cinerelay_device_credits_ledger';
-const DEVICE_CLAIMED_KEY = '@cinerelay_device_welcome_claimed';
+const GUEST_STORAGE_KEY = "@cinerelay_guest_profile";
+const DEVICE_ID_KEY = "@cinerelay_device_id";
+const DEVICE_CREDITS_KEY = "@cinerelay_device_credits_ledger";
+const DEVICE_CLAIMED_KEY = "@cinerelay_device_welcome_claimed";
 
 /**
  * Generate standard UUID v4 string compatible with Postgres UUID columns
  */
 export function generateUUID(): string {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
 }
@@ -51,7 +58,8 @@ export function generateUUID(): string {
 export async function getOrCreateDeviceId(): Promise<string> {
   let deviceId = await AsyncStorage.getItem(DEVICE_ID_KEY);
   if (!deviceId) {
-    deviceId = 'dev_' + Math.random().toString(36).substring(2, 12) + '_' + Date.now();
+    deviceId =
+      "dev_" + Math.random().toString(36).substring(2, 12) + "_" + Date.now();
     await AsyncStorage.setItem(DEVICE_ID_KEY, deviceId);
   }
   return deviceId;
@@ -64,8 +72,8 @@ export async function getDeviceRemainingCredits(): Promise<number> {
   const claimed = await AsyncStorage.getItem(DEVICE_CLAIMED_KEY);
   if (!claimed) {
     // First time on this device -> Grant 1 free scene trial credit and mark claimed
-    await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, 'true');
-    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, '1');
+    await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, "true");
+    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "1");
     return 1;
   }
   const stored = await AsyncStorage.getItem(DEVICE_CREDITS_KEY);
@@ -75,9 +83,14 @@ export async function getDeviceRemainingCredits(): Promise<number> {
 /**
  * Update device credits ledger on disk
  */
-export async function setDeviceRemainingCredits(credits: number): Promise<void> {
-  await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, 'true');
-  await AsyncStorage.setItem(DEVICE_CREDITS_KEY, Math.max(0, credits).toString());
+export async function setDeviceRemainingCredits(
+  credits: number,
+): Promise<void> {
+  await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, "true");
+  await AsyncStorage.setItem(
+    DEVICE_CREDITS_KEY,
+    Math.max(0, credits).toString(),
+  );
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -94,8 +107,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const deviceId = await getOrCreateDeviceId();
       set({ deviceId });
 
-      // Check Supabase session
-      const { data: { session } } = await supabase.auth.getSession();
+      // Check Supabase session safely
+      let session: any = null;
+      try {
+        const res = await supabase.auth.getSession();
+        session = res.data?.session ?? null;
+      } catch (e) {
+        console.warn(
+          "Could not fetch Supabase session, continuing in guest/offline mode:",
+          e,
+        );
+      }
 
       if (session?.user) {
         set({ session });
@@ -107,12 +129,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (cachedGuest) {
           let profile: UserProfile = JSON.parse(cachedGuest);
           // Upgrade legacy non-uuid guest ID so it works cleanly with Postgres UUID columns
-          if (!profile.id || profile.id.startsWith('guest_') || profile.id.length !== 36) {
+          if (
+            !profile.id ||
+            profile.id.startsWith("guest_") ||
+            profile.id.length !== 36
+          ) {
             profile = { ...profile, id: generateUUID() };
-            await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(profile));
+            await AsyncStorage.setItem(
+              GUEST_STORAGE_KEY,
+              JSON.stringify(profile),
+            );
           }
           const deviceCredits = await getDeviceRemainingCredits();
-          const updatedProfile = { ...profile, credits_balance: Math.min(profile.credits_balance, deviceCredits) };
+          const updatedProfile = {
+            ...profile,
+            credits_balance: Math.min(profile.credits_balance, deviceCredits),
+          };
           set({ user: updatedProfile, session: null });
           await initRevenueCat(profile.id);
         } else {
@@ -132,7 +164,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       });
     } catch (err: any) {
-      console.warn('Auth init warning:', err);
+      console.warn("Auth init warning:", err);
     } finally {
       set({ isLoading: false });
     }
@@ -143,19 +175,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const deviceId = await getOrCreateDeviceId();
       const localDeviceCredits = await getDeviceRemainingCredits();
 
-      const { data: serverCredits, error } = await supabase.rpc('claim_or_sync_device_credits', {
-        p_device_id: deviceId,
-        p_user_id: userId,
-        p_local_credits: localDeviceCredits,
-      });
+      const { data: serverCredits, error } = await supabase.rpc(
+        "claim_or_sync_device_credits",
+        {
+          p_device_id: deviceId,
+          p_user_id: userId,
+          p_local_credits: localDeviceCredits,
+        },
+      );
 
-      if (!error && typeof serverCredits === 'number') {
+      if (!error && typeof serverCredits === "number") {
         await setDeviceRemainingCredits(serverCredits);
         return serverCredits;
       }
       return localDeviceCredits;
     } catch (err) {
-      console.warn('syncDeviceCreditsWithServer error:', err);
+      console.warn("syncDeviceCreditsWithServer error:", err);
       return await getDeviceRemainingCredits();
     }
   },
@@ -167,9 +202,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
+        .from("profiles")
+        .select("*")
+        .eq("id", userId)
         .single();
 
       if (data && !error) {
@@ -186,14 +221,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await identifyUser(profile.id);
       }
     } catch (err) {
-      console.warn('Could not refresh profile from Supabase:', err);
+      console.warn("Could not refresh profile from Supabase:", err);
     }
   },
 
   signInWithEmail: async (email, password) => {
     try {
       set({ isLoading: true, error: null });
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
       if (error) throw error;
       set({ session: data.session });
       if (data.session?.user) {
@@ -202,7 +240,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await get().refreshProfile();
       return true;
     } catch (err: any) {
-      set({ error: err.message || 'Failed to sign in' });
+      set({ error: err.message || "Failed to sign in" });
       return false;
     } finally {
       set({ isLoading: false });
@@ -235,7 +273,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await get().refreshProfile();
       return true;
     } catch (err: any) {
-      set({ error: err.message || 'Failed to create account' });
+      set({ error: err.message || "Failed to create account" });
       return false;
     } finally {
       set({ isLoading: false });
@@ -251,19 +289,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       let refreshToken: string | null = null;
       let code: string | null = null;
 
-      if (url.includes('#')) {
-        const hash = url.split('#')[1];
+      if (url.includes("#")) {
+        const hash = url.split("#")[1];
         const params = new URLSearchParams(hash);
-        accessToken = params.get('access_token');
-        refreshToken = params.get('refresh_token');
+        accessToken = params.get("access_token");
+        refreshToken = params.get("refresh_token");
       }
 
-      if (!accessToken && url.includes('?')) {
-        const query = url.split('?')[1]?.split('#')[0];
+      if (!accessToken && url.includes("?")) {
+        const query = url.split("?")[1]?.split("#")[0];
         const params = new URLSearchParams(query);
-        accessToken = params.get('access_token');
-        refreshToken = params.get('refresh_token');
-        code = params.get('code');
+        accessToken = params.get("access_token");
+        refreshToken = params.get("refresh_token");
+        code = params.get("code");
       }
 
       if (accessToken && refreshToken) {
@@ -279,7 +317,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
         return true;
       } else if (code) {
-        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        const { data, error } =
+          await supabase.auth.exchangeCodeForSession(code);
         if (error) throw error;
         set({ session: data.session });
         if (data.session?.user) {
@@ -290,8 +329,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       return false;
     } catch (err: any) {
-      console.warn('OAuth callback session exchange error:', err);
-      set({ error: err.message || 'Failed to authenticate from browser' });
+      console.warn("OAuth callback session exchange error:", err);
+      set({ error: err.message || "Failed to authenticate from browser" });
       return false;
     } finally {
       set({ isLoading: false });
@@ -301,24 +340,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInWithGoogle: async () => {
     try {
       set({ isLoading: true, error: null });
-      const redirectTo = 'directmemoir://auth/callback';
+      const redirectTo = "directmemoir://auth/callback";
       const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
+        provider: "google",
         options: {
           redirectTo,
           skipBrowserRedirect: true,
         },
       });
       if (error) throw error;
-      if (!data?.url) throw new Error('No authorization URL returned by Google provider.');
+      if (!data?.url)
+        throw new Error("No authorization URL returned by Google provider.");
 
-      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (result.type === 'success' && result.url) {
+      const result = await WebBrowser.openAuthSessionAsync(
+        data.url,
+        redirectTo,
+      );
+      if (result.type === "success" && result.url) {
         return await get().handleOAuthCallback(result.url);
       }
       return false;
     } catch (err: any) {
-      set({ error: err.message || 'Failed to sign in with Google' });
+      set({ error: err.message || "Failed to sign in with Google" });
       return false;
     } finally {
       set({ isLoading: false });
@@ -328,24 +371,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInWithApple: async () => {
     try {
       set({ isLoading: true, error: null });
-      const redirectTo = 'directmemoir://auth/callback';
+      const redirectTo = "directmemoir://auth/callback";
       const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'apple',
+        provider: "apple",
         options: {
           redirectTo,
           skipBrowserRedirect: true,
         },
       });
       if (error) throw error;
-      if (!data?.url) throw new Error('No authorization URL returned by Apple provider.');
+      if (!data?.url)
+        throw new Error("No authorization URL returned by Apple provider.");
 
-      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (result.type === 'success' && result.url) {
+      const result = await WebBrowser.openAuthSessionAsync(
+        data.url,
+        redirectTo,
+      );
+      if (result.type === "success" && result.url) {
         return await get().handleOAuthCallback(result.url);
       }
       return false;
     } catch (err: any) {
-      set({ error: err.message || 'Failed to sign in with Apple' });
+      set({ error: err.message || "Failed to sign in with Apple" });
       return false;
     } finally {
       set({ isLoading: false });
@@ -368,11 +415,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     };
 
     await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(guestProfile));
-    set({ user: guestProfile, session: null, isLoading: false, error: null, deviceId });
+    set({
+      user: guestProfile,
+      session: null,
+      isLoading: false,
+      error: null,
+      deviceId,
+    });
     await initRevenueCat(guestProfile.id);
   },
 
-  updateProfile: async (updates: { username?: string; avatar_url?: string }) => {
+  updateProfile: async (updates: {
+    username?: string;
+    avatar_url?: string;
+  }) => {
     const { user, session } = get();
     if (!user) return false;
 
@@ -387,11 +443,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (session?.user) {
       try {
         await supabase
-          .from('profiles')
+          .from("profiles")
           .update(updates)
-          .eq('id', session.user.id);
+          .eq("id", session.user.id);
       } catch (err) {
-        console.warn('Failed to update remote profile:', err);
+        console.warn("Failed to update remote profile:", err);
       }
     } else {
       await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(newProfile));
@@ -405,7 +461,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const newBalance = Math.max(0, user.credits_balance + delta);
     const updated = { ...user, credits_balance: newBalance };
     set({ user: updated });
-    
+
     // Update local guest storage and persistent device credits ledger
     AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
     setDeviceRemainingCredits(newBalance);
