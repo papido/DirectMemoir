@@ -398,12 +398,25 @@ export const useRoomStore = create<RoomState>((set, get) => {
         }
 
         // Step 4: Ensure user profile and membership record exist in DB
+        let isFirstTimeJoining = false;
         try {
           await supabase.from('profiles').upsert({
             id: user.id,
             username: user.username || `Director_${user.id.slice(0, 6)}`,
             avatar_url: user.avatar_url || `https://api.dicebear.com/7.x/bottts/png?seed=${user.id}`,
           });
+
+          // Check if user was already a member to prevent duplicate referral rewards
+          const { data: existingMember } = await supabase
+            .from('room_members')
+            .select('user_id')
+            .eq('room_id', targetRoom.id)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+          if (!existingMember) {
+            isFirstTimeJoining = true;
+          }
 
           await supabase.from('room_members').upsert({
             room_id: targetRoom.id,
@@ -414,6 +427,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
             const nextTurnOrder = [...(targetRoom.turn_order || []), user.id];
             await supabase.from('story_rooms').update({ turn_order: nextTurnOrder }).eq('id', targetRoom.id);
             targetRoom.turn_order = nextTurnOrder;
+          }
+
+          // Viral Referral Bonus: If this is a new friend joining and they are NOT the room creator, reward creator +1 credit
+          if (isFirstTimeJoining && targetRoom.created_by && targetRoom.created_by !== user.id) {
+            try {
+              // Attempt RPC or profile credit increment for room host
+              await supabase.rpc('grant_purchased_credits', {
+                p_rc_customer_id: targetRoom.created_by,
+                p_credits: 1,
+              });
+              console.log(`🎁 Awarded +1 viral referral credit to room creator ${targetRoom.created_by} for new friend ${user.id}`);
+            } catch (referralErr) {
+              console.warn('Notice: Could not award referral credit via RPC:', referralErr);
+            }
           }
         } catch (dbErr) {
           console.warn('Direct membership insert warning (using local fallback):', dbErr);
@@ -675,6 +702,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
               set((state) => {
                 const exists = state.members.some((m) => m.user_id === newMember.user_id);
                 if (exists) return state;
+
+                // If current user is the host and a new friend joined, give live +1 credit reward
+                const currentUserId = useAuthStore.getState().user?.id;
+                if (currentUserId && state.activeRoom?.created_by === currentUserId && newMember.user_id !== currentUserId) {
+                  useAuthStore.getState().updateCreditsLocally(1);
+                }
+
                 return { members: [...state.members, newMember] };
               });
             }

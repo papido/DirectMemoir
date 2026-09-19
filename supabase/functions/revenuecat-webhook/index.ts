@@ -11,11 +11,15 @@ const corsHeaders = {
 
 // Credit mapping for RevenueCat in-app purchase product IDs
 const PRODUCT_CREDIT_MAP: Record<string, number> = {
-  "cinerelay_1_film": 1,
-  "cinerelay_5_films": 5,
-  "cinerelay_15_films": 15,
-  // Sandbox / default fallback
-  "default_pack": 3,
+  // New DirectMemoir consumable products
+  "directmemoir_4_credits": 4,
+  "directmemoir_7_credits": 7,
+  "directmemoir_16_credits": 16,
+  // Legacy mappings & fallbacks
+  "cinerelay_1_film": 4,
+  "cinerelay_5_films": 16,
+  "cinerelay_15_films": 50,
+  "default_pack": 4,
 };
 
 Deno.serve(async (req: Request) => {

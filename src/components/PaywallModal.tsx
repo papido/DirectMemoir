@@ -10,7 +10,7 @@ import {
   PanResponder,
   Dimensions,
 } from 'react-native';
-import { X, Zap, Sparkles, Check, Film, ShieldCheck } from 'lucide-react-native';
+import { X, Zap, Sparkles, Check, Film, ShieldCheck, Gift } from 'lucide-react-native';
 import { usePaywallStore } from '../stores/paywallStore';
 import { useAuthStore } from '../stores/authStore';
 import { CreditPackage } from '../types';
@@ -168,7 +168,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
               </View>
               <Text style={styles.mainTitle}>Get Film Credits</Text>
               <Text style={styles.mainSub}>
-                1 Credit = 1 cinematic 10-second scene cut, scene retake, or watermark-free 30s master film stitch.
+                1 Credit = 10s Scene Generation, Retake, or Friends Highlight. Master stitch is free with watermark or 1 credit for clean HD export.
               </Text>
             </View>
 
@@ -190,6 +190,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
             <View style={styles.packageList}>
               {packages.map((pkg: CreditPackage) => {
                 const isSelected = selectedPackage?.id === pkg.id;
+                const unitPrice = (parseFloat(pkg.priceString.replace('$', '')) / pkg.credits).toFixed(2);
                 return (
                   <TouchableOpacity
                     key={pkg.id}
@@ -225,7 +226,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
                     <View style={styles.cardRight}>
                       <Text style={styles.packagePrice}>{pkg.priceString}</Text>
                       <Text style={styles.perFilmText}>
-                        ${(parseFloat(pkg.priceString.replace('$', '')) / pkg.credits).toFixed(2)}/film
+                        ${unitPrice}/credit
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -237,15 +238,15 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
             <View style={styles.featuresList}>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>Full 30-second synchronized soundtrack (Suno)</Text>
+                <Text style={styles.featureText}>10s photorealistic video scenes (Fal.ai MiniMax H3 Turbo)</Text>
               </View>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>3 x 10s photorealistic video scenes (Fal.ai MiniMax H3 Max)</Text>
+                <Text style={styles.featureText}>Instant 10s Friends Highlights & comedy clips</Text>
               </View>
               <View style={styles.featureItem}>
                 <Check size={16} color="#8B5CF6" style={styles.featCheck} />
-                <Text style={styles.featureText}>Collaborative room invites & social exports</Text>
+                <Text style={styles.featureText}>Watermark-free master HD film export & camera roll download</Text>
               </View>
             </View>
 
@@ -267,6 +268,14 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
                 </>
               )}
             </TouchableOpacity>
+
+            {/* Free Referral Incentive Notice */}
+            <View style={styles.referralHintCard}>
+              <Gift size={14} color="#F59E0B" />
+              <Text style={styles.referralHintText}>
+                Want free credits? <Text style={{ color: '#F59E0B', fontWeight: '700' }}>Invite friends to your crew room</Text> to earn +1 credit for every friend who joins!
+              </Text>
+            </View>
 
             {/* Restore & Security */}
             <View style={styles.footerRow}>
@@ -551,5 +560,22 @@ const styles = StyleSheet.create({
     color: THEME.colors.textDim,
     fontSize: 11,
     marginLeft: 4,
+  },
+  referralHintCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    borderRadius: THEME.radius.md,
+    padding: 10,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.25)',
+    gap: 8,
+  },
+  referralHintText: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 11,
+    lineHeight: 15,
+    flex: 1,
   },
 });
