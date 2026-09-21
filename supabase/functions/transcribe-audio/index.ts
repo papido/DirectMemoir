@@ -1,3 +1,5 @@
+/// <reference path="../deno.d.ts" />
+
 // Supabase Deno Edge Function: transcribe-audio
 // Transcribes voice audio recorded by the user using OpenAI Whisper API.
 // Accepts audio file URL or base64 data, or downloads from Supabase Storage.
@@ -6,7 +8,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
 };
 
 Deno.serve(async (req: Request) => {
@@ -55,8 +58,13 @@ Deno.serve(async (req: Request) => {
 
     if (!audioBlob) {
       return new Response(
-        JSON.stringify({ error: "Could not retrieve audio from provided source" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({
+          error: "Could not retrieve audio from provided source",
+        }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
@@ -69,19 +77,22 @@ Deno.serve(async (req: Request) => {
         formData.append("prompt", promptHint);
       }
 
-      const whisperRes = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${openAiKey}`,
+      const whisperRes = await fetch(
+        "https://api.openai.com/v1/audio/transcriptions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openAiKey}`,
+          },
+          body: formData,
         },
-        body: formData,
-      });
+      );
 
       if (whisperRes.ok) {
         const whisperData = await whisperRes.json();
         return new Response(
           JSON.stringify({ text: whisperData.text || "", success: true }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       } else {
         const errText = await whisperRes.text();
@@ -94,15 +105,18 @@ Deno.serve(async (req: Request) => {
       JSON.stringify({
         text: "Voice note recorded.",
         success: true,
-        fallback: true
+        fallback: true,
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (err: any) {
     console.error("Transcription handler error:", err);
     return new Response(
       JSON.stringify({ error: err?.message || "Transcription failed" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      },
     );
   }
 });

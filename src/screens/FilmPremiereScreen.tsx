@@ -10,11 +10,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { ArrowLeft, Share2, Sparkles, Film, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock } from 'lucide-react-native';
+import { ArrowLeft, Share2, Sparkles, Film, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock, Cloud, ShieldCheck } from 'lucide-react-native';
 import { MediaSyncPlayer } from '../components/MediaSyncPlayer';
 import { CreditBadge } from '../components/CreditBadge';
-import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDevice } from '../services/sharing';
+import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDevice, promptAndSaveVideo } from '../services/sharing';
 import { useRoomStore } from '../stores/roomStore';
+import { useAuthStore } from '../stores/authStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
 import { usePaywallStore } from '../stores/paywallStore';
@@ -44,60 +45,24 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
 
   const referenceImages = room.reference_images || [];
 
-  const handleSaveToDevice = async () => {
-    if (!room.final_video_url && !room.master_video_url) {
+  const handleSaveToDevice = () => {
+    const urlToSave = room.master_video_url || room.final_video_url || videoSource;
+    if (!urlToSave) {
       Alert.alert('Video Unavailable', 'The video is still rendering. Please try again in a moment.');
       return;
     }
 
-    const isWatermarked = Boolean(room.is_watermarked);
-    const performSave = async () => {
-      try {
-        setIsSaving(true);
-        const urlToSave = room.master_video_url || room.final_video_url || videoSource;
-        const result = await saveVideoToDevice(urlToSave, room.title);
-
-        if (result.success) {
-          setSavedSuccess(true);
-          Alert.alert(
-            '🎬 Saved to Camera Roll!',
-            isWatermarked
-              ? `"${room.title}" (Watermarked Preview) has been saved directly to your device's photo gallery.\n\nNote: Cloud storage copies automatically expire after 30 days, so your saved copy is safely yours forever!`
-              : `"${room.title}" has been saved directly to your device's photo gallery in high definition.\n\nNote: Cloud storage copies automatically expire after 30 days, so your saved copy is safely yours forever!`,
-            [{ text: 'Great!' }]
-          );
-        } else {
-          Alert.alert('Could Not Save Video', result.error || 'Failed to save video to camera roll.');
-        }
-      } catch (err: any) {
-        Alert.alert('Save Error', err?.message || 'Unexpected error while saving video.');
-      } finally {
-        setIsSaving(false);
-      }
-    };
-
-    if (isWatermarked) {
-      Alert.alert(
-        '🎬 Watermarked Preview Cut',
-        `"${room.title}" was rendered as a preview with the DirectMemoir watermark.\n\nWould you like to save this watermarked copy to your camera roll, or unlock the watermark-free high-definition cut?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Save Watermarked (Free)',
-            style: 'default',
-            onPress: performSave,
-          },
-          {
-            text: 'Unlock Clean Cut (1 Credit)',
-            style: 'default',
-            onPress: () => usePaywallStore.getState().openPaywall(),
-          },
-        ]
-      );
-      return;
-    }
-
-    await performSave();
+    promptAndSaveVideo({
+      videoUrl: urlToSave,
+      watermarkedUrl: room.master_watermarked_url || (room.is_watermarked ? urlToSave : null),
+      title: room.title || "DirectMemoir_Film",
+      onStartSaving: () => setIsSaving(true),
+      onFinishSaving: () => setIsSaving(false),
+      onSuccess: () => {
+        setSavedSuccess(true);
+        setTimeout(() => setSavedSuccess(false), 3000);
+      },
+    });
   };
 
   return (
@@ -234,14 +199,67 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* 30-Day Storage Expiration Notice */}
-          <View style={styles.storageNoticeCard}>
-            <Clock size={13} color="#F59E0B" />
-            <Text style={styles.storageNoticeText}>
-              <Text style={{ fontWeight: '700', color: '#F59E0B' }}>30-Day Storage Policy: </Text>
-              Cloud copies automatically expire after 30 days. Save the video to your camera roll above so you never lose it!
+          {/* Watermark & Credits Saving Option Tag */}
+          <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            marginTop: 8,
+            marginBottom: 10,
+            paddingVertical: 5,
+            paddingHorizontal: 12,
+            backgroundColor: 'rgba(255, 255, 255, 0.04)',
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+          }}>
+            <ShieldCheck size={13} color="#10B981" />
+            <Text style={{ fontSize: 11, color: '#9CA3AF' }}>
+              Save Free (Watermarked) or 1 Credit (Clean Cut) •
+            </Text>
+            <Text style={{ fontSize: 11, color: '#F59E0B', fontWeight: '700' }}>
+              🪙 {useAuthStore.getState().user?.credits_balance ?? 0} Credits
             </Text>
           </View>
+
+          {/* Cloud Storage Lifecycle Banner */}
+          {(() => {
+            const isFriendsHighlights = room.project_type === 'friends_highlights';
+            let dynamicExpiryDays = 14;
+            if (isFriendsHighlights && room.video_expires_at) {
+              const diffMs = new Date(room.video_expires_at).getTime() - Date.now();
+              dynamicExpiryDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+            }
+
+            return (
+              <View style={[
+                styles.storageNoticeCard,
+                isFriendsHighlights
+                  ? { borderColor: 'rgba(245, 158, 11, 0.3)', backgroundColor: 'rgba(245, 158, 11, 0.08)' }
+                  : { borderColor: 'rgba(16, 185, 129, 0.3)', backgroundColor: 'rgba(16, 185, 129, 0.08)' }
+              ]}>
+                <Cloud size={16} color={isFriendsHighlights ? "#F59E0B" : "#10B981"} />
+                <Text style={styles.storageNoticeText}>
+                  {isFriendsHighlights ? (
+                    <>
+                      <Text style={{ fontWeight: '700', color: '#F59E0B' }}>
+                        Cloud Storage (Expires in {dynamicExpiryDays} {dynamicExpiryDays === 1 ? 'day' : 'days'}):{' '}
+                      </Text>
+                      Friends Highlights cuts are preserved in cloud storage for {dynamicExpiryDays} {dynamicExpiryDays === 1 ? 'day' : 'days'}. Save to your camera roll above to keep it forever!
+                    </>
+                  ) : (
+                    <>
+                      <Text style={{ fontWeight: '700', color: '#10B981' }}>
+                        Permanent Master Cut:{' '}
+                      </Text>
+                      This master film is permanently preserved in the cloud. Save anytime to your device camera roll!
+                    </>
+                  )}
+                </Text>
+              </View>
+            );
+          })()}
         </View>
 
         {/* Film Credits Roll */}
@@ -488,8 +506,8 @@ const styles = StyleSheet.create({
   },
   storageNoticeText: {
     color: THEME.colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12.5,
+    lineHeight: 17,
     marginLeft: 8,
     flex: 1,
   },

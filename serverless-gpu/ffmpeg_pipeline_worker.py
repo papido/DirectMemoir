@@ -19,7 +19,7 @@ try:
     image = (
         modal.Image.debian_slim(python_version="3.10")
         .apt_install("ffmpeg", "curl")
-        .pip_install("fastapi[standard]", "requests>=2.31.0", "supabase>=2.3.0", "pydantic>=2.0.0")
+        .pip_install("fastapi[standard]", "requests>=2.31.0", "supabase>=2.3.0", "pydantic>=2.0.0", "boto3>=1.34.0")
     )
 
     app = modal.App(name="cinerelay-ffmpeg-worker", image=image)
@@ -52,6 +52,56 @@ def probe_audio_metadata(audio_file_path: str) -> dict:
         "channels": int(audio_stream.get("channels", 2)),
         "codec_name": audio_stream.get("codec_name", "mp3")
     }
+
+
+def upload_file_to_r2_or_supabase(local_file_path: str, storage_key: str, supabase_client, content_type: str = "video/mp4") -> str:
+    """Uploads a local file to Cloudflare R2 if configured; otherwise falls back to Supabase Storage."""
+    r2_account_id = os.environ.get("R2_ACCOUNT_ID")
+    r2_access_key = os.environ.get("R2_ACCESS_KEY_ID")
+    r2_secret_key = os.environ.get("R2_SECRET_ACCESS_KEY")
+    r2_bucket = os.environ.get("R2_BUCKET_NAME", "directmemoir-media")
+    r2_public_url = os.environ.get("R2_PUBLIC_URL")
+
+    clean_key = storage_key.lstrip("/")
+
+    if r2_account_id and r2_access_key and r2_secret_key:
+        try:
+            import boto3
+            from botocore.config import Config
+            s3 = boto3.client(
+                "s3",
+                endpoint_url=f"https://{r2_account_id}.r2.cloudflarestorage.com",
+                aws_access_key_id=r2_access_key,
+                aws_secret_access_key=r2_secret_key,
+                config=Config(signature_version="s3v4"),
+                region_name="auto"
+            )
+            s3.upload_file(
+                local_file_path,
+                r2_bucket,
+                clean_key,
+                ExtraArgs={"ContentType": content_type}
+            )
+            if r2_public_url:
+                base = r2_public_url.rstrip("/")
+                print(f"☁️ [R2] Uploaded {clean_key} to Cloudflare R2 via boto3: {base}/{clean_key}")
+                return f"{base}/{clean_key}"
+            url = f"https://{r2_bucket}.{r2_account_id}.r2.cloudflarestorage.com/{clean_key}"
+            print(f"☁️ [R2] Uploaded {clean_key} to Cloudflare R2 via boto3: {url}")
+            return url
+        except Exception as r2_err:
+            print(f"⚠️ [R2] Boto3 upload failed, falling back to Supabase Storage: {r2_err}")
+
+    # Fallback to Supabase Storage
+    with open(local_file_path, "rb") as f:
+        supabase_client.storage.from_("story-media").upload(
+            clean_key,
+            f.read(),
+            {"content-type": content_type, "upsert": "true"}
+        )
+    public_url = supabase_client.storage.from_("story-media").get_public_url(clean_key)
+    print(f"📦 [Supabase Storage] Uploaded {clean_key}: {public_url}")
+    return public_url
 
 
 def slice_audio_segments(
@@ -298,18 +348,12 @@ def stitch_master_film(
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)
 
-        # 4. Upload to Supabase Storage in dedicated movie folder with timestamp to bust cache
+        # 4. Upload to Cloudflare R2 (or fallback to Supabase Storage) in dedicated movie folder
         actual_movie_id = movie_id or room_id
         timestamp = int(time.time())
-        master_storage_path = f"rooms/{room_id}/movies/{actual_movie_id}/master_film_{timestamp}.mp4"
-        with open(final_mp4_path, "rb") as f:
-            supabase.storage.from_("story-media").upload(
-                master_storage_path,
-                f.read(),
-                {"content-type": "video/mp4", "upsert": "true"}
-            )
-
-        master_url = supabase.storage.from_("story-media").get_public_url(master_storage_path)
+        suffix = "_watermarked" if is_watermarked else ""
+        master_storage_path = f"rooms/{room_id}/movies/{actual_movie_id}/master_film_{timestamp}{suffix}.mp4"
+        master_url = upload_file_to_r2_or_supabase(final_mp4_path, master_storage_path, supabase)
 
         # Update room with master_video_url ONLY if this movie is the primary room movie (movie_id == room_id)
         import uuid
@@ -322,16 +366,69 @@ def stitch_master_film(
 
         if is_uuid and (not movie_id or str(movie_id) == str(room_id)):
             try:
-                supabase.table("story_rooms").update({
+                update_payload = {
                     "master_video_url": master_url,
                     "final_video_url": master_url,
                     "status": "completed"
-                }).eq("id", room_id).execute()
+                }
+                if is_watermarked:
+                    update_payload["master_watermarked_url"] = master_url
+                supabase.table("story_rooms").update(update_payload).eq("id", room_id).execute()
             except Exception as update_err:
                 print(f"⚠️ Notice: Could not update story_rooms table: {update_err}")
 
         print(f"🎬 [FFmpeg Stitcher] Master film rendered & uploaded for movie {actual_movie_id}: {master_url}")
         return master_url
+
+
+def watermark_standalone_video(
+    video_url: str,
+    room_id: str,
+    supabase_url: str,
+    service_role_key: str,
+    movie_id: str = None
+) -> str:
+    """
+    Downloads a video, burns the DirectMemoir preview watermark into it with FFmpeg,
+    and uploads the watermarked version to R2 or Supabase Storage.
+    """
+    import requests
+    from supabase import create_client, Client
+
+    supabase: Client = create_client(supabase_url, service_role_key)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        input_path = os.path.join(tmp_dir, "input.mp4")
+        output_path = os.path.join(tmp_dir, "watermarked.mp4")
+
+        with requests.get(video_url, stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(input_path, "wb") as f:
+                for chunk in r.iter_content(chunk_size=8192):
+                    f.write(chunk)
+
+        watermark_vf = (
+            "drawtext=text='DIRECTMEMOIR • PREVIEW':fontcolor=white@0.65:fontsize=28:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10,"
+            "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
+        )
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", input_path,
+            "-vf", watermark_vf,
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            output_path
+        ]
+        subprocess.run(cmd, check=True)
+
+        actual_movie_id = movie_id or room_id
+        timestamp = int(time.time())
+        storage_key = f"rooms/{room_id}/movies/{actual_movie_id}/watermarked_{timestamp}.mp4"
+        watermarked_url = upload_file_to_r2_or_supabase(output_path, storage_key, supabase)
+        print(f"🎬 [FFmpeg Watermarker] Video watermarked & uploaded: {watermarked_url}")
+        return watermarked_url
 
 
 # Modal Cloud Webhook & Entrypoint
@@ -371,4 +468,29 @@ if app is not None:
             return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url, "is_watermarked": is_watermarked}
         except Exception as e:
             print(f"🔴 [webhook_stitch_film] Error: {e}")
+            return {"success": False, "error": str(e)}
+
+    @app.function(cpu=2.0, memory=2048, timeout=300)
+    @modal.fastapi_endpoint(method="POST")
+    def webhook_watermark_video(data: dict):
+        try:
+            video_url = data.get("video_url")
+            room_id = data.get("room_id")
+            movie_id = data.get("movie_id") or room_id
+            supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
+            service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+            if not video_url or not room_id:
+                return {"error": "Missing video_url or room_id", "success": False}
+
+            watermarked_url = watermark_standalone_video(
+                video_url=video_url,
+                room_id=room_id,
+                supabase_url=supabase_url,
+                service_role_key=service_role_key,
+                movie_id=movie_id
+            )
+            return {"success": True, "watermarked_url": watermarked_url}
+        except Exception as e:
+            print(f"🔴 [webhook_watermark_video] Error: {e}")
             return {"success": False, "error": str(e)}

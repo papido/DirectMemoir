@@ -8,7 +8,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
-import { X, MessageSquare, MessageCircle, Copy, Check, Share2, Film, Gift, Zap } from 'lucide-react-native';
+import { X, MessageSquare, MessageCircle, Copy, Check, Share2, Film, Gift, Zap, Users, User, Lock } from 'lucide-react-native';
 import { inviteViaWhatsApp, inviteViaIMessage, copyInviteLink, copyRoomCode } from '../services/sharing';
 import { useAuthStore } from '../stores/authStore';
 import { StoryRoom } from '../types';
@@ -102,59 +102,139 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
           </View>
 
           {/* Viral Referral Reward Card */}
-          <View style={styles.referralBanner}>
-            <View style={styles.referralIconBox}>
-              <Gift size={20} color="#F59E0B" />
-            </View>
-            <View style={styles.referralTextGroup}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Text style={styles.referralTitle}>Invite Friends & Earn Credits</Text>
-                <View style={styles.rewardTag}>
-                  <Zap size={10} color="#10B981" fill="#10B981" />
-                  <Text style={styles.rewardTagText}>+1 Credit</Text>
+          {(() => {
+            const currentCrewCount = Math.max(1, room.turn_order?.length || 1);
+            const isCrewFull = currentCrewCount >= 6;
+
+            return (
+              <>
+                {/* 6-Person Crew Capacity Visual Bar */}
+                <View style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: isCrewFull ? 'rgba(239, 68, 68, 0.4)' : 'rgba(139, 92, 246, 0.2)',
+                }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Users size={14} color={isCrewFull ? "#EF4444" : "#A78BFA"} />
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: isCrewFull ? "#EF4444" : "#FFF" }}>
+                        Crew Limit: {currentCrewCount} / 6 Members
+                      </Text>
+                    </View>
+                    <View style={{
+                      paddingVertical: 2,
+                      paddingHorizontal: 8,
+                      borderRadius: 12,
+                      backgroundColor: isCrewFull ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.15)',
+                    }}>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: isCrewFull ? '#EF4444' : '#10B981' }}>
+                        {isCrewFull ? "FULL (0 SEATS LEFT)" : `${6 - currentCrewCount} SEATS LEFT`}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* 6-Seat Visual Slots */}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    {[0, 1, 2, 3, 4, 5].map((slotIdx) => {
+                      const isOccupied = slotIdx < currentCrewCount;
+                      return (
+                        <View
+                          key={slotIdx}
+                          style={{
+                            flex: 1,
+                            height: 28,
+                            borderRadius: 6,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: isOccupied ? 'rgba(139, 92, 246, 0.25)' : 'rgba(255, 255, 255, 0.05)',
+                            borderWidth: 1,
+                            borderColor: isOccupied ? '#8B5CF6' : 'rgba(255, 255, 255, 0.1)',
+                            borderStyle: isOccupied ? 'solid' : 'dashed',
+                          }}
+                        >
+                          {isOccupied ? (
+                            <User size={13} color="#A78BFA" />
+                          ) : (
+                            <Text style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.3)' }}>+</Text>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
                 </View>
-              </View>
-              <Text style={styles.referralSub}>
-                Get 1 free scene credit instantly for every new friend who joins this room!
-              </Text>
-            </View>
-          </View>
 
-          <Text style={styles.sectionSubtitle}>
-            Direct invites send friends the room code & project details:
-          </Text>
+                {isCrewFull ? (
+                  <View style={{ backgroundColor: "rgba(239, 68, 68, 0.15)", borderWidth: 1, borderColor: "rgba(239, 68, 68, 0.4)", borderRadius: 10, padding: 12, marginBottom: 14 }}>
+                    <Text style={{ color: "#EF4444", fontWeight: "700", fontSize: 13, marginBottom: 4 }}>
+                      ⚠️ Room Has Reached Capacity
+                    </Text>
+                    <Text style={{ color: "#D1D5DB", fontSize: 11.5, lineHeight: 16 }}>
+                      This crew room has reached the maximum 6-member limit. New directors cannot join until an existing member leaves.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.referralBanner}>
+                    <View style={styles.referralIconBox}>
+                      <Gift size={20} color="#F59E0B" />
+                    </View>
+                    <View style={styles.referralTextGroup}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <Text style={styles.referralTitle}>Invite Friends & Earn Credits</Text>
+                        <View style={styles.rewardTag}>
+                          <Zap size={10} color="#10B981" fill="#10B981" />
+                          <Text style={styles.rewardTagText}>+1 Credit</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.referralSub}>
+                        Get 1 free scene credit instantly for every new friend who joins this room! ({currentCrewCount}/6 Crew)
+                      </Text>
+                    </View>
+                  </View>
+                )}
 
-          {/* WhatsApp Button */}
-          <TouchableOpacity
-            style={styles.whatsAppBtn}
-            onPress={handleWhatsApp}
-            activeOpacity={0.8}
-            disabled={isSending}
-          >
-            <View style={styles.btnIcon}>
-              <MessageCircle size={22} color="#FFF" />
-            </View>
-            <View style={styles.btnTextCol}>
-              <Text style={styles.btnTitle}>Invite via WhatsApp</Text>
-              <Text style={styles.btnSub}>Opens chat with clean copyable room code</Text>
-            </View>
-          </TouchableOpacity>
+                <Text style={styles.sectionSubtitle}>
+                  {isCrewFull
+                    ? "Invites are currently disabled because the crew is full:"
+                    : "Direct invites send friends the room code & project details:"}
+                </Text>
 
-          {/* iMessage Button */}
-          <TouchableOpacity
-            style={styles.iMessageBtn}
-            onPress={handleIMessage}
-            activeOpacity={0.8}
-            disabled={isSending}
-          >
-            <View style={styles.btnIcon}>
-              <MessageSquare size={22} color="#FFF" />
-            </View>
-            <View style={styles.btnTextCol}>
-              <Text style={styles.btnTitle}>Invite via iMessage</Text>
-              <Text style={styles.btnSub}>Send text message with room code</Text>
-            </View>
-          </TouchableOpacity>
+                {/* WhatsApp Button */}
+                <TouchableOpacity
+                  style={[styles.whatsAppBtn, isCrewFull && { opacity: 0.4 }]}
+                  onPress={handleWhatsApp}
+                  activeOpacity={0.8}
+                  disabled={isSending || isCrewFull}
+                >
+                  <View style={styles.btnIcon}>
+                    <MessageCircle size={22} color="#FFF" />
+                  </View>
+                  <View style={styles.btnTextCol}>
+                    <Text style={styles.btnTitle}>Invite via WhatsApp</Text>
+                    <Text style={styles.btnSub}>Opens chat with clean copyable room code</Text>
+                  </View>
+                </TouchableOpacity>
+
+                {/* iMessage Button */}
+                <TouchableOpacity
+                  style={[styles.iMessageBtn, isCrewFull && { opacity: 0.4 }]}
+                  onPress={handleIMessage}
+                  activeOpacity={0.8}
+                  disabled={isSending || isCrewFull}
+                >
+                  <View style={styles.btnIcon}>
+                    <MessageSquare size={22} color="#FFF" />
+                  </View>
+                  <View style={styles.btnTextCol}>
+                    <Text style={styles.btnTitle}>Invite via iMessage</Text>
+                    <Text style={styles.btnSub}>Send text message with room code</Text>
+                  </View>
+                </TouchableOpacity>
+              </>
+            );
+          })()}
 
           {/* Copy Room Code Button */}
           <TouchableOpacity

@@ -46,6 +46,13 @@ export interface StoryRoom {
   movie_id?: string | null;
   target_scene_index?: number;
   is_watermarked?: boolean;
+  master_watermarked_url?: string | null;
+  active_claim_scene_index?: number | null;
+  active_claim_user_id?: string | null;
+  active_claim_username?: string | null;
+  active_claim_expires_at?: string | null;
+  final_stitch_at?: string | null;
+  last_scene_rendered_at?: string | null;
   created_at: string;
   members_count?: number;
 }
@@ -59,6 +66,7 @@ export interface ShortMovieItem {
   created_at: string;
   final_video_url?: string | null;
   master_video_url?: string | null;
+  master_watermarked_url?: string | null;
   turns?: any[];
   character_a_url?: string | null;
   original_character_a_url?: string | null;
@@ -69,6 +77,13 @@ export interface ShortMovieItem {
   block_video_urls?: string[] | null;
   last_frame_url?: string | null;
   is_watermarked?: boolean;
+  active_claim_scene_index?: number | null;
+  active_claim_user_id?: string | null;
+  active_claim_username?: string | null;
+  active_claim_expires_at?: string | null;
+  final_stitch_at?: string | null;
+  last_scene_rendered_at?: string | null;
+  video_expires_at?: string | null;
 }
 
 export interface StoryTurn {
@@ -79,6 +94,7 @@ export interface StoryTurn {
   scene_text: string;
   generated_lyrics?: string | null;
   clip_video_url?: string | null;
+  watermarked_clip_url?: string | null;
   last_frame_url?: string | null; // Extracted last frame of this clip
   reference_image_urls?: string[]; // Reference images used for this turn
   audio_segment_url?: string | null; // 10s audio segment for this turn

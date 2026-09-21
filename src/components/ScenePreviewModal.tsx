@@ -1,5 +1,5 @@
 // ScenePreviewModal Component: Plays 10-second scene cut video with optional synchronized audio & prompt script
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from "react";
 import {
   Modal,
   View,
@@ -7,15 +7,16 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-} from 'react-native';
-import { Play, X, FileText, Download, CheckCircle2 } from 'lucide-react-native';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
-import { THEME } from '../constants/theme';
-import { WatermarkOverlay } from './WatermarkOverlay';
-import { saveVideoToDevice } from '../services/sharing';
-import { usePaywallStore } from '../stores/paywallStore';
-import { ActivityIndicator, Alert } from 'react-native';
+} from "react-native";
+import { Play, X, FileText, Download, CheckCircle2, ShieldCheck, Cloud } from "lucide-react-native";
+import { useVideoPlayer, VideoView } from "expo-video";
+import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { THEME } from "../constants/theme";
+import { WatermarkOverlay } from "./WatermarkOverlay";
+import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
+import { usePaywallStore } from "../stores/paywallStore";
+import { useAuthStore } from "../stores/authStore";
+import { ActivityIndicator, Alert } from "react-native";
 
 interface ScenePreviewModalProps {
   videoUrl: string;
@@ -46,7 +47,8 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   const [currentPlaylistIdx, setCurrentPlaylistIdx] = useState(0);
   const isTransitioningRef = useRef(false);
 
-  const playlist = Array.isArray(playlistUrls) && playlistUrls.length > 0 ? playlistUrls : [];
+  const playlist =
+    Array.isArray(playlistUrls) && playlistUrls.length > 0 ? playlistUrls : [];
   const hasPlaylist = playlist.length > 1;
 
   // Always reset playlist index to 0 when modal mounts or playlist changes
@@ -60,8 +62,8 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   }, [currentPlaylistIdx]);
 
   const activeVideoUrl = hasPlaylist
-    ? (playlist[currentPlaylistIdx] || playlist[0] || '')
-    : (videoUrl || shot1VideoUrl || shot2VideoUrl || '');
+    ? playlist[currentPlaylistIdx] || playlist[0] || ""
+    : videoUrl || shot1VideoUrl || shot2VideoUrl || "";
 
   const player = useVideoPlayer(activeVideoUrl, (p) => {
     p.loop = !hasPlaylist;
@@ -80,12 +82,24 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
         const isPlaying = (player as any).playing;
 
         // Match exact stitch trim windows: Scene 1 cuts at 9.0s, Scene 2 cuts at 8.0s, Scene 3 cuts at 10.0s
-        const maxSceneCut = currentPlaylistIdx === 0 ? 9.0 : currentPlaylistIdx === 1 ? 8.0 : 10.0;
-        const cutTime = duration > 0 ? Math.min(maxSceneCut, duration - 0.2) : maxSceneCut;
+        const maxSceneCut =
+          currentPlaylistIdx === 0
+            ? 9.0
+            : currentPlaylistIdx === 1
+              ? 8.0
+              : 10.0;
+        const cutTime =
+          duration > 0 ? Math.min(maxSceneCut, duration - 0.2) : maxSceneCut;
         if (currentTime >= cutTime && !isTransitioningRef.current) {
           isTransitioningRef.current = true;
           setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
-        } else if (!isPlaying && currentTime > 0 && duration > 0 && currentTime >= duration - 0.5 && !isTransitioningRef.current) {
+        } else if (
+          !isPlaying &&
+          currentTime > 0 &&
+          duration > 0 &&
+          currentTime >= duration - 0.5 &&
+          !isTransitioningRef.current
+        ) {
           isTransitioningRef.current = true;
           setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
         }
@@ -100,9 +114,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     if (player && activeVideoUrl) {
       const updateSource = async () => {
         try {
-          if (typeof (player as any).replaceAsync === 'function') {
+          if (typeof (player as any).replaceAsync === "function") {
             await (player as any).replaceAsync(activeVideoUrl);
-          } else if (typeof (player as any).replace === 'function') {
+          } else if (typeof (player as any).replace === "function") {
             (player as any).replace(activeVideoUrl);
           }
           // Scene 1: 0 - 9.0s, Scene 2: 1.8s - 8.0s, Scene 3: 1.8s - 10s
@@ -116,7 +130,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             player.play();
           }
         } catch (err) {
-          console.warn('Video player replaceAsync error:', err);
+          console.warn("Video player replaceAsync error:", err);
         }
       };
       updateSource();
@@ -131,7 +145,12 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 
     const playAudioSegment = async () => {
       // Only play secondary audio if a valid URL exists and is not a blocked Pixabay link
-      if (!audioUrl || audioUrl.includes('pixabay.com') || audioUrl === videoUrl) return;
+      if (
+        !audioUrl ||
+        audioUrl.includes("pixabay.com") ||
+        audioUrl === videoUrl
+      )
+        return;
       try {
         await setAudioModeAsync({
           playsInSilentMode: true,
@@ -141,7 +160,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
         sPlayer.play();
         setAudioPlayer(sPlayer);
       } catch (err) {
-        console.warn('Preview audio segment load error:', err);
+        console.warn("Preview audio segment load error:", err);
       }
     };
 
@@ -167,60 +186,29 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 
   const hasPrompt = Boolean(prompt && prompt.trim());
 
-  const handleDownloadVideo = async () => {
+  const handleDownloadVideo = () => {
     const targetUrl = activeVideoUrl;
-    if (!targetUrl || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) {
-      Alert.alert('Download Unavailable', 'No playable video URL is available to download.');
-      return;
-    }
-
-    const performDownload = async () => {
-      try {
-        setIsSaving(true);
-        const cleanTitle = (title || 'DirectMemoir_Scene').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const result = await saveVideoToDevice(targetUrl, cleanTitle);
-        if (result.success) {
-          setSavedSuccess(true);
-          Alert.alert(
-            '🎬 Saved to Camera Roll!',
-            watermarked
-              ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery.`
-              : `Saved "${title}" in high definition to your photo gallery!`,
-            [{ text: 'Great' }]
-          );
-          setTimeout(() => setSavedSuccess(false), 3000);
-        } else {
-          Alert.alert('Download Failed', result.error || 'Could not save video to photo gallery.');
-        }
-      } catch (err: any) {
-        Alert.alert('Save Error', err?.message || 'Failed to save video.');
-      } finally {
-        setIsSaving(false);
-      }
-    };
-
-    if (watermarked) {
+    if (
+      !targetUrl ||
+      (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))
+    ) {
       Alert.alert(
-        '🎬 Watermarked Preview Cut',
-        `"${title}" is a free preview containing the DirectMemoir watermark.\n\nWould you like to save this watermarked copy to your camera roll, or unlock the watermark-free high-definition cut?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Save Watermarked (Free)',
-            style: 'default',
-            onPress: performDownload,
-          },
-          {
-            text: 'Unlock Clean Cut (1 Credit)',
-            style: 'default',
-            onPress: () => usePaywallStore.getState().openPaywall(),
-          },
-        ]
+        "Download Unavailable",
+        "No playable video URL is available to download.",
       );
       return;
     }
 
-    await performDownload();
+    promptAndSaveVideo({
+      videoUrl: targetUrl,
+      title: title || "DirectMemoir_Scene",
+      onStartSaving: () => setIsSaving(true),
+      onFinishSaving: () => setIsSaving(false),
+      onSuccess: () => {
+        setSavedSuccess(true);
+        setTimeout(() => setSavedSuccess(false), 3000);
+      },
+    });
   };
 
   return (
@@ -246,10 +234,28 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             bounces={false}
           >
             <View style={previewStyles.modalHeader}>
-              <View style={[previewStyles.badgePill, hasPlaylist && { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-                <Play size={12} color={hasPlaylist ? '#10B981' : '#8B5CF6'} fill={hasPlaylist ? '#10B981' : '#8B5CF6'} />
-                <Text style={[previewStyles.badgeText, hasPlaylist && { color: '#10B981' }]}>
-                  {hasPlaylist ? `MASTER CUT • PLAYING SCENE ${currentPlaylistIdx + 1}/${playlist.length}` : '10-SECOND SCENE CUT'}
+              <View
+                style={[
+                  previewStyles.badgePill,
+                  hasPlaylist && {
+                    backgroundColor: "rgba(16, 185, 129, 0.15)",
+                  },
+                ]}
+              >
+                <Play
+                  size={12}
+                  color={hasPlaylist ? "#10B981" : "#8B5CF6"}
+                  fill={hasPlaylist ? "#10B981" : "#8B5CF6"}
+                />
+                <Text
+                  style={[
+                    previewStyles.badgeText,
+                    hasPlaylist && { color: "#10B981" },
+                  ]}
+                >
+                  {hasPlaylist
+                    ? `MASTER CUT • PLAYING SCENE ${currentPlaylistIdx + 1}/${playlist.length}`
+                    : "10-SECOND SCENE CUT"}
                 </Text>
               </View>
 
@@ -257,7 +263,10 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 {/* Download Button */}
                 <TouchableOpacity
                   onPress={handleDownloadVideo}
-                  style={[previewStyles.downloadBtn, savedSuccess && previewStyles.downloadBtnSuccess]}
+                  style={[
+                    previewStyles.downloadBtn,
+                    savedSuccess && previewStyles.downloadBtnSuccess,
+                  ]}
                   activeOpacity={0.8}
                   disabled={isSaving}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -269,8 +278,13 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                   ) : (
                     <Download size={15} color="#FFF" />
                   )}
-                  <Text style={[previewStyles.downloadBtnText, savedSuccess && { color: '#10B981' }]}>
-                    {isSaving ? 'Saving...' : savedSuccess ? 'Saved' : 'Save'}
+                  <Text
+                    style={[
+                      previewStyles.downloadBtnText,
+                      savedSuccess && { color: "#10B981" },
+                    ]}
+                  >
+                    {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
                   </Text>
                 </TouchableOpacity>
 
@@ -296,6 +310,26 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               />
               {/* Watermark Overlay for free/unpaid preview renders */}
               <WatermarkOverlay watermarked={watermarked} />
+            </View>
+
+            {/* Watermark Option Info Banner */}
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(255, 255, 255, 0.04)',
+              borderRadius: 10,
+              paddingVertical: 8,
+              paddingHorizontal: 12,
+              marginTop: 10,
+              borderWidth: 1,
+              borderColor: 'rgba(255, 255, 255, 0.08)',
+              gap: 6,
+            }}>
+              <ShieldCheck size={14} color="#10B981" />
+              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
+                Save: <Text style={{ color: '#FFF', fontWeight: '600' }}>Free</Text> (Watermarked) or <Text style={{ color: '#F59E0B', fontWeight: '600' }}>1 Credit</Text> (Clean)
+              </Text>
             </View>
 
             {/* Interactive Scene Navigation Strip for Multi-Scene Master Cut */}
@@ -335,7 +369,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               <View style={previewStyles.promptSection}>
                 <View style={previewStyles.promptHeaderRow}>
                   <FileText size={13} color="#F59E0B" />
-                  <Text style={previewStyles.promptHeaderTitle}>SCENE PROMPT / SCREENPLAY</Text>
+                  <Text style={previewStyles.promptHeaderTitle}>
+                    SCENE PROMPT / SCREENPLAY
+                  </Text>
                 </View>
                 <Text style={previewStyles.promptText} selectable={true}>
                   {prompt?.trim()}
@@ -352,15 +388,15 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 const previewStyles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0, 0, 0, 0.85)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 16,
   },
   modalCard: {
-    width: '100%',
+    width: "100%",
     maxWidth: 420,
-    maxHeight: '92%',
+    maxHeight: "92%",
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.xl,
     padding: 16,
@@ -371,16 +407,16 @@ const previewStyles = StyleSheet.create({
     paddingBottom: 4,
   },
   modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 8,
   },
   badgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 4,
@@ -388,72 +424,72 @@ const previewStyles = StyleSheet.create({
   badgeText: {
     color: THEME.colors.primaryLight,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.5,
   },
   headerRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   downloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 5,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: "rgba(16, 185, 129, 0.2)",
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
+    borderColor: "rgba(16, 185, 129, 0.4)",
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 6,
   },
   downloadBtnSuccess: {
-    backgroundColor: 'rgba(16, 185, 129, 0.35)',
-    borderColor: '#10B981',
+    backgroundColor: "rgba(16, 185, 129, 0.35)",
+    borderColor: "#10B981",
   },
   downloadBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   closeBtn: {
     padding: 4,
   },
   modalTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 8,
   },
   videoContainer: {
-    width: '100%',
+    width: "100%",
     height: 220,
     borderRadius: THEME.radius.md,
-    overflow: 'hidden',
-    backgroundColor: '#000',
+    overflow: "hidden",
+    backgroundColor: "#000",
     marginBottom: 12,
   },
   video: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   promptSection: {
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
     borderRadius: THEME.radius.md,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: "rgba(255, 255, 255, 0.08)",
     padding: 12,
   },
   promptHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     marginBottom: 8,
   },
   promptHeaderTitle: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.6,
   },
   promptText: {
@@ -462,9 +498,9 @@ const previewStyles = StyleSheet.create({
     lineHeight: 18.5,
   },
   playlistBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 6,
     marginBottom: 12,
   },
@@ -473,23 +509,22 @@ const previewStyles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 4,
     borderRadius: THEME.radius.sm,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    alignItems: "center",
   },
   playlistSceneBtnActive: {
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
-    borderColor: '#10B981',
+    backgroundColor: "rgba(16, 185, 129, 0.2)",
+    borderColor: "#10B981",
   },
   playlistSceneBtnText: {
-    color: '#9CA3AF',
+    color: "#9CA3AF",
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   playlistSceneBtnTextActive: {
-    color: '#10B981',
-    fontWeight: '800',
+    color: "#10B981",
+    fontWeight: "800",
   },
 });
-

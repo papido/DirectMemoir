@@ -1,8 +1,13 @@
 // Zustand Paywall Store: RevenueCat Credit Packs & Checkout Modal
-import { create } from 'zustand';
-import { CREDIT_PACKAGES, purchaseCreditPackage, restorePurchases } from '../services/revenuecat';
-import { useAuthStore } from './authStore';
-import { CreditPackage } from '../types';
+import { create } from "zustand";
+import {
+  CREDIT_PACKAGES,
+  purchaseCreditPackage,
+  restorePurchases,
+} from "../services/revenuecat";
+import { useAuthStore } from "./authStore";
+import { supabase } from "../services/supabase";
+import { CreditPackage } from "../types";
 
 interface PaywallState {
   isOpen: boolean;
@@ -37,8 +42,27 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
       set({ isPurchasing: true, error: null, successMessage: null });
       const result = await purchaseCreditPackage(pkg);
 
-      if (result.success) {
-        // Refresh authenticated profile from Supabase
+      if (result.success && result.credits > 0) {
+        // 1. Immediately update credits locally so UI updates instantly
+        useAuthStore.getState().updateCreditsLocally(result.credits);
+
+        // 2. Persist to Supabase profiles atomically via RPC if signed in
+        const currentUser = useAuthStore.getState().user;
+        if (currentUser?.id && !currentUser.id.startsWith("guest_")) {
+          try {
+            await supabase.rpc("grant_purchased_credits", {
+              p_rc_customer_id: currentUser.id,
+              p_credits: result.credits,
+            });
+          } catch (rpcErr) {
+            console.warn(
+              "[PaywallStore] Direct credit grant sync warning:",
+              rpcErr,
+            );
+          }
+        }
+
+        // 3. Refresh authenticated profile from Supabase
         await useAuthStore.getState().refreshProfile();
 
         set({
@@ -56,7 +80,7 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
         return false;
       }
     } catch (err: any) {
-      set({ error: err.message || 'Purchase failed', isPurchasing: false });
+      set({ error: err.message || "Purchase failed", isPurchasing: false });
       return false;
     }
   },
@@ -68,11 +92,13 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
       await useAuthStore.getState().refreshProfile();
       set({
         isPurchasing: false,
-        successMessage: result.success ? 'Purchases restored successfully!' : 'No purchases to restore',
+        successMessage: result.success
+          ? "Purchases restored successfully!"
+          : "No purchases to restore",
       });
       return result.success;
     } catch (err: any) {
-      set({ error: err.message || 'Failed to restore', isPurchasing: false });
+      set({ error: err.message || "Failed to restore", isPurchasing: false });
       return false;
     }
   },

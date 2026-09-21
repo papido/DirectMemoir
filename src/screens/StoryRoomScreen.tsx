@@ -1,5 +1,5 @@
 // StoryRoomScreen: Collaborative Turn-Based Scene Writing Studio with Character Continuity & Swapping
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import {
   Alert,
   Modal,
   Keyboard,
-} from 'react-native';
+} from "react-native";
 import {
   ArrowLeft,
   Send,
@@ -42,77 +42,114 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
-} from 'lucide-react-native';
-import * as ImagePicker from 'expo-image-picker';
+} from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
 import {
   useAudioRecorder,
   createAudioPlayer,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
-} from 'expo-audio';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { CreditBadge } from '../components/CreditBadge';
-import { useAuthStore } from '../stores/authStore';
-import { useRoomStore } from '../stores/roomStore';
-import { usePaywallStore } from '../stores/paywallStore';
-import { supabase, uploadReferenceImage, uploadVoiceAudio, transcribeVoiceAudio } from '../services/supabase';
-import { extractLastFrameFromVideo, isFrameScreenshot } from '../services/videoFrame';
-import { StoryRoom, StoryTurn, ProjectType } from '../types';
-import { THEME } from '../constants/theme';
-import { ScenePreviewModal } from '../components/ScenePreviewModal';
-import { checkPromptObscenityLocal } from '../services/contentModeration';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+} from "expo-audio";
+import { useVideoPlayer, VideoView } from "expo-video";
+import { CreditBadge } from "../components/CreditBadge";
+import { useAuthStore } from "../stores/authStore";
+import { useRoomStore } from "../stores/roomStore";
+import { usePaywallStore } from "../stores/paywallStore";
+import {
+  supabase,
+  uploadReferenceImage,
+  uploadVoiceAudio,
+  transcribeVoiceAudio,
+} from "../services/supabase";
+import {
+  extractLastFrameFromVideo,
+  isFrameScreenshot,
+} from "../services/videoFrame";
+import { StoryRoom, StoryTurn, ProjectType } from "../types";
+import { THEME } from "../constants/theme";
+import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { checkPromptObscenityLocal } from "../services/contentModeration";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Rotating cinematic themes for 1-person solo showcase in Friends Highlights
 export const FRIENDS_HIGHLIGHT_THEMES = [
   {
-    name: 'Coastal Promenade (Golden Hour)',
-    subject: (name: string) => `${name} walking along a sun-drenched coastal promenade with palm trees and ocean horizon.`,
-    camera: "Cinematic smooth tracking shot moving backwards, golden hour backlight, 35mm lens, warm lens flare.",
-    action: (name: string) => `${name} walks briskly forward with confidence, adjusts sunglasses, turns to flash a radiant smile at the camera.`,
-    dialogue: (name: string) => `${name} says: "Best summer yet, let's make it count!"`,
-    sound: "Gentle ocean breeze, distant seagulls, warm acoustic guitar melody.",
+    name: "Coastal Promenade (Golden Hour)",
+    subject: (name: string) =>
+      `${name} walking along a sun-drenched coastal promenade with palm trees and ocean horizon.`,
+    camera:
+      "Cinematic smooth tracking shot moving backwards, golden hour backlight, 35mm lens, warm lens flare.",
+    action: (name: string) =>
+      `${name} walks briskly forward with confidence, adjusts sunglasses, turns to flash a radiant smile at the camera.`,
+    dialogue: (name: string) =>
+      `${name} says: "Best summer yet, let's make it count!"`,
+    sound:
+      "Gentle ocean breeze, distant seagulls, warm acoustic guitar melody.",
   },
   {
-    name: 'Urban Rooftop (Twilight)',
-    subject: (name: string) => `${name} standing on a scenic urban rooftop overlooking a glowing cityscape at twilight.`,
-    camera: "Dynamic 360-degree orbiting camera movement around the character, city lights bokeh in background.",
-    action: (name: string) => `${name} leans casually against the rooftop railing, sipping a chilled drink, laughing and enjoying the breathtaking view.`,
-    dialogue: (name: string) => `${name} cheers: "To good times and great memories!"`,
-    sound: "Lively city ambience, ambient party laughter, uplifting synthwave melody.",
+    name: "Urban Rooftop (Twilight)",
+    subject: (name: string) =>
+      `${name} standing on a scenic urban rooftop overlooking a glowing cityscape at twilight.`,
+    camera:
+      "Dynamic 360-degree orbiting camera movement around the character, city lights bokeh in background.",
+    action: (name: string) =>
+      `${name} leans casually against the rooftop railing, sipping a chilled drink, laughing and enjoying the breathtaking view.`,
+    dialogue: (name: string) =>
+      `${name} cheers: "To good times and great memories!"`,
+    sound:
+      "Lively city ambience, ambient party laughter, uplifting synthwave melody.",
   },
   {
-    name: 'Beach Bonfire (Night)',
-    subject: (name: string) => `${name} sitting beside a warm cozy evening bonfire on the beach.`,
-    camera: "Intimate close medium shot, soft flickering firelight dancing across face and surroundings.",
-    action: (name: string) => `${name} plays acoustic guitar, looks up joyfully toward friends off-camera, singing along to the rhythm.`,
+    name: "Beach Bonfire (Night)",
+    subject: (name: string) =>
+      `${name} sitting beside a warm cozy evening bonfire on the beach.`,
+    camera:
+      "Intimate close medium shot, soft flickering firelight dancing across face and surroundings.",
+    action: (name: string) =>
+      `${name} plays acoustic guitar, looks up joyfully toward friends off-camera, singing along to the rhythm.`,
     dialogue: (name: string) => `${name} says: "Here is to never growing up."`,
-    sound: "Crackling campfire embers, gentle beach waves, resonant acoustic guitar strum.",
+    sound:
+      "Crackling campfire embers, gentle beach waves, resonant acoustic guitar strum.",
   },
   {
-    name: 'Retro Neon Arcade (Vibrant)',
-    subject: (name: string) => `${name} having fun inside a vibrant retro neon arcade illuminated by colorful glowing lights.`,
-    camera: "Dynamic low-angle slow push-in, rich magenta and cyan neon lighting reflections, 50mm lens.",
-    action: (name: string) => `${name} triumphs at an arcade cabinet, punches the air in excitement, and grabs a retro milkshake with a grin.`,
-    dialogue: (name: string) => `${name} laughs: "New high score, beat that if you can!"`,
-    sound: "Retro 8-bit arcade chimes, mechanical coin drops, energetic synthpop groove.",
+    name: "Retro Neon Arcade (Vibrant)",
+    subject: (name: string) =>
+      `${name} having fun inside a vibrant retro neon arcade illuminated by colorful glowing lights.`,
+    camera:
+      "Dynamic low-angle slow push-in, rich magenta and cyan neon lighting reflections, 50mm lens.",
+    action: (name: string) =>
+      `${name} triumphs at an arcade cabinet, punches the air in excitement, and grabs a retro milkshake with a grin.`,
+    dialogue: (name: string) =>
+      `${name} laughs: "New high score, beat that if you can!"`,
+    sound:
+      "Retro 8-bit arcade chimes, mechanical coin drops, energetic synthpop groove.",
   },
   {
-    name: 'Mountain Road Overlook (Sunset)',
-    subject: (name: string) => `${name} standing at a scenic mountain overlook beside a classic convertible at golden sunset.`,
-    camera: "Sweeping cinematic drone pull-out revealing dramatic mountain peaks and glowing horizon.",
-    action: (name: string) => `${name} leans against the car hood, wind blowing through hair, looking out over the valley with pure joy.`,
-    dialogue: (name: string) => `${name} shouts: "Nothing beats the open road with this crew!"`,
-    sound: "Whooshing mountain breeze, rustling pines, uplifting indie-folk guitar melody.",
+    name: "Mountain Road Overlook (Sunset)",
+    subject: (name: string) =>
+      `${name} standing at a scenic mountain overlook beside a classic convertible at golden sunset.`,
+    camera:
+      "Sweeping cinematic drone pull-out revealing dramatic mountain peaks and glowing horizon.",
+    action: (name: string) =>
+      `${name} leans against the car hood, wind blowing through hair, looking out over the valley with pure joy.`,
+    dialogue: (name: string) =>
+      `${name} shouts: "Nothing beats the open road with this crew!"`,
+    sound:
+      "Whooshing mountain breeze, rustling pines, uplifting indie-folk guitar melody.",
   },
   {
-    name: 'Music Festival (Electric)',
-    subject: (name: string) => `${name} immersed in an energetic outdoor music festival crowd under glowing stage lights.`,
-    camera: "Kinetic handheld camera weaving rhythmically with the crowd, beams of colorful stage lights.",
-    action: (name: string) => `${name} dances freely, jumps to the rhythm with glowsticks, cheering and smiling into the lens.`,
-    dialogue: (name: string) => `${name} cheers: "Turn the music up, tonight never ends!"`,
-    sound: "Pulsing bass beat, festival crowd cheering, sparkling electronic synth lead.",
+    name: "Music Festival (Electric)",
+    subject: (name: string) =>
+      `${name} immersed in an energetic outdoor music festival crowd under glowing stage lights.`,
+    camera:
+      "Kinetic handheld camera weaving rhythmically with the crowd, beams of colorful stage lights.",
+    action: (name: string) =>
+      `${name} dances freely, jumps to the rhythm with glowsticks, cheering and smiling into the lens.`,
+    dialogue: (name: string) =>
+      `${name} cheers: "Turn the music up, tonight never ends!"`,
+    sound:
+      "Pulsing bass beat, festival crowd cheering, sparkling electronic synth lead.",
   },
 ];
 
@@ -126,57 +163,59 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onBack,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } = useRoomStore();
+  const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } =
+    useRoomStore();
   const members = useRoomStore((s) => s.members);
-  const [sceneText, setSceneText] = useState('');
+  const [sceneText, setSceneText] = useState("");
   const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
-    room.project_type || 'micro_scene'
+    room.project_type || "micro_scene",
   );
   const [currentGenre, setCurrentGenre] = useState<string>(
-    room.genre || '80s Synthwave'
+    room.genre || "80s Synthwave",
   );
 
-  const isFriendsHighlights = (room.project_type || currentProjectType) === 'friends_highlights';
-  const initialTargetIndex = room.target_scene_index && room.target_scene_index >= 1
-    ? room.target_scene_index
-    : Math.max(1, turns.length + 1);
-  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(initialTargetIndex);
+  const isFriendsHighlights =
+    (room.project_type || currentProjectType) === "friends_highlights";
+  const initialTargetIndex =
+    room.target_scene_index && room.target_scene_index >= 1
+      ? room.target_scene_index
+      : Math.max(1, turns.length + 1);
+  const [activeSceneIndex, setActiveSceneIndex] =
+    useState<number>(initialTargetIndex);
 
-  const isInitialRetake = (room as any).is_retake ?? turns.some((t) => t.turn_index === initialTargetIndex && Boolean(t.clip_video_url || t.scene_text));
-  const isFriendsScene2PlusNew = isFriendsHighlights && initialTargetIndex > 1 && !isInitialRetake;
+  const isInitialRetake =
+    (room as any).is_retake ??
+    turns.some(
+      (t) =>
+        t.turn_index === initialTargetIndex &&
+        Boolean(t.clip_video_url || t.scene_text),
+    );
+  const isFriendsScene2PlusNew =
+    isFriendsHighlights && initialTargetIndex > 1 && !isInitialRetake;
 
   const isInitialPrimaryMovie = !room.movie_id || room.movie_id === room.id;
   const rawInitA = isFriendsScene2PlusNew
     ? null
-    : (room.character_a_url ||
-      (isInitialPrimaryMovie
-        ? (room.original_character_a_url ||
-          (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
-          (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null) ||
-          null)
-        : null));
+    : room.character_a_url && !isFrameScreenshot(room.character_a_url)
+      ? room.character_a_url
+      : null;
   const [charA, setCharA] = useState<string | null>(rawInitA);
   const [charB, setCharB] = useState<string | null>(
-    isFriendsScene2PlusNew
-      ? null
-      : (room.character_b_url ||
-        (isInitialPrimaryMovie
-          ? ((room.character_b_url && room.character_b_url.trim()) ||
-            (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-            null)
-          : null))
+    isFriendsScene2PlusNew ? null : room.character_b_url || null,
   );
   const [descA, setDescA] = useState<string>(
-    isFriendsScene2PlusNew ? '' : (room.character_a_desc || (isInitialPrimaryMovie ? (room.character_a_desc || '') : ''))
+    isFriendsScene2PlusNew ? "" : room.character_a_desc || "",
   );
   const [descB, setDescB] = useState<string>(
-    isFriendsScene2PlusNew ? '' : (room.character_b_desc || (isInitialPrimaryMovie ? (room.character_b_desc || '') : ''))
+    isFriendsScene2PlusNew ? "" : room.character_b_desc || "",
   );
-  const [tempDescText, setTempDescText] = useState<string>('');
+  const [tempDescText, setTempDescText] = useState<string>("");
   const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
   const [isSavingChar, setIsSavingChar] = useState(false);
   const [isSwappingChar, setIsSwappingChar] = useState(false);
-  const [activeSlotForModal, setActiveSlotForModal] = useState<'A' | 'B' | null>(null);
+  const [activeSlotForModal, setActiveSlotForModal] = useState<
+    "A" | "B" | null
+  >(null);
   const [charModalVisible, setCharModalVisible] = useState(false);
 
   const activeMovieId = room.movie_id || room.id;
@@ -192,19 +231,25 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
     const loadMovieSpecificChars = async () => {
       let loadedFromStorage = false;
-      const targetSceneIdx = (room.target_scene_index && room.target_scene_index >= 1)
-        ? room.target_scene_index
-        : initialTargetIndex;
+      const targetSceneIdx =
+        room.target_scene_index && room.target_scene_index >= 1
+          ? room.target_scene_index
+          : initialTargetIndex;
       const currentStoreTurns = useRoomStore.getState().turns;
-      const existingTurn = currentStoreTurns.find((t) => t.turn_index === targetSceneIdx);
-      const isTargetRetake = (room as any).is_retake ?? Boolean(existingTurn?.clip_video_url || existingTurn?.scene_text);
-      const isTargetFriendsScene2PlusNew = isFriendsHighlights && targetSceneIdx > 1 && !isTargetRetake;
+      const existingTurn = currentStoreTurns.find(
+        (t) => t.turn_index === targetSceneIdx,
+      );
+      const isTargetRetake =
+        (room as any).is_retake ??
+        Boolean(existingTurn?.clip_video_url || existingTurn?.scene_text);
+      const isTargetFriendsScene2PlusNew =
+        isFriendsHighlights && targetSceneIdx > 1 && !isTargetRetake;
 
       if (isTargetFriendsScene2PlusNew) {
         setCharA(null);
         setCharB(null);
-        setDescA('');
-        setDescB('');
+        setDescA("");
+        setDescB("");
       } else if (isFriendsHighlights && isTargetRetake) {
         // For Retake in Friends Highlights: retrieve the past picture for this scene!
         try {
@@ -223,15 +268,25 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         } catch (_e) {}
 
         if (!loadedFromStorage && isMounted) {
-          const pastTurnPic = existingTurn?.reference_image_urls?.[0] || (existingTurn as any)?.character_a_url;
+          const pastTurnPic =
+            existingTurn?.reference_image_urls?.[0] ||
+            (existingTurn as any)?.character_a_url;
           if (pastTurnPic) {
             setCharA(pastTurnPic || null);
             loadedFromStorage = true;
           } else if (room.character_a_url) {
             setCharA(room.character_a_url || null);
             loadedFromStorage = true;
-          } else if (targetSceneIdx === 1 && (room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null))) {
-            setCharA(room.original_character_a_url || room.character_a_url || null);
+          } else if (
+            targetSceneIdx === 1 &&
+            (room.original_character_a_url ||
+              (!isFrameScreenshot(room.character_a_url)
+                ? room.character_a_url
+                : null))
+          ) {
+            setCharA(
+              room.original_character_a_url || room.character_a_url || null,
+            );
             loadedFromStorage = true;
           }
           if (room.character_a_desc) {
@@ -244,13 +299,19 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           const stored = await AsyncStorage.getItem(movieCharKey);
           if (stored && isMounted) {
             const parsed = JSON.parse(stored);
-            const resolvedA = parsed.original_character_a_url ||
-              (!isFrameScreenshot(parsed.character_a_url) ? parsed.character_a_url : null);
+            const resolvedA =
+              parsed.original_character_a_url ||
+              (!isFrameScreenshot(parsed.character_a_url)
+                ? parsed.character_a_url
+                : null);
             if (resolvedA) {
               setCharA(resolvedA);
               loadedFromStorage = true;
             }
-            if (parsed.character_b_url !== undefined && parsed.character_b_url !== null) {
+            if (
+              parsed.character_b_url !== undefined &&
+              parsed.character_b_url !== null
+            ) {
               setCharB(parsed.character_b_url);
               loadedFromStorage = true;
             }
@@ -262,14 +323,16 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
             }
           }
         } catch (e) {
-          console.warn('Failed to load movie chars from async storage:', e);
+          console.warn("Failed to load movie chars from async storage:", e);
         }
       }
 
       try {
         // Ensure activeRoom has movie_id set properly
         useRoomStore.setState((s) => ({
-          activeRoom: s.activeRoom ? { ...s.activeRoom, movie_id: activeMovieId } : s.activeRoom,
+          activeRoom: s.activeRoom
+            ? { ...s.activeRoom, movie_id: activeMovieId }
+            : s.activeRoom,
         }));
 
         const currentStoreTurns = useRoomStore.getState().turns;
@@ -283,18 +346,29 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           if (targetMovie) {
             if (!loadedFromStorage && !isTargetFriendsScene2PlusNew) {
               const targetA = isFriendsHighlights
-                ? (isTargetRetake ? (existingTurn?.reference_image_urls?.[0] || (existingTurn as any)?.character_a_url) : null)
-                : (targetMovie.original_character_a_url || (!isFrameScreenshot(targetMovie.character_a_url) ? targetMovie.character_a_url : null));
+                ? isTargetRetake
+                  ? existingTurn?.reference_image_urls?.[0] ||
+                    (existingTurn as any)?.character_a_url
+                  : null
+                : targetMovie.original_character_a_url ||
+                  (!isFrameScreenshot(targetMovie.character_a_url)
+                    ? targetMovie.character_a_url
+                    : null);
               if (targetA) setCharA(targetA);
-              if (targetMovie.character_b_url && !isFriendsHighlights) setCharB(targetMovie.character_b_url);
-              if (targetMovie.character_a_desc && !isFriendsHighlights) setDescA(targetMovie.character_a_desc);
-              if (targetMovie.character_b_desc && !isFriendsHighlights) setDescB(targetMovie.character_b_desc);
+              if (targetMovie.character_b_url && !isFriendsHighlights)
+                setCharB(targetMovie.character_b_url);
+              if (targetMovie.character_a_desc && !isFriendsHighlights)
+                setDescA(targetMovie.character_a_desc);
+              if (targetMovie.character_b_desc && !isFriendsHighlights)
+                setDescB(targetMovie.character_b_desc);
               if (targetA || targetMovie.character_b_url) {
                 loadedFromStorage = true;
               }
             }
 
-            const movieTurns = Array.isArray(targetMovie.turns) ? targetMovie.turns : [];
+            const movieTurns = Array.isArray(targetMovie.turns)
+              ? targetMovie.turns
+              : [];
             const turnMap = new Map<number, StoryTurn>();
             // Add turns from targetMovie
             for (const mt of movieTurns) {
@@ -303,7 +377,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               }
             }
             // Merge with currentStoreTurns ONLY if store turns belong to THIS activeMovieId
-            const isStoreMatchingThisMovie = useRoomStore.getState().activeRoom?.movie_id === activeMovieId;
+            const isStoreMatchingThisMovie =
+              useRoomStore.getState().activeRoom?.movie_id === activeMovieId;
             if (isStoreMatchingThisMovie) {
               for (const st of currentStoreTurns) {
                 if (st && st.turn_index) {
@@ -311,8 +386,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
                   turnMap.set(st.turn_index, {
                     ...(existing || {}),
                     ...st,
-                    clip_video_url: st.clip_video_url || existing?.clip_video_url || null,
-                    last_frame_url: st.last_frame_url || existing?.last_frame_url || null,
+                    clip_video_url:
+                      st.clip_video_url || existing?.clip_video_url || null,
+                    last_frame_url:
+                      st.last_frame_url || existing?.last_frame_url || null,
                   });
                 }
               }
@@ -322,35 +399,36 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               if (mt && mt.turn_index && mt.last_frame_url) {
                 const current = turnMap.get(mt.turn_index);
                 if (current && !current.last_frame_url) {
-                  turnMap.set(mt.turn_index, { ...current, last_frame_url: mt.last_frame_url });
+                  turnMap.set(mt.turn_index, {
+                    ...current,
+                    last_frame_url: mt.last_frame_url,
+                  });
                 }
               }
             }
-            const merged = Array.from(turnMap.values()).sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+            const merged = Array.from(turnMap.values()).sort(
+              (a, b) => (a.turn_index || 0) - (b.turn_index || 0),
+            );
             useRoomStore.setState({ turns: merged });
           }
         }
       } catch (movieErr) {
-        console.warn('Failed to load movie turns:', movieErr);
+        console.warn("Failed to load movie turns:", movieErr);
       }
 
       if (isMounted && !loadedFromStorage && !isTargetFriendsScene2PlusNew) {
         const isPrimaryRoomMovie = activeMovieId === room.id;
-        const rawA = room.character_a_url || (isPrimaryRoomMovie
-          ? (room.original_character_a_url ||
-            (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) ||
-            (!isFrameScreenshot(room.reference_images?.[0]) ? room.reference_images?.[0] : null))
-          : null);
-        const validA = (rawA && rawA.trim()) || null;
-        const validB = room.character_b_url || (isPrimaryRoomMovie
-          ? ((room.character_b_url && room.character_b_url.trim()) ||
-            (room.reference_images && room.reference_images[1] && room.reference_images[1].trim()) ||
-            null)
-          : null);
+        const rawA = isPrimaryRoomMovie
+          ? room.character_a_url || room.original_character_a_url || null
+          : room.character_a_url || null;
+        const validA =
+          (!isFrameScreenshot(rawA) && rawA && rawA.trim()) || null;
+        const validB =
+          (room.character_b_url && room.character_b_url.trim()) || null;
         setCharA(validA);
         setCharB(validB);
-        setDescA(room.character_a_desc || (isPrimaryRoomMovie && room.character_a_desc ? room.character_a_desc : ''));
-        setDescB(room.character_b_desc || (isPrimaryRoomMovie && room.character_b_desc ? room.character_b_desc : ''));
+        setDescA(room.character_a_desc || "");
+        setDescB(room.character_b_desc || "");
       }
     };
 
@@ -358,22 +436,31 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [room.id, activeMovieId, room.character_a_url, room.character_b_url, room.character_a_desc, room.character_b_desc, room.reference_images, room.original_character_a_url]);
+  }, [
+    room.id,
+    activeMovieId,
+    room.character_a_url,
+    room.character_b_url,
+    room.character_a_desc,
+    room.character_b_desc,
+    room.reference_images,
+    room.original_character_a_url,
+  ]);
 
   // Shot 1 Directed Inputs (00:00 - 00:05)
-  const [shot1Subject, setShot1Subject] = useState('');
-  const [shot1Camera, setShot1Camera] = useState('');
-  const [shot1Action, setShot1Action] = useState('');
-  const [shot1Dialogue, setShot1Dialogue] = useState('');
-  const [shot1Sound, setShot1Sound] = useState('');
+  const [shot1Subject, setShot1Subject] = useState("");
+  const [shot1Camera, setShot1Camera] = useState("");
+  const [shot1Action, setShot1Action] = useState("");
+  const [shot1Dialogue, setShot1Dialogue] = useState("");
+  const [shot1Sound, setShot1Sound] = useState("");
   const [shot1AudioUrl, setShot1AudioUrl] = useState<string | null>(null);
 
   // Shot 2 Directed Inputs (00:05 - 00:10)
-  const [shot2Subject, setShot2Subject] = useState('');
-  const [shot2Camera, setShot2Camera] = useState('');
-  const [shot2Action, setShot2Action] = useState('');
-  const [shot2Dialogue, setShot2Dialogue] = useState('');
-  const [shot2Sound, setShot2Sound] = useState('');
+  const [shot2Subject, setShot2Subject] = useState("");
+  const [shot2Camera, setShot2Camera] = useState("");
+  const [shot2Action, setShot2Action] = useState("");
+  const [shot2Dialogue, setShot2Dialogue] = useState("");
+  const [shot2Sound, setShot2Sound] = useState("");
   const [shot2AudioUrl, setShot2AudioUrl] = useState<string | null>(null);
 
   // Voice recording state
@@ -385,31 +472,42 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewShot1Url, setPreviewShot1Url] = useState<string | null>(null);
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
-  const [previewSceneTitle, setPreviewSceneTitle] = useState<string>('');
+  const [previewSceneTitle, setPreviewSceneTitle] = useState<string>("");
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
-  const maxTurns = isFriendsHighlights ? Math.max(1, members.length, activeSceneIndex, turns.length) : 3;
+  const maxTurns = isFriendsHighlights
+    ? Math.max(1, members.length, activeSceneIndex, turns.length)
+    : 3;
 
   React.useEffect(() => {
     if (room.target_scene_index && room.target_scene_index >= 1) {
       setActiveSceneIndex(room.target_scene_index);
-      const isTurnRetake = (room as any).is_retake ?? turns.some((t) => t.turn_index === room.target_scene_index && Boolean(t.clip_video_url || t.scene_text));
+      const isTurnRetake =
+        (room as any).is_retake ??
+        turns.some(
+          (t) =>
+            t.turn_index === room.target_scene_index &&
+            Boolean(t.clip_video_url || t.scene_text),
+        );
       if (isFriendsHighlights && room.target_scene_index > 1 && !isTurnRetake) {
         setCharA(null);
         setCharB(null);
-        setDescA('');
-        setDescB('');
+        setDescA("");
+        setDescB("");
         setTempPhotoUri(null);
-        setTempDescText('');
+        setTempDescText("");
       }
     }
   }, [room.target_scene_index, isFriendsHighlights, turns]);
 
   const currentTurnIndex = activeSceneIndex;
-  const isMyTurn = !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
+  const isMyTurn =
+    !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
   const activeFriendsTheme = isFriendsHighlights
-    ? FRIENDS_HIGHLIGHT_THEMES[Math.max(0, (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length)]
+    ? FRIENDS_HIGHLIGHT_THEMES[
+        Math.max(0, (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length)
+      ]
     : null;
 
   // Autofill placeholder hints:
@@ -419,7 +517,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     if (isFriendsHighlights) {
       // 1-Person Solo Highlight Reel: modulo rotation guarantees unique cinematic theme for any crew size
       const actorName = currentUser?.username || `Friend ${currentTurnIndex}`;
-      const themeIndex = Math.max(0, (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length);
+      const themeIndex = Math.max(
+        0,
+        (currentTurnIndex - 1) % FRIENDS_HIGHLIGHT_THEMES.length,
+      );
       const theme = FRIENDS_HIGHLIGHT_THEMES[themeIndex];
 
       setShot1Subject(theme.subject(actorName));
@@ -430,75 +531,134 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     } else {
       // 30s Micro-Scene: 2-Person Standoff (Leo & Mia)
       if (currentTurnIndex === 1) {
-        setShot1Subject("Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.");
-        setShot1Camera("Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.");
-        setShot1Action("Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.");
+        setShot1Subject(
+          "Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.",
+        );
+        setShot1Camera(
+          "Dramatic slow push-in alternating between tense extreme close-ups of their widened eyes and a glorious golden close-up of the doughnut.",
+        );
+        setShot1Action(
+          "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense competitive determination.",
+        );
         setShot1Dialogue('Leo whispers: "There can only be one."');
-        setShot1Sound("Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.");
+        setShot1Sound(
+          "Western standoff whistling whistle, ticking clock, subtle dramatic tension drone.",
+        );
       } else if (currentTurnIndex === 2) {
-        setShot1Subject("Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.");
-        setShot1Camera("Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.");
-        setShot1Action("Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.");
+        setShot1Subject(
+          "Leo and Mia start sprinting towards the counter where the single donut is, across the sleek modern office breakroom.",
+        );
+        setShot1Camera(
+          "Dynamic low-angle tracking shot panning fast with rapid cuts showing sneakers squeaking and chairs being dodged in slow motion.",
+        );
+        setShot1Action(
+          "Both run towards the open pink pastry box,with a single donut in it, dodging the table and chairs. They reach the box at the same time, both lunging for it.",
+        );
         setShot1Dialogue('Mia smirks: "Not on my watch, Leo!" while running.');
-        setShot1Sound("Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.");
+        setShot1Sound(
+          "Fast energetic timpani drum roll, sliding squeak on polished floor, dramatic freeze impact whoosh.",
+        );
       } else {
-        setShot1Subject("Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.");
-        setShot1Camera("Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows, 35mm lens.");
-        setShot1Action("Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia.");
-        setShot1Dialogue('Mia laughs: "Truce. But coffee is on you next time."');
-        setShot1Sound("Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.");
+        setShot1Subject(
+          "Leo and Mia standing side-by-side at the kitchen counter with a small open pink pastry box with a single doughnut in it.",
+        );
+        setShot1Camera(
+          "Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows, 35mm lens.",
+        );
+        setShot1Action(
+          "Leo catches his breath, smiles, pulls out a clean butter knife to slice the doughnut cleanly in half, and hands half to Mia.",
+        );
+        setShot1Dialogue(
+          'Mia laughs: "Truce. But coffee is on you next time."',
+        );
+        setShot1Sound(
+          "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.",
+        );
       }
     }
   };
 
   // Visual Continuity: Chained last second frame from prior scene
   const prevSceneIndex = currentTurnIndex - 1;
-  const prevSceneTurn = currentTurnIndex > 1 ? turns.find((t) => t.turn_index === prevSceneIndex) : null;
-  const prevSceneVideoUrl = prevSceneTurn?.clip_video_url ||
-    (Array.isArray(room.block_video_urls) ? room.block_video_urls[prevSceneIndex - 1] : null) ||
+  const prevSceneTurn =
+    currentTurnIndex > 1
+      ? turns.find((t) => t.turn_index === prevSceneIndex)
+      : null;
+  const prevSceneVideoUrl =
+    prevSceneTurn?.clip_video_url ||
+    (Array.isArray(room.block_video_urls)
+      ? room.block_video_urls[prevSceneIndex - 1]
+      : null) ||
     null;
 
   // Per-scene cache map for chained frame screenshots keyed strictly by previous scene index: { [prevSceneIndex]: url }
-  const [cachedChainedFrames, setCachedChainedFrames] = useState<Record<number, string>>({});
+  const [cachedChainedFrames, setCachedChainedFrames] = useState<
+    Record<number, string>
+  >({});
 
   // Chained previous frame is STRICTLY null for Scene 1!
   // For Scene 2+, it strictly resolves from Scene (currentTurnIndex - 1)'s extracted frame
-  const chainedPrevFrame = currentTurnIndex > 1
-    ? (
-        cachedChainedFrames[prevSceneIndex] ||
-        (prevSceneTurn?.last_frame_url && isFrameScreenshot(prevSceneTurn.last_frame_url) ? prevSceneTurn.last_frame_url : null) ||
+  const chainedPrevFrame =
+    currentTurnIndex > 1
+      ? cachedChainedFrames[prevSceneIndex] ||
+        (prevSceneTurn?.last_frame_url &&
+        isFrameScreenshot(prevSceneTurn.last_frame_url)
+          ? prevSceneTurn.last_frame_url
+          : null) ||
         null
-      )
-    : null;
+      : null;
 
   const [isCapturingPrevFrame, setIsCapturingPrevFrame] = useState(false);
-  const [previewFrameModalVisible, setPreviewFrameModalVisible] = useState(false);
+  const [previewFrameModalVisible, setPreviewFrameModalVisible] =
+    useState(false);
 
   // Auto-extract last-second screenshot (~9.5s) from previous scene if not yet captured
   React.useEffect(() => {
-    if (currentTurnIndex > 1 && !chainedPrevFrame && prevSceneVideoUrl && !isCapturingPrevFrame) {
+    if (
+      currentTurnIndex > 1 &&
+      !chainedPrevFrame &&
+      prevSceneVideoUrl &&
+      !isCapturingPrevFrame
+    ) {
       let isCancelled = false;
       const captureFrame = async () => {
         setIsCapturingPrevFrame(true);
         try {
-          console.log(`📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex} from video:`, prevSceneVideoUrl);
-          const frameUrl = await extractLastFrameFromVideo(prevSceneVideoUrl, room.id, prevSceneIndex);
+          console.log(
+            `📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex} from video:`,
+            prevSceneVideoUrl,
+          );
+          const frameUrl = await extractLastFrameFromVideo(
+            prevSceneVideoUrl,
+            room.id,
+            prevSceneIndex,
+          );
           if (frameUrl && !isCancelled) {
-            console.log(`📸 [StoryRoomScreen] Captured last frame for Scene ${prevSceneIndex}:`, frameUrl);
-            setCachedChainedFrames((prev) => ({ ...prev, [prevSceneIndex]: frameUrl }));
-            useRoomStore.setState((state) => ({
-              turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
+            console.log(
+              `📸 [StoryRoomScreen] Captured last frame for Scene ${prevSceneIndex}:`,
+              frameUrl,
+            );
+            setCachedChainedFrames((prev) => ({
+              ...prev,
+              [prevSceneIndex]: frameUrl,
             }));
-            if (room.id && !room.id.startsWith('room_')) {
+            useRoomStore.setState((state) => ({
+              turns: state.turns.map((t) =>
+                t.turn_index === prevSceneIndex
+                  ? { ...t, last_frame_url: frameUrl }
+                  : t,
+              ),
+            }));
+            if (room.id && !room.id.startsWith("room_")) {
               await supabase
-                .from('story_turns')
+                .from("story_turns")
                 .update({ last_frame_url: frameUrl })
-                .eq('room_id', room.id)
-                .eq('turn_index', prevSceneIndex);
+                .eq("room_id", room.id)
+                .eq("turn_index", prevSceneIndex);
             }
           }
         } catch (err) {
-          console.warn('[StoryRoomScreen] Auto-capture frame error:', err);
+          console.warn("[StoryRoomScreen] Auto-capture frame error:", err);
         } finally {
           if (!isCancelled) setIsCapturingPrevFrame(false);
         }
@@ -508,33 +668,62 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         isCancelled = true;
       };
     }
-  }, [currentTurnIndex, chainedPrevFrame, prevSceneVideoUrl, room.id, prevSceneIndex]);
+  }, [
+    currentTurnIndex,
+    chainedPrevFrame,
+    prevSceneVideoUrl,
+    room.id,
+    prevSceneIndex,
+  ]);
 
   const handleRecapturePrevFrame = async () => {
     if (!prevSceneVideoUrl) {
-      Alert.alert('No Video', `Scene ${prevSceneIndex} video clip not available to capture.`);
+      Alert.alert(
+        "No Video",
+        `Scene ${prevSceneIndex} video clip not available to capture.`,
+      );
       return;
     }
     setIsCapturingPrevFrame(true);
     try {
-      console.log(`📸 [handleRecapturePrevFrame] Re-capturing last second frame for Scene ${prevSceneIndex} from video:`, prevSceneVideoUrl);
-      const frameUrl = await extractLastFrameFromVideo(prevSceneVideoUrl, room.id, prevSceneIndex);
+      console.log(
+        `📸 [handleRecapturePrevFrame] Re-capturing last second frame for Scene ${prevSceneIndex} from video:`,
+        prevSceneVideoUrl,
+      );
+      const frameUrl = await extractLastFrameFromVideo(
+        prevSceneVideoUrl,
+        room.id,
+        prevSceneIndex,
+      );
       if (frameUrl) {
-        setCachedChainedFrames((prev) => ({ ...prev, [prevSceneIndex]: frameUrl }));
-        useRoomStore.setState((state) => ({
-          turns: state.turns.map((t) => (t.turn_index === prevSceneIndex ? { ...t, last_frame_url: frameUrl } : t)),
+        setCachedChainedFrames((prev) => ({
+          ...prev,
+          [prevSceneIndex]: frameUrl,
         }));
-        if (room.id && !room.id.startsWith('room_')) {
+        useRoomStore.setState((state) => ({
+          turns: state.turns.map((t) =>
+            t.turn_index === prevSceneIndex
+              ? { ...t, last_frame_url: frameUrl }
+              : t,
+          ),
+        }));
+        if (room.id && !room.id.startsWith("room_")) {
           await supabase
-            .from('story_turns')
+            .from("story_turns")
             .update({ last_frame_url: frameUrl })
-            .eq('room_id', room.id)
-            .eq('turn_index', prevSceneIndex);
+            .eq("room_id", room.id)
+            .eq("turn_index", prevSceneIndex);
         }
-        Alert.alert('Frame Captured', `Screenshot of Scene ${prevSceneIndex}'s last second captured and set as reference photo!`);
+        Alert.alert(
+          "Frame Captured",
+          `Screenshot of Scene ${prevSceneIndex}'s last second captured and set as reference photo!`,
+        );
       }
     } catch (e: any) {
-      Alert.alert('Capture Failed', e?.message || 'Could not capture frame from video.');
+      Alert.alert(
+        "Capture Failed",
+        e?.message || "Could not capture frame from video.",
+      );
     } finally {
       setIsCapturingPrevFrame(false);
     }
@@ -547,10 +736,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     try {
       await updateRoom(room.id, {
         project_type: newType,
-        duration_mode: '30s',
+        duration_mode: "30s",
       });
     } catch (err) {
-      console.warn('Failed to update room project type:', err);
+      console.warn("Failed to update room project type:", err);
     }
   };
 
@@ -558,7 +747,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   React.useEffect(() => {
     return () => {
       try {
-        if (audioRecorder && typeof audioRecorder.stop === 'function') {
+        if (audioRecorder && typeof audioRecorder.stop === "function") {
           audioRecorder.stop().catch(() => {});
         }
       } catch (_e) {
@@ -567,13 +756,18 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     };
   }, []);
 
-  const [transcribingField, setTranscribingField] = useState<string | null>(null);
+  const [transcribingField, setTranscribingField] = useState<string | null>(
+    null,
+  );
 
   const startVoiceRecording = async (fieldKey: string) => {
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Microphone Access Needed', 'Please allow microphone access to record voice audio.');
+        Alert.alert(
+          "Microphone Access Needed",
+          "Please allow microphone access to record voice audio.",
+        );
         return;
       }
 
@@ -586,8 +780,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       audioRecorder.record();
       setRecordingField(fieldKey);
     } catch (err: any) {
-      console.warn('Voice recording start error:', err);
-      Alert.alert('Recording Error', err?.message || 'Failed to start voice recording.');
+      console.warn("Voice recording start error:", err);
+      Alert.alert(
+        "Recording Error",
+        err?.message || "Failed to start voice recording.",
+      );
     }
   };
 
@@ -600,64 +797,85 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       setRecordingField(null);
 
       if (localUri) {
-        const shotNum = fieldKey.startsWith('s1_') ? 1 : 2;
+        const shotNum = fieldKey.startsWith("s1_") ? 1 : 2;
         const uploadedUrl = await uploadVoiceAudio(room.id, localUri, shotNum);
 
         // Transcribe voice audio to text
-        const promptHint = fieldKey.includes('dialogue')
-          ? 'Character dialogue in a movie scene'
-          : fieldKey.includes('camera')
-          ? 'Cinematic camera shot direction'
-          : fieldKey.includes('action')
-          ? 'Character action and physical movement'
-          : fieldKey.includes('sound')
-          ? 'Foley sound effects and ambient audio'
-          : 'Scene direction prompt with subject, camera, action, dialogue, sound';
+        const promptHint = fieldKey.includes("dialogue")
+          ? "Character dialogue in a movie scene"
+          : fieldKey.includes("camera")
+            ? "Cinematic camera shot direction"
+            : fieldKey.includes("action")
+              ? "Character action and physical movement"
+              : fieldKey.includes("sound")
+                ? "Foley sound effects and ambient audio"
+                : "Scene direction prompt with subject, camera, action, dialogue, sound";
 
-        const transcribed = await transcribeVoiceAudio(uploadedUrl || localUri, promptHint);
-        const resultText = transcribed || 'Voice note recorded.';
+        const transcribed = await transcribeVoiceAudio(
+          uploadedUrl || localUri,
+          promptHint,
+        );
+        const resultText = transcribed || "Voice note recorded.";
 
         switch (fieldKey) {
-          case 's1_subject':
-            setShot1Subject(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s1_subject":
+            setShot1Subject((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's1_camera':
-            setShot1Camera(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s1_camera":
+            setShot1Camera((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's1_action':
-            setShot1Action(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s1_action":
+            setShot1Action((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's1_dialogue':
+          case "s1_dialogue":
             setShot1AudioUrl(uploadedUrl);
             setShot1Dialogue(resultText);
             break;
-          case 's1_sound':
-            setShot1Sound(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s1_sound":
+            setShot1Sound((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's2_subject':
-            setShot2Subject(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s2_subject":
+            setShot2Subject((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's2_camera':
-            setShot2Camera(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s2_camera":
+            setShot2Camera((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's2_action':
-            setShot2Action(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s2_action":
+            setShot2Action((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 's2_dialogue':
+          case "s2_dialogue":
             setShot2AudioUrl(uploadedUrl);
             setShot2Dialogue(resultText);
             break;
-          case 's2_sound':
-            setShot2Sound(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "s2_sound":
+            setShot2Sound((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
-          case 'mv_prompt':
-            setSceneText(prev => prev ? `${prev} ${resultText}` : resultText);
+          case "mv_prompt":
+            setSceneText((prev) =>
+              prev ? `${prev} ${resultText}` : resultText,
+            );
             break;
         }
       }
     } catch (err: any) {
-      console.warn('Voice recording stop error:', err);
-      Alert.alert('Audio Upload Error', 'Failed to save voice recording.');
+      console.warn("Voice recording stop error:", err);
+      Alert.alert("Audio Upload Error", "Failed to save voice recording.");
     } finally {
       setIsUploadingVoice(false);
       setTranscribingField(null);
@@ -666,7 +884,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const renderRecordButton = (fieldKey: string) => {
     const isThisFieldRecording = recordingField === fieldKey;
-    const isThisFieldTranscribing = transcribingField === fieldKey && isUploadingVoice;
+    const isThisFieldTranscribing =
+      transcribingField === fieldKey && isUploadingVoice;
 
     if (isThisFieldRecording || isThisFieldTranscribing) {
       return (
@@ -707,36 +926,43 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const removeVoice = (shotNum: 1 | 2) => {
     if (shotNum === 1) {
       setShot1AudioUrl(null);
-      setShot1Dialogue('');
+      setShot1Dialogue("");
     } else {
       setShot2AudioUrl(null);
-      setShot2Dialogue('');
+      setShot2Dialogue("");
     }
   };
 
   const expandCharacterShorthand = (text: string): string => {
     if (!text) return text;
     return text
-      .replace(/\b[Cc]1\b/g, 'Character 1')
-      .replace(/\b[Cc]2\b/g, 'Character 2');
+      .replace(/\b[Cc]1\b/g, "Character 1")
+      .replace(/\b[Cc]2\b/g, "Character 2");
   };
 
   const format10sPrompt = () => {
-    const sSubject = expandCharacterShorthand(shot1Subject.trim()) || 'Lead character in the scene.';
-    const sCamera = expandCharacterShorthand(shot1Camera.trim()) || 'Cinematic tracking shot, 35mm lens, atmospheric lighting.';
-    const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
+    const sSubject =
+      expandCharacterShorthand(shot1Subject.trim()) ||
+      "Lead character in the scene.";
+    const sCamera =
+      expandCharacterShorthand(shot1Camera.trim()) ||
+      "Cinematic tracking shot, 35mm lens, atmospheric lighting.";
+    const sAction =
+      expandCharacterShorthand(shot1Action.trim()) ||
+      "Engages naturally in the scene with expressive movement and presence.";
     const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
     const sSound = expandCharacterShorthand(shot1Sound.trim());
     const isFinalScene = currentTurnIndex >= maxTurns;
-    const finalEnding = (isFriendsHighlights || isFinalScene)
-      ? ''
-      : '\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.';
+    const finalEnding =
+      isFriendsHighlights || isFinalScene
+        ? ""
+        : "\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.";
 
     return `[10-Second Cinematic Scene Directing]
 Subject: ${sSubject}
 Camera: ${sCamera}
 Action: ${sAction}
-${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` : ''}${finalEnding}`.trim();
+${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` : ""}${finalEnding}`.trim();
   };
 
   const handleSubmit = async () => {
@@ -744,31 +970,37 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
     if (currentCredits < 1) {
       Alert.alert(
-        '🎬 1 Credit Needed',
-        'You need at least 1 credit to direct and render a 10-second scene.',
+        "🎬 1 Credit Needed",
+        "You need at least 1 credit to direct and render a 10-second scene.",
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: "Cancel", style: "cancel" },
           {
-            text: 'Get Credits',
-            style: 'default',
+            text: "Get Credits",
+            style: "default",
             onPress: () => usePaywallStore.getState().openPaywall(),
           },
-        ]
+        ],
       );
       return;
     }
 
     const isDirectedScene = true;
 
-    let finalPrompt = '';
+    let finalPrompt = "";
     let shotData: Partial<StoryTurn> | undefined = undefined;
 
     if (isDirectedScene) {
       finalPrompt = format10sPrompt();
 
-      const sSubject = expandCharacterShorthand(shot1Subject.trim()) || 'Lead character in the scene.';
-      const sCamera = expandCharacterShorthand(shot1Camera.trim()) || 'Cinematic tracking shot, 35mm lens, atmospheric lighting.';
-      const sAction = expandCharacterShorthand(shot1Action.trim()) || 'Engages naturally in the scene with expressive movement and presence.';
+      const sSubject =
+        expandCharacterShorthand(shot1Subject.trim()) ||
+        "Lead character in the scene.";
+      const sCamera =
+        expandCharacterShorthand(shot1Camera.trim()) ||
+        "Cinematic tracking shot, 35mm lens, atmospheric lighting.";
+      const sAction =
+        expandCharacterShorthand(shot1Action.trim()) ||
+        "Engages naturally in the scene with expressive movement and presence.";
       const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
       const sSound = expandCharacterShorthand(shot1Sound.trim());
 
@@ -784,40 +1016,59 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       if (!sceneText.trim()) return;
       let text = expandCharacterShorthand(sceneText.trim());
       const isFinalScene = currentTurnIndex >= maxTurns;
-      if (!isFriendsHighlights && !isFinalScene && !text.toLowerCase().includes('freeze in place') && !text.toLowerCase().includes('look straight into the camera') && !text.toLowerCase().includes('look directly at the camera')) {
+      if (
+        !isFriendsHighlights &&
+        !isFinalScene &&
+        !text.toLowerCase().includes("freeze in place") &&
+        !text.toLowerCase().includes("look straight into the camera") &&
+        !text.toLowerCase().includes("look directly at the camera")
+      ) {
         text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
       }
       finalPrompt = text;
     }
 
     // Layer 1 Filter (Obscenity & Profanity Filter)
-    const promptToCheck = [finalPrompt, descA, descB].filter(Boolean).join('\n');
+    const promptToCheck = [finalPrompt, descA, descB]
+      .filter(Boolean)
+      .join("\n");
     const localSafetyCheck = checkPromptObscenityLocal(promptToCheck);
     if (!localSafetyCheck.passed) {
       Alert.alert(
-        'Content Flagged (Layer 1: Obscenity Filter)',
-        localSafetyCheck.reason || 'Prohibited language or explicit words detected. Please revise your scene prompt before rendering.'
+        "Content Flagged (Layer 1: Obscenity Filter)",
+        localSafetyCheck.reason ||
+          "Prohibited language or explicit words detected. Please revise your scene prompt before rendering.",
       );
       return;
     }
 
     let finalCharA = charA;
-    if (finalCharA && (finalCharA.startsWith('file://') || finalCharA.startsWith('content://') || finalCharA.startsWith('ph://'))) {
+    if (
+      finalCharA &&
+      (finalCharA.startsWith("file://") ||
+        finalCharA.startsWith("content://") ||
+        finalCharA.startsWith("ph://"))
+    ) {
       try {
         finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
         setCharA(finalCharA);
       } catch (err) {
-        console.warn('Failed to upload lead character photo on submit:', err);
+        console.warn("Failed to upload lead character photo on submit:", err);
       }
     }
 
     let finalCharB = charB;
-    if (finalCharB && (finalCharB.startsWith('file://') || finalCharB.startsWith('content://') || finalCharB.startsWith('ph://'))) {
+    if (
+      finalCharB &&
+      (finalCharB.startsWith("file://") ||
+        finalCharB.startsWith("content://") ||
+        finalCharB.startsWith("ph://"))
+    ) {
       try {
         finalCharB = await uploadReferenceImage(room.id, finalCharB, 11);
         setCharB(finalCharB);
       } catch (err) {
-        console.warn('Failed to upload character B photo on submit:', err);
+        console.warn("Failed to upload character B photo on submit:", err);
       }
     }
 
@@ -825,31 +1076,53 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     // For Micro-Scene (Scene 2 & 3): Screenshot of last second of prior scene REPLACES the lead character photo.
     // For Friends Highlights: Every scene uses the character photo reference directly (never chained frames).
     // For Friends Highlights Scene 2+: Empty unless the user explicitly uploaded a photo for this scene!
-    const isFriendsScene2PlusDirect = isFriendsHighlights && currentTurnIndex > 1;
-    const effectiveCharA = (!isFriendsHighlights && currentTurnIndex > 1 && chainedPrevFrame)
-      ? chainedPrevFrame
-      : isFriendsScene2PlusDirect
-        ? (finalCharA || null)
-        : (finalCharA || room.original_character_a_url || (!isFrameScreenshot(room.character_a_url) ? room.character_a_url : null) || storeRoom?.character_a_url || null);
+    const isFriendsScene2PlusDirect =
+      isFriendsHighlights && currentTurnIndex > 1;
+    const effectiveCharA =
+      !isFriendsHighlights && currentTurnIndex > 1 && chainedPrevFrame
+        ? chainedPrevFrame
+        : isFriendsScene2PlusDirect
+          ? finalCharA || null
+          : finalCharA ||
+            room.original_character_a_url ||
+            (!isFrameScreenshot(room.character_a_url)
+              ? room.character_a_url
+              : null) ||
+            storeRoom?.character_a_url ||
+            null;
     const effectiveCharB = isFriendsScene2PlusDirect
-      ? (finalCharB || null)
-      : (finalCharB || room.character_b_url || storeRoom?.character_b_url || null);
+      ? finalCharB || null
+      : finalCharB ||
+        room.character_b_url ||
+        storeRoom?.character_b_url ||
+        null;
     const effectiveDescA = isFriendsScene2PlusDirect
-      ? (descA || '')
-      : (descA !== undefined ? descA : (room.character_a_desc || storeRoom?.character_a_desc || ''));
+      ? descA || ""
+      : descA !== undefined
+        ? descA
+        : room.character_a_desc || storeRoom?.character_a_desc || "";
     const effectiveDescB = isFriendsScene2PlusDirect
-      ? (descB || '')
-      : (descB !== undefined ? descB : (room.character_b_desc || storeRoom?.character_b_desc || ''));
-    const effectiveRefs = [effectiveCharA, effectiveCharB].filter(Boolean) as string[];
+      ? descB || ""
+      : descB !== undefined
+        ? descB
+        : room.character_b_desc || storeRoom?.character_b_desc || "";
+    const effectiveRefs = [effectiveCharA, effectiveCharB].filter(
+      Boolean,
+    ) as string[];
 
     // Save characters to persistent movie storage WITHOUT destroying original lead character photo
     try {
       const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
       const existingRaw = await AsyncStorage.getItem(movieCharKey);
       const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
-      const originalA = currentTurnIndex === 1
-        ? (finalCharA || existingChars.original_character_a_url || room.original_character_a_url)
-        : (existingChars.original_character_a_url || room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null));
+      const originalA =
+        currentTurnIndex === 1
+          ? finalCharA ||
+            existingChars.original_character_a_url ||
+            room.original_character_a_url
+          : existingChars.original_character_a_url ||
+            room.original_character_a_url ||
+            (!isFrameScreenshot(finalCharA) ? finalCharA : null);
 
       if (!isFriendsHighlights || currentTurnIndex === 1) {
         await AsyncStorage.setItem(
@@ -857,15 +1130,18 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           JSON.stringify({
             ...existingChars,
             original_character_a_url: originalA,
-            character_a_url: currentTurnIndex === 1 ? finalCharA : (originalA || existingChars.character_a_url),
+            character_a_url:
+              currentTurnIndex === 1
+                ? finalCharA
+                : originalA || existingChars.character_a_url,
             character_b_url: effectiveCharB,
             character_a_desc: effectiveDescA,
             character_b_desc: effectiveDescB,
-          })
+          }),
         );
       }
     } catch (saveErr) {
-      console.warn('Failed to persist movie chars on submit:', saveErr);
+      console.warn("Failed to persist movie chars on submit:", saveErr);
     }
 
     // Save scene-specific character photo for retakes
@@ -879,10 +1155,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           character_a_desc: effectiveDescA,
           character_b_desc: effectiveDescB,
           reference_images: effectiveRefs,
-        })
+        }),
       );
     } catch (err) {
-      console.warn('Failed to persist scene char for retake:', err);
+      console.warn("Failed to persist scene char for retake:", err);
     }
 
     const updatedRoom: StoryRoom = {
@@ -891,30 +1167,35 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       target_scene_index: currentTurnIndex,
       original_character_a_url: isFriendsScene2PlusDirect
         ? room.original_character_a_url
-        : (currentTurnIndex === 1 ? finalCharA : (room.original_character_a_url || (!isFrameScreenshot(finalCharA) ? finalCharA : null))),
+        : currentTurnIndex === 1
+          ? finalCharA
+          : room.original_character_a_url ||
+            (!isFrameScreenshot(finalCharA) ? finalCharA : null),
       character_a_url: effectiveCharA,
       character_b_url: effectiveCharB,
       character_a_desc: effectiveDescA,
       character_b_desc: effectiveDescB,
       reference_images: isFriendsScene2PlusDirect
         ? effectiveRefs
-        : (effectiveRefs.length > 0 ? effectiveRefs : (room.reference_images || [])),
+        : effectiveRefs.length > 0
+          ? effectiveRefs
+          : room.reference_images || [],
     };
 
     const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
     if (ok) {
-      setSceneText('');
-      setShot1Subject('');
-      setShot1Camera('');
-      setShot1Action('');
-      setShot1Dialogue('');
-      setShot1Sound('');
+      setSceneText("");
+      setShot1Subject("");
+      setShot1Camera("");
+      setShot1Action("");
+      setShot1Dialogue("");
+      setShot1Sound("");
       setShot1AudioUrl(null);
-      setShot2Subject('');
-      setShot2Camera('');
-      setShot2Action('');
-      setShot2Dialogue('');
-      setShot2Sound('');
+      setShot2Subject("");
+      setShot2Camera("");
+      setShot2Action("");
+      setShot2Dialogue("");
+      setShot2Sound("");
       setShot2AudioUrl(null);
 
       // Always return back to Film Crew screen after submitting video prompt
@@ -922,10 +1203,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleOpenCharacterModal = (slot: 'A' | 'B') => {
+  const handleOpenCharacterModal = (slot: "A" | "B") => {
     setActiveSlotForModal(slot);
-    setTempDescText(slot === 'A' ? descA : descB);
-    setTempPhotoUri(slot === 'A' ? charA : charB);
+    setTempDescText(slot === "A" ? descA : descB);
+    setTempPhotoUri(slot === "A" ? charA : charB);
     setCharModalVisible(true);
   };
 
@@ -936,7 +1217,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         permissionResult = await ImagePicker.requestCameraPermissionsAsync();
       }
       if (!permissionResult.granted) {
-        Alert.alert('Permission Required', 'Camera access is needed to capture reference photos.');
+        Alert.alert(
+          "Permission Required",
+          "Camera access is needed to capture reference photos.",
+        );
         return;
       }
 
@@ -948,26 +1232,31 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
         setTempPhotoUri(result.assets[0].uri);
-        setTempDescText('');
+        setTempDescText("");
       }
     } catch (err: any) {
-      console.warn('Camera photo error:', err);
+      console.warn("Camera photo error:", err);
     }
   };
 
   const handlePickFromGallery = async () => {
     try {
-      let permissionResult = await ImagePicker.getMediaLibraryPermissionsAsync();
+      let permissionResult =
+        await ImagePicker.getMediaLibraryPermissionsAsync();
       if (!permissionResult.granted) {
-        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        permissionResult =
+          await ImagePicker.requestMediaLibraryPermissionsAsync();
       }
       if (!permissionResult.granted) {
-        Alert.alert('Permission Required', 'Photo library access is needed to pick reference art.');
+        Alert.alert(
+          "Permission Required",
+          "Photo library access is needed to pick reference art.",
+        );
         return;
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+        mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [16, 9],
         quality: 0.65,
@@ -975,10 +1264,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
         setTempPhotoUri(result.assets[0].uri);
-        setTempDescText('');
+        setTempDescText("");
       }
     } catch (err: any) {
-      console.warn('Gallery picker error:', err);
+      console.warn("Gallery picker error:", err);
     }
   };
 
@@ -992,14 +1281,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       let updatedCharB = charB;
       const updatedRefs = [...(room.reference_images || [])];
 
-      if (slot === 'A') {
+      if (slot === "A") {
         updatedCharA = null;
         setCharA(null);
-        if (updatedRefs.length > 0) updatedRefs[0] = '';
+        if (updatedRefs.length > 0) updatedRefs[0] = "";
       } else {
         updatedCharB = null;
         setCharB(null);
-        if (updatedRefs.length > 1) updatedRefs[1] = '';
+        if (updatedRefs.length > 1) updatedRefs[1] = "";
       }
 
       // Persist to movie-specific storage
@@ -1013,7 +1302,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       await AsyncStorage.setItem(
         `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
-        JSON.stringify(movieCharData)
+        JSON.stringify(movieCharData),
       );
 
       // Sync into @cinerelay_short_movies_${room.id}
@@ -1029,7 +1318,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           }
         }
       } catch (err) {
-        console.warn('Failed to update short movie list on remove photo:', err);
+        console.warn("Failed to update short movie list on remove photo:", err);
       }
 
       await updateRoom(room.id, {
@@ -1038,14 +1327,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         reference_images: updatedRefs,
       });
     } catch (err: any) {
-      console.warn('Failed to immediately remove photo:', err);
+      console.warn("Failed to immediately remove photo:", err);
     }
   };
 
   const handleDismissWithoutSaving = () => {
     // Dismiss modal and discard unsaved edits / snaps
     setTempPhotoUri(null);
-    setTempDescText('');
+    setTempDescText("");
     setCharModalVisible(false);
   };
 
@@ -1054,21 +1343,21 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
     const slot = activeSlotForModal;
     const photoUriToSave = tempPhotoUri;
     // When a photo is provided, clear appearance text so only the visual photo reference is used
-    const trimmed = photoUriToSave ? '' : tempDescText.trim();
+    const trimmed = photoUriToSave ? "" : tempDescText.trim();
     setIsSavingChar(true);
 
     try {
       let finalPhotoUrl = photoUriToSave;
       if (
         photoUriToSave &&
-        (photoUriToSave.startsWith('file://') ||
-          photoUriToSave.startsWith('content://') ||
-          photoUriToSave.startsWith('ph://'))
+        (photoUriToSave.startsWith("file://") ||
+          photoUriToSave.startsWith("content://") ||
+          photoUriToSave.startsWith("ph://"))
       ) {
         finalPhotoUrl = await uploadReferenceImage(
           room.id,
           photoUriToSave,
-          slot === 'A' ? 10 : 20
+          slot === "A" ? 10 : 20,
         );
       }
 
@@ -1078,7 +1367,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
       let updatedDescB = descB;
       const updatedRefs = [...(room.reference_images || [])];
 
-      if (slot === 'A') {
+      if (slot === "A") {
         updatedDescA = trimmed;
         updatedCharA = finalPhotoUrl;
         setDescA(trimmed);
@@ -1086,7 +1375,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         if (finalPhotoUrl) {
           updatedRefs[0] = finalPhotoUrl;
         } else {
-          updatedRefs[0] = '';
+          updatedRefs[0] = "";
         }
       } else {
         updatedDescB = trimmed;
@@ -1096,14 +1385,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         if (finalPhotoUrl) {
           updatedRefs[1] = finalPhotoUrl;
         } else {
-          updatedRefs[1] = '';
+          updatedRefs[1] = "";
         }
       }
 
-      const shouldSaveAsLeadPhoto = !isFriendsHighlights || currentTurnIndex === 1;
+      const shouldSaveAsLeadPhoto =
+        !isFriendsHighlights || currentTurnIndex === 1;
 
       const movieCharData = {
-        ...((slot === 'A' && shouldSaveAsLeadPhoto) ? { original_character_a_url: updatedCharA } : {}),
+        ...(slot === "A" && shouldSaveAsLeadPhoto
+          ? { original_character_a_url: updatedCharA }
+          : {}),
         character_a_url: updatedCharA,
         character_b_url: updatedCharB,
         character_a_desc: updatedDescA,
@@ -1115,7 +1407,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         // 1. Save to movie-specific storage
         await AsyncStorage.setItem(
           `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
-          JSON.stringify(movieCharData)
+          JSON.stringify(movieCharData),
         );
 
         // 2. Sync to short movies array in AsyncStorage
@@ -1131,7 +1423,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             }
           }
         } catch (err) {
-          console.warn('Failed to update short movie list on save character:', err);
+          console.warn(
+            "Failed to update short movie list on save character:",
+            err,
+          );
         }
       }
 
@@ -1146,13 +1441,15 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             character_a_desc: updatedDescA,
             character_b_desc: updatedDescB,
             reference_images: updatedRefs,
-          })
+          }),
         );
       } catch (_e) {}
 
       // 3. Update active room for edge functions & video generation
       await updateRoom(room.id, {
-        ...((slot === 'A' && shouldSaveAsLeadPhoto) ? { original_character_a_url: updatedCharA } : {}),
+        ...(slot === "A" && shouldSaveAsLeadPhoto
+          ? { original_character_a_url: updatedCharA }
+          : {}),
         character_a_desc: updatedDescA,
         character_a_url: updatedCharA,
         character_b_desc: updatedDescB,
@@ -1162,8 +1459,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
       setCharModalVisible(false);
     } catch (err: any) {
-      console.warn('Failed to save character details:', err);
-      Alert.alert('Error', 'Failed to save character details. Please try again.');
+      console.warn("Failed to save character details:", err);
+      Alert.alert(
+        "Error",
+        "Failed to save character details. Please try again.",
+      );
     } finally {
       setIsSavingChar(false);
     }
@@ -1181,7 +1481,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             {room.current_scene_title || room.title}
           </Text>
           <Text style={styles.headerSub}>
-            {currentProjectType === 'friends_highlights'
+            {currentProjectType === "friends_highlights"
               ? `Scene ${currentTurnIndex} • Friends Highlights`
               : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 30s Micro-Scene`}
           </Text>
@@ -1195,7 +1495,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         keyboardDismissMode="on-drag"
         onScrollBeginDrag={() => Keyboard.dismiss()}
         showsVerticalScrollIndicator={false}
-        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
       >
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
@@ -1203,7 +1503,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             const step = idx + 1;
             const isFinished =
               step < currentTurnIndex ||
-              turns.some((t) => t.turn_index === step && Boolean(t.clip_video_url || t.scene_text)) ||
+              turns.some(
+                (t) =>
+                  t.turn_index === step &&
+                  Boolean(t.clip_video_url || t.scene_text),
+              ) ||
               turns.length >= step;
             const isCurrent = currentTurnIndex === step;
             const isMilestone = step % 3 === 0;
@@ -1215,7 +1519,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                     styles.trackerDot,
                     isFinished && styles.trackerDotFinished,
                     isCurrent && styles.trackerDotCurrent,
-                    isMilestone && !isFinished && !isCurrent && { borderColor: '#EC4899', borderWidth: 1.5 },
+                    isMilestone &&
+                      !isFinished &&
+                      !isCurrent && {
+                        borderColor: "#EC4899",
+                        borderWidth: 1.5,
+                      },
                   ]}
                 >
                   {isFinished ? (
@@ -1227,9 +1536,15 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <Text style={styles.trackerStepLabel}>
                   {isFriendsHighlights
                     ? `Scene ${step}`
-                    : (maxTurns > 3
-                        ? (step === 12 ? 'Final (2m)' : `S${step} (10s)`)
-                        : (step === 1 ? 'Scene 1' : step === 2 ? 'Scene 2' : 'Final Cut'))}
+                    : maxTurns > 3
+                      ? step === 12
+                        ? "Final (2m)"
+                        : `S${step} (10s)`
+                      : step === 1
+                        ? "Scene 1"
+                        : step === 2
+                          ? "Scene 2"
+                          : "Final Cut"}
                 </Text>
               </View>
             );
@@ -1248,10 +1563,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               <Text style={styles.charSectionTitle}>
                 {currentTurnIndex > 1 && !isFriendsHighlights
                   ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
-                  : 'Visual Character Reference (Optional)'}
+                  : "Visual Character Reference (Optional)"}
               </Text>
             </View>
-            {currentTurnIndex > 1 && !isFriendsHighlights && prevSceneVideoUrl ? (
+            {currentTurnIndex > 1 &&
+            !isFriendsHighlights &&
+            prevSceneVideoUrl ? (
               <TouchableOpacity
                 style={styles.recaptureFrameBtn}
                 onPress={handleRecapturePrevFrame}
@@ -1275,7 +1592,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             <TouchableOpacity
               style={[
                 styles.singleLeadCharCard,
-                { borderColor: chainedPrevFrame ? 'rgba(6, 182, 212, 0.45)' : 'rgba(236, 72, 153, 0.2)' },
+                {
+                  borderColor: chainedPrevFrame
+                    ? "rgba(6, 182, 212, 0.45)"
+                    : "rgba(236, 72, 153, 0.2)",
+                },
               ]}
               onPress={() => {
                 if (chainedPrevFrame) {
@@ -1290,47 +1611,86 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <View style={styles.leadCharActiveRow}>
                   <Image
                     source={{ uri: chainedPrevFrame }}
-                    style={[styles.leadCharActiveThumb, { borderColor: '#06B6D4' }]}
+                    style={[
+                      styles.leadCharActiveThumb,
+                      { borderColor: "#06B6D4" },
+                    ]}
                     resizeMode="cover"
                   />
                   <View style={styles.leadCharActiveInfo}>
                     <View style={styles.leadCharBadgeRow}>
-                      <View style={[styles.leadCharPill, { backgroundColor: 'rgba(6, 182, 212, 0.18)', borderColor: '#06B6D4' }]}>
-                        <Text style={[styles.leadCharPillText, { color: '#06B6D4' }]}>
+                      <View
+                        style={[
+                          styles.leadCharPill,
+                          {
+                            backgroundColor: "rgba(6, 182, 212, 0.18)",
+                            borderColor: "#06B6D4",
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.leadCharPillText,
+                            { color: "#06B6D4" },
+                          ]}
+                        >
                           SCENE {prevSceneIndex} FINAL FRAME (CHAINED)
                         </Text>
                       </View>
                     </View>
                     <Text style={styles.leadCharDescPreview} numberOfLines={2}>
-                      Last-second screenshot of Scene {prevSceneIndex} (~9.5s). Replaces lead character photo input to ensure seamless visual continuity into Scene {currentTurnIndex}.
+                      Last-second screenshot of Scene {prevSceneIndex} (~9.5s).
+                      Replaces lead character photo input to ensure seamless
+                      visual continuity into Scene {currentTurnIndex}.
                     </Text>
                     <View style={styles.leadCharActionHintRow}>
                       <Eye size={11} color="#06B6D4" />
-                      <Text style={[styles.leadCharActionHintText, { color: '#06B6D4' }]}>
+                      <Text
+                        style={[
+                          styles.leadCharActionHintText,
+                          { color: "#06B6D4" },
+                        ]}
+                      >
                         Tap to view full resolution frame
                       </Text>
                     </View>
                   </View>
                 </View>
               ) : isCapturingPrevFrame ? (
-                <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
-                  <ActivityIndicator size="small" color="#06B6D4" style={{ marginRight: 10 }} />
+                <View
+                  style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}
+                >
+                  <ActivityIndicator
+                    size="small"
+                    color="#06B6D4"
+                    style={{ marginRight: 10 }}
+                  />
                   <View style={styles.emptyLeadCharTextCol}>
-                    <Text style={[styles.emptyLeadCharTitle, { color: '#06B6D4' }]}>
+                    <Text
+                      style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
+                    >
                       Capturing Scene {prevSceneIndex} Last Second...
                     </Text>
                     <Text style={styles.emptyLeadCharSub}>
-                      Extracting 9.5s screenshot as reference photo for Scene {currentTurnIndex}
+                      Extracting 9.5s screenshot as reference photo for Scene{" "}
+                      {currentTurnIndex}
                     </Text>
                   </View>
                 </View>
               ) : (
                 <View style={styles.emptyLeadCharWrap}>
-                  <View style={[styles.emptyLeadCharIconCircle, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
+                  <View
+                    style={[
+                      styles.emptyLeadCharIconCircle,
+                      { backgroundColor: "rgba(6, 182, 212, 0.15)" },
+                    ]}
+                  >
                     <Camera size={20} color="#06B6D4" />
                   </View>
                   <View style={styles.emptyLeadCharTextCol}>
-                    <Text style={[styles.emptyLeadCharTitle, { color: '#06B6D4' }]}>
+                    <Text
+                      style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
+                    >
                       {prevSceneVideoUrl
                         ? `Capture Scene ${prevSceneIndex} Final Frame`
                         : `Waiting for Scene ${prevSceneIndex} Video`}
@@ -1348,7 +1708,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             /* SCENE 1: Lead Character Photo Input */
             <TouchableOpacity
               style={styles.singleLeadCharCard}
-              onPress={() => handleOpenCharacterModal('A')}
+              onPress={() => handleOpenCharacterModal("A")}
               activeOpacity={0.85}
             >
               {charA ? (
@@ -1362,16 +1722,22 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                     <View style={styles.leadCharBadgeRow}>
                       <View style={styles.leadCharPill}>
                         <Text style={styles.leadCharPillText}>
-                          {isFriendsHighlights && currentTurnIndex > 1 ? `FRIEND ${currentTurnIndex} (LEAD)` : 'LEAD CHARACTER'}
+                          {isFriendsHighlights && currentTurnIndex > 1
+                            ? `FRIEND ${currentTurnIndex} (LEAD)`
+                            : "LEAD CHARACTER"}
                         </Text>
                       </View>
                     </View>
                     <Text style={styles.leadCharDescPreview} numberOfLines={2}>
-                      {descA ? descA : 'Photo attached. Used as starting visual reference for continuous 10s scene generation.'}
+                      {descA
+                        ? descA
+                        : "Photo attached. Used as starting visual reference for continuous 10s scene generation."}
                     </Text>
                     <View style={styles.leadCharActionHintRow}>
                       <Edit3 size={11} color="#EC4899" />
-                      <Text style={styles.leadCharActionHintText}>Tap to edit photo or appearance</Text>
+                      <Text style={styles.leadCharActionHintText}>
+                        Tap to edit photo or appearance
+                      </Text>
                     </View>
                   </View>
                 </View>
@@ -1382,12 +1748,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   </View>
                   <View style={styles.emptyLeadCharTextCol}>
                     <Text style={styles.emptyLeadCharTitle}>
-                      {isFriendsHighlights && currentTurnIndex > 1 ? `Add Friend ${currentTurnIndex} Photo` : 'Add Lead Character Photo'}
+                      {isFriendsHighlights && currentTurnIndex > 1
+                        ? `Add Friend ${currentTurnIndex} Photo`
+                        : "Add Lead Character Photo"}
                     </Text>
                     <Text style={styles.emptyLeadCharSub}>
                       {isFriendsHighlights
                         ? `Upload photo for Friend ${currentTurnIndex}'s solo highlight (optional)`
-                        : 'Upload photo for consistent AI character generation across 10s scenes'}
+                        : "Upload photo for consistent AI character generation across 10s scenes"}
                     </Text>
                   </View>
                 </View>
@@ -1396,177 +1764,194 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
           )}
         </View>
 
-
         {/* Writer's Studio Input Box */}
         <View style={styles.editorCard}>
           <View style={styles.editorHeader}>
             <Sparkles size={16} color="#8B5CF6" />
             <Text style={styles.editorHeading}>
-              Direct Scene {isFriendsHighlights ? currentTurnIndex : Math.min(maxTurns, currentTurnIndex)} (10s Scene)
+              Direct Scene{" "}
+              {isFriendsHighlights
+                ? currentTurnIndex
+                : Math.min(maxTurns, currentTurnIndex)}{" "}
+              (10s Scene)
             </Text>
           </View>
 
           {/* 10s Scene Studio Header Actions */}
-              <View style={styles.directorActionRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={styles.shotPill}>
-                    <Text style={styles.shotPillText}>10s SCENE</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.fillHintBtn}
-                    onPress={handleFillHint}
-                    activeOpacity={0.7}
-                  >
-                    <Sparkles size={11} color="#FACC15" />
-                    <Text style={styles.fillHintBtnText}>Fill Hints</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.previewToggleBtn}
-                  onPress={() => setShowPromptPreview(!showPromptPreview)}
-                  activeOpacity={0.8}
-                >
-                  {showPromptPreview ? (
-                    <EyeOff size={13} color="#F59E0B" />
-                  ) : (
-                    <Eye size={13} color="#F59E0B" />
-                  )}
-                  <Text style={styles.previewToggleBtnText}>
-                    {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
-                  </Text>
-                </TouchableOpacity>
+          <View style={styles.directorActionRow}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <View style={styles.shotPill}>
+                <Text style={styles.shotPillText}>10s SCENE</Text>
               </View>
+              <TouchableOpacity
+                style={styles.fillHintBtn}
+                onPress={handleFillHint}
+                activeOpacity={0.7}
+              >
+                <Sparkles size={11} color="#FACC15" />
+                <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+              </TouchableOpacity>
+            </View>
 
-              {/* Live 10s Prompt Template Preview */}
-              {showPromptPreview && (
-                <View style={styles.promptPreviewCard}>
-                  <Text style={styles.promptPreviewTitle}>ASSEMBLED 10s PROMPT TEMPLATE:</Text>
-                  <Text style={styles.promptPreviewContent}>{format10sPrompt()}</Text>
-                </View>
+            <TouchableOpacity
+              style={styles.previewToggleBtn}
+              onPress={() => setShowPromptPreview(!showPromptPreview)}
+              activeOpacity={0.8}
+            >
+              {showPromptPreview ? (
+                <EyeOff size={13} color="#F59E0B" />
+              ) : (
+                <Eye size={13} color="#F59E0B" />
               )}
+              <Text style={styles.previewToggleBtnText}>
+                {showPromptPreview ? "Hide Prompt" : "Preview Prompt"}
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-              {/* Unified 10-Second Scene Directing Inputs */}
-              <View style={styles.shotCard}>
-                {/* Keyboard Microphone Voice Dictation Tip */}
-                <View style={styles.keyboardMicTipBanner}>
-                  <View style={styles.keyboardMicTipIconBadge}>
-                    <Mic size={13} color="#38BDF8" />
-                  </View>
-                  <Text style={styles.keyboardMicTipText}>
-                    <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
-                    Use the microphone on your keyboard to speak and dictate directly into the text box.
-                  </Text>
-                </View>
+          {/* Live 10s Prompt Template Preview */}
+          {showPromptPreview && (
+            <View style={styles.promptPreviewCard}>
+              <Text style={styles.promptPreviewTitle}>
+                ASSEMBLED 10s PROMPT TEMPLATE:
+              </Text>
+              <Text style={styles.promptPreviewContent}>
+                {format10sPrompt()}
+              </Text>
+            </View>
+          )}
 
-                {/* 1. Subject */}
-                <Text style={styles.fieldLabel}>1. Subject (Character & Setting)</Text>
-                <TextInput
-                  style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder={
-                    activeFriendsTheme
-                      ? activeFriendsTheme.subject(currentUser?.username || `Friend ${currentTurnIndex}`)
-                      : currentTurnIndex === 1
-                      ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
-                      : currentTurnIndex === 2
+          {/* Unified 10-Second Scene Directing Inputs */}
+          <View style={styles.shotCard}>
+            {/* Keyboard Microphone Voice Dictation Tip */}
+            <View style={styles.keyboardMicTipBanner}>
+              <View style={styles.keyboardMicTipIconBadge}>
+                <Mic size={13} color="#38BDF8" />
+              </View>
+              <Text style={styles.keyboardMicTipText}>
+                <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
+                Use the microphone on your keyboard to speak and dictate
+                directly into the text box.
+              </Text>
+            </View>
+
+            {/* 1. Subject */}
+            <Text style={styles.fieldLabel}>
+              1. Subject (Character & Setting)
+            </Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputMulti]}
+              placeholder={
+                activeFriendsTheme
+                  ? activeFriendsTheme.subject(
+                      currentUser?.username || `Friend ${currentTurnIndex}`,
+                    )
+                  : currentTurnIndex === 1
+                    ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
+                    : currentTurnIndex === 2
                       ? "Leo and Mia sprinting across the breakroom toward the central kitchen island."
                       : "Leo and Mia standing side-by-side at the kitchen counter sharing the doughnut."
-                  }
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot1Subject}
-                  onChangeText={setShot1Subject}
-                  keyboardAppearance="dark"
-                />
+              }
+              placeholderTextColor={THEME.colors.textDim}
+              multiline
+              numberOfLines={2}
+              value={shot1Subject}
+              onChangeText={setShot1Subject}
+              keyboardAppearance="dark"
+            />
 
-                {/* 2. Camera */}
-                <Text style={styles.fieldLabel}>2. Camera (Movement & Framing)</Text>
-                <TextInput
-                  style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder={
-                    activeFriendsTheme
-                      ? activeFriendsTheme.camera
-                      : currentTurnIndex === 1
-                      ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
-                      : currentTurnIndex === 2
+            {/* 2. Camera */}
+            <Text style={styles.fieldLabel}>
+              2. Camera (Movement & Framing)
+            </Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputMulti]}
+              placeholder={
+                activeFriendsTheme
+                  ? activeFriendsTheme.camera
+                  : currentTurnIndex === 1
+                    ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
+                    : currentTurnIndex === 2
                       ? "Dynamic low-angle tracking shot with rapid cuts showing sneakers and slow-motion sprint."
                       : "Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows."
-                  }
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot1Camera}
-                  onChangeText={setShot1Camera}
-                  keyboardAppearance="dark"
-                />
+              }
+              placeholderTextColor={THEME.colors.textDim}
+              multiline
+              numberOfLines={2}
+              value={shot1Camera}
+              onChangeText={setShot1Camera}
+              keyboardAppearance="dark"
+            />
 
-                {/* 3. Action */}
-                <Text style={styles.fieldLabel}>3. Action & Performance (10s continuous motion)</Text>
-                <TextInput
-                  style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder={
-                    activeFriendsTheme
-                      ? activeFriendsTheme.action(currentUser?.username || `Friend ${currentTurnIndex}`)
-                      : currentTurnIndex === 1
-                      ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
-                      : currentTurnIndex === 2
+            {/* 3. Action */}
+            <Text style={styles.fieldLabel}>
+              3. Action & Performance (10s continuous motion)
+            </Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputMulti]}
+              placeholder={
+                activeFriendsTheme
+                  ? activeFriendsTheme.action(
+                      currentUser?.username || `Friend ${currentTurnIndex}`,
+                    )
+                  : currentTurnIndex === 1
+                    ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
+                    : currentTurnIndex === 2
                       ? "Both lunge forward, sliding hands across countertop until touching opposite sides of the box."
                       : "Leo slices the doughnut in half, hands half to Mia, and they clink halves like a toast."
-                  }
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot1Action}
-                  onChangeText={setShot1Action}
-                  keyboardAppearance="dark"
-                />
+              }
+              placeholderTextColor={THEME.colors.textDim}
+              multiline
+              numberOfLines={2}
+              value={shot1Action}
+              onChangeText={setShot1Action}
+              keyboardAppearance="dark"
+            />
 
-                {/* 4. Dialogue */}
-                <Text style={styles.fieldLabel}>4. Dialogue (Optional)</Text>
-                <TextInput
-                  style={[
-                    styles.fieldInput,
-                    styles.fieldInputMulti,
-                  ]}
-                  placeholder={
-                    activeFriendsTheme
-                      ? `e.g. ${activeFriendsTheme.dialogue(currentUser?.username || `Friend ${currentTurnIndex}`)}`
-                      : currentTurnIndex === 1
-                      ? 'e.g. Says: "There can only be one."'
-                      : currentTurnIndex === 2
+            {/* 4. Dialogue */}
+            <Text style={styles.fieldLabel}>4. Dialogue (Optional)</Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputMulti]}
+              placeholder={
+                activeFriendsTheme
+                  ? `e.g. ${activeFriendsTheme.dialogue(currentUser?.username || `Friend ${currentTurnIndex}`)}`
+                  : currentTurnIndex === 1
+                    ? 'e.g. Says: "There can only be one."'
+                    : currentTurnIndex === 2
                       ? 'e.g. Says: "Not on my watch, Leo!" while running.'
                       : 'e.g. Says: "Truce. But coffee is on you next time."'
-                  }
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot1Dialogue}
-                  onChangeText={setShot1Dialogue}
-                  keyboardAppearance="dark"
-                />
+              }
+              placeholderTextColor={THEME.colors.textDim}
+              multiline
+              numberOfLines={2}
+              value={shot1Dialogue}
+              onChangeText={setShot1Dialogue}
+              keyboardAppearance="dark"
+            />
 
-                {/* 5. Sound FX & Ambience */}
-                <Text style={styles.fieldLabel}>5. Sound FX & Ambience</Text>
-                <TextInput
-                  style={[styles.fieldInput, styles.fieldInputMulti]}
-                  placeholder={
-                    activeFriendsTheme
-                      ? activeFriendsTheme.sound
-                      : currentTurnIndex === 1
-                      ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
-                      : currentTurnIndex === 2
+            {/* 5. Sound FX & Ambience */}
+            <Text style={styles.fieldLabel}>5. Sound FX & Ambience</Text>
+            <TextInput
+              style={[styles.fieldInput, styles.fieldInputMulti]}
+              placeholder={
+                activeFriendsTheme
+                  ? activeFriendsTheme.sound
+                  : currentTurnIndex === 1
+                    ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
+                    : currentTurnIndex === 2
                       ? "Fast energetic timpani drum roll, sliding squeak on polished floor, whoosh FX."
                       : "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter."
-                  }
-                  placeholderTextColor={THEME.colors.textDim}
-                  multiline
-                  numberOfLines={2}
-                  value={shot1Sound}
-                  onChangeText={setShot1Sound}
-                  keyboardAppearance="dark"
-                />
-              </View>
+              }
+              placeholderTextColor={THEME.colors.textDim}
+              multiline
+              numberOfLines={2}
+              value={shot1Sound}
+              onChangeText={setShot1Sound}
+              keyboardAppearance="dark"
+            />
+          </View>
 
           <TouchableOpacity
             style={[styles.submitBtn, isLoading && styles.disabledSubmitBtn]}
@@ -1582,9 +1967,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                 <Text style={styles.submitBtnText}>
                   {isFriendsHighlights
                     ? `Render Scene ${currentTurnIndex} (1 Credit)`
-                    : (currentTurnIndex >= maxTurns
-                        ? 'Render & Stitch 30s Film (1 Credit)'
-                        : `Render Scene ${currentTurnIndex} (1 Credit)`)}
+                    : currentTurnIndex >= maxTurns
+                      ? "Render & Stitch 30s Film (1 Credit)"
+                      : `Render Scene ${currentTurnIndex} (1 Credit)`}
                 </Text>
               </>
             )}
@@ -1619,7 +2004,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         onRequestClose={handleDismissWithoutSaving}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.modalOverlay}
         >
           <View style={styles.sourcePickerCard}>
@@ -1630,43 +2015,75 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   Lead Character(s) Reference
                 </Text>
               </View>
-              <TouchableOpacity onPress={handleDismissWithoutSaving} style={styles.closeBtn}>
+              <TouchableOpacity
+                onPress={handleDismissWithoutSaving}
+                style={styles.closeBtn}
+              >
                 <X size={18} color={THEME.colors.textMuted} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               {/* Photo Upload Options */}
-              <Text style={styles.modalSectionLabel}>1. REFERENCE PHOTO (CAMERA OR GALLERY)</Text>
-              
+              <Text style={styles.modalSectionLabel}>
+                1. REFERENCE PHOTO (CAMERA OR GALLERY)
+              </Text>
+
               <View style={styles.modalPhotoActionsRow}>
                 <TouchableOpacity
-                  style={[styles.modalPhotoActionBtn, { borderColor: 'rgba(236, 72, 153, 0.4)' }]}
+                  style={[
+                    styles.modalPhotoActionBtn,
+                    { borderColor: "rgba(236, 72, 153, 0.4)" },
+                  ]}
                   onPress={handlePickFromCamera}
                   activeOpacity={0.8}
                   disabled={isSwappingChar || isSavingChar}
                 >
-                  <View style={[styles.modalPhotoIconBox, { backgroundColor: 'rgba(236, 72, 153, 0.15)' }]}>
+                  <View
+                    style={[
+                      styles.modalPhotoIconBox,
+                      { backgroundColor: "rgba(236, 72, 153, 0.15)" },
+                    ]}
+                  >
                     <Camera size={18} color="#EC4899" />
                   </View>
                   <View style={styles.modalPhotoTextCol}>
-                    <Text style={styles.modalPhotoActionTitle}>Snap Camera</Text>
-                    <Text style={styles.modalPhotoActionSub}>Take live photo</Text>
+                    <Text style={styles.modalPhotoActionTitle}>
+                      Snap Camera
+                    </Text>
+                    <Text style={styles.modalPhotoActionSub}>
+                      Take live photo
+                    </Text>
                   </View>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modalPhotoActionBtn, { borderColor: 'rgba(139, 92, 246, 0.4)' }]}
+                  style={[
+                    styles.modalPhotoActionBtn,
+                    { borderColor: "rgba(139, 92, 246, 0.4)" },
+                  ]}
                   onPress={handlePickFromGallery}
                   activeOpacity={0.8}
                   disabled={isSwappingChar || isSavingChar}
                 >
-                  <View style={[styles.modalPhotoIconBox, { backgroundColor: 'rgba(139, 92, 246, 0.15)' }]}>
+                  <View
+                    style={[
+                      styles.modalPhotoIconBox,
+                      { backgroundColor: "rgba(139, 92, 246, 0.15)" },
+                    ]}
+                  >
                     <ImageIcon size={18} color="#8B5CF6" />
                   </View>
                   <View style={styles.modalPhotoTextCol}>
-                    <Text style={styles.modalPhotoActionTitle}>Photo Gallery</Text>
-                    <Text style={styles.modalPhotoActionSub}>Upload from album</Text>
+                    <Text style={styles.modalPhotoActionTitle}>
+                      Photo Gallery
+                    </Text>
+                    <Text style={styles.modalPhotoActionSub}>
+                      Upload from album
+                    </Text>
                   </View>
                 </TouchableOpacity>
               </View>
@@ -1674,11 +2091,16 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               {/* Photo Preview Indicator (Shows user has snapped or uploaded) */}
               {tempPhotoUri ? (
                 <View style={styles.modalSelectedPhotoCard}>
-                  <Image source={{ uri: tempPhotoUri }} style={styles.modalSelectedThumb} />
+                  <Image
+                    source={{ uri: tempPhotoUri }}
+                    style={styles.modalSelectedThumb}
+                  />
                   <View style={styles.modalSelectedInfo}>
                     <View style={styles.modalSelectedBadgeRow}>
                       <CheckCircle size={13} color="#10B981" />
-                      <Text style={styles.modalSelectedBadgeText}>Photo Selected</Text>
+                      <Text style={styles.modalSelectedBadgeText}>
+                        Photo Selected
+                      </Text>
                     </View>
                     <Text style={styles.modalSelectedSubText}>
                       Reference photo ready. Tap Remove to delete this image.
@@ -1698,18 +2120,35 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
 
               {/* Text Description */}
               <View style={styles.modalTextHeaderRow}>
-                <Text style={styles.modalSectionLabel}>2. DESCRIBE APPEARANCE (1/2 pax)</Text>
+                <Text style={styles.modalSectionLabel}>
+                  2. DESCRIBE APPEARANCE (1/2 pax)
+                </Text>
                 <TouchableOpacity
-                  style={[styles.fillHintBtn, Boolean(tempPhotoUri) && styles.fillHintBtnDisabled]}
+                  style={[
+                    styles.fillHintBtn,
+                    Boolean(tempPhotoUri) && styles.fillHintBtnDisabled,
+                  ]}
                   onPress={() => {
                     if (tempPhotoUri) return;
-                    setTempDescText('Lead Character, tall athletic build, sharp jawline, short dark styled hair, wearing a tailored charcoal black jacket, intense focused eyes.');
+                    setTempDescText(
+                      "Lead Character, tall athletic build, sharp jawline, short dark styled hair, wearing a tailored charcoal black jacket, intense focused eyes.",
+                    );
                   }}
                   activeOpacity={tempPhotoUri ? 1 : 0.7}
                   disabled={Boolean(tempPhotoUri)}
                 >
-                  <Sparkles size={11} color={tempPhotoUri ? THEME.colors.textDim : "#FACC15"} />
-                  <Text style={[styles.fillHintBtnText, Boolean(tempPhotoUri) && styles.fillHintBtnTextDisabled]}>Fill Hints</Text>
+                  <Sparkles
+                    size={11}
+                    color={tempPhotoUri ? THEME.colors.textDim : "#FACC15"}
+                  />
+                  <Text
+                    style={[
+                      styles.fillHintBtnText,
+                      Boolean(tempPhotoUri) && styles.fillHintBtnTextDisabled,
+                    ]}
+                  >
+                    Fill Hints
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -1741,7 +2180,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   </View>
                   <Text style={styles.keyboardMicTipText}>
                     <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
-                    Use the microphone on your keyboard to speak and dictate directly into the text box.
+                    Use the microphone on your keyboard to speak and dictate
+                    directly into the text box.
                   </Text>
                 </View>
               )}
@@ -1750,15 +2190,23 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
               {tempPhotoUri ? (
                 <View style={styles.modalNoticeBanner}>
                   <AlertCircle size={15} color="#10B981" />
-                  <Text style={[styles.modalNoticeBannerText, { color: '#6EE7B7' }]}>
-                    Photo reference is active. Appearance description and hints are locked to your uploaded photo. Remove the photo above if you wish to describe appearance with text.
+                  <Text
+                    style={[styles.modalNoticeBannerText, { color: "#6EE7B7" }]}
+                  >
+                    Photo reference is active. Appearance description and hints
+                    are locked to your uploaded photo. Remove the photo above if
+                    you wish to describe appearance with text.
                   </Text>
                 </View>
               ) : null}
 
               <View style={styles.modalActionsRow}>
                 <TouchableOpacity
-                  style={[styles.modalSaveBtn, { flex: 1, alignItems: 'center' }, isSavingChar && { opacity: 0.7 }]}
+                  style={[
+                    styles.modalSaveBtn,
+                    { flex: 1, alignItems: "center" },
+                    isSavingChar && { opacity: 0.7 },
+                  ]}
                   onPress={handleSaveCharacterDetails}
                   activeOpacity={0.8}
                   disabled={isSavingChar}
@@ -1766,7 +2214,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
                   {isSavingChar ? (
                     <ActivityIndicator size="small" color="#FFF" />
                   ) : (
-                    <Text style={styles.modalSaveBtnText}>Save & Apply Prompt</Text>
+                    <Text style={styles.modalSaveBtnText}>
+                      Save & Apply Prompt
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -1785,7 +2235,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
         <View style={styles.fullFrameBackdrop}>
           <View style={styles.fullFrameModalContainer}>
             <View style={styles.fullFrameModalHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
                 <Film size={18} color="#06B6D4" />
                 <Text style={styles.fullFrameModalTitle}>
                   Scene {prevSceneIndex} Final Frame (9.5s Screenshot)
@@ -1811,10 +2263,15 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ''}${sSound ? `Sound: ${sSound}\n` 
             <View style={styles.fullFrameFooter}>
               <View style={styles.fullFrameBadge}>
                 <CheckCircle size={13} color="#10B981" />
-                <Text style={styles.fullFrameBadgeText}>CHAINED TO SCENE {currentTurnIndex}</Text>
+                <Text style={styles.fullFrameBadgeText}>
+                  CHAINED TO SCENE {currentTurnIndex}
+                </Text>
               </View>
               <Text style={styles.fullFrameModalNotice}>
-                This screenshot from the final second of Scene {prevSceneIndex} serves as the starting reference frame for Scene {currentTurnIndex}, replacing the lead character photo input to maintain seamless visual continuity.
+                This screenshot from the final second of Scene {prevSceneIndex}{" "}
+                serves as the starting reference frame for Scene{" "}
+                {currentTurnIndex}, replacing the lead character photo input to
+                maintain seamless visual continuity.
               </Text>
             </View>
           </View>
@@ -1830,9 +2287,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingTop: 54,
     paddingBottom: 16,
@@ -1848,23 +2305,23 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
   },
   headerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   headerSub: {
     color: THEME.colors.accentCyan,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   scrollContent: {
-    width: '100%',
+    width: "100%",
     paddingHorizontal: 0,
     paddingTop: 16,
     paddingBottom: 40,
   },
   firstSceneFormatCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: 0,
     padding: 16,
@@ -1872,74 +2329,74 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderLeftWidth: 0,
     borderRightWidth: 0,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: "rgba(139, 92, 246, 0.3)",
     marginBottom: 16,
     gap: 10,
   },
   firstSceneFormatHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   firstSceneFormatBadge: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.5,
   },
   firstSceneFormatSub: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   firstSceneToggleRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
   },
   firstSceneToggleBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 8,
     paddingHorizontal: 10,
     borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
     borderWidth: 1.5,
     borderColor: THEME.colors.border,
     gap: 6,
   },
   firstSceneToggleBtnActiveCyan: {
-    borderColor: '#06B6D4',
-    backgroundColor: 'rgba(6, 182, 212, 0.15)',
+    borderColor: "#06B6D4",
+    backgroundColor: "rgba(6, 182, 212, 0.15)",
   },
   firstSceneToggleBtnActivePink: {
-    borderColor: '#EC4899',
-    backgroundColor: 'rgba(236, 72, 153, 0.15)',
+    borderColor: "#EC4899",
+    backgroundColor: "rgba(236, 72, 153, 0.15)",
   },
   firstSceneToggleBtnText: {
     color: THEME.colors.textDim,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   firstSceneToggleBtnTextActiveCyan: {
-    color: '#22D3EE',
-    fontWeight: '700',
+    color: "#22D3EE",
+    fontWeight: "700",
   },
   firstSceneToggleBtnTextActivePink: {
-    color: '#F472B6',
-    fontWeight: '700',
+    color: "#F472B6",
+    fontWeight: "700",
   },
   trackerRow: {
-    width: '100%',
+    width: "100%",
     paddingHorizontal: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    justifyContent: "space-between",
     marginBottom: 16,
   },
   trackerStep: {
     flex: 1,
-    alignItems: 'center',
+    alignItems: "center",
   },
   trackerDot: {
     width: 28,
@@ -1948,30 +2405,30 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surfaceSubtle,
     borderWidth: 2,
     borderColor: THEME.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 4,
   },
   trackerDotFinished: {
-    backgroundColor: '#10B981',
-    borderColor: '#10B981',
+    backgroundColor: "#10B981",
+    borderColor: "#10B981",
   },
   trackerDotCurrent: {
     borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
   },
   trackerStepNumber: {
     color: THEME.colors.textMuted,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   trackerStepLabel: {
     color: THEME.colors.textDim,
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   characterContinuityCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderRadius: 0,
     paddingHorizontal: 16,
@@ -1984,43 +2441,43 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   characterContinuityHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 8,
   },
   charHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   charSectionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   swapNoticeBadge: {
-    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    backgroundColor: "rgba(236, 72, 153, 0.2)",
     paddingVertical: 2,
     paddingHorizontal: 6,
     borderRadius: 4,
   },
   swapNoticeText: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 9,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   singleLeadCharCard: {
-    width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    width: "100%",
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
     borderRadius: THEME.radius.md,
     borderWidth: 1.5,
-    borderColor: 'rgba(236, 72, 153, 0.35)',
+    borderColor: "rgba(236, 72, 153, 0.35)",
     padding: 12,
   },
   leadCharActiveRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
   leadCharActiveThumb: {
@@ -2029,29 +2486,29 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.sm,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(236, 72, 153, 0.5)',
+    borderColor: "rgba(236, 72, 153, 0.5)",
   },
   leadCharActiveInfo: {
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     gap: 4,
   },
   leadCharBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   leadCharPill: {
-    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    backgroundColor: "rgba(236, 72, 153, 0.2)",
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 0.8,
-    borderColor: 'rgba(236, 72, 153, 0.4)',
+    borderColor: "rgba(236, 72, 153, 0.4)",
   },
   leadCharPillText: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 9,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.5,
   },
   leadCharDescPreview: {
@@ -2060,19 +2517,19 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   leadCharActionHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
     marginTop: 2,
   },
   leadCharActionHintText: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   emptyLeadCharWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingVertical: 6,
     gap: 12,
   },
@@ -2080,20 +2537,20 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(236, 72, 153, 0.12)',
+    backgroundColor: "rgba(236, 72, 153, 0.12)",
     borderWidth: 1.5,
-    borderColor: 'rgba(236, 72, 153, 0.4)',
-    borderStyle: 'dashed',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: "rgba(236, 72, 153, 0.4)",
+    borderStyle: "dashed",
+    alignItems: "center",
+    justifyContent: "center",
   },
   emptyLeadCharTextCol: {
     flex: 1,
   },
   emptyLeadCharTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 2,
   },
   emptyLeadCharSub: {
@@ -2102,26 +2559,26 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   segmentBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(6, 182, 212, 0.12)",
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: THEME.radius.md,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.3)',
+    borderColor: "rgba(6, 182, 212, 0.3)",
   },
   segmentBannerText: {
-    color: '#06B6D4',
+    color: "#06B6D4",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   calloutBanner: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
     borderRadius: 0,
     padding: 16,
     marginBottom: 16,
@@ -2131,12 +2588,12 @@ const styles = StyleSheet.create({
     borderRightWidth: 0,
   },
   myTurnBanner: {
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
+    borderColor: "rgba(16, 185, 129, 0.3)",
   },
   waitingBanner: {
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
+    borderColor: "rgba(245, 158, 11, 0.3)",
   },
   calloutTextCol: {
     marginLeft: 10,
@@ -2144,7 +2601,7 @@ const styles = StyleSheet.create({
   },
   calloutTitle: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   calloutSub: {
     color: THEME.colors.textMuted,
@@ -2152,58 +2609,58 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   scriptHistorySection: {
-    width: '100%',
+    width: "100%",
     paddingHorizontal: 16,
     marginBottom: 16,
   },
   historyDropdownToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: THEME.radius.md,
     paddingVertical: 10,
     paddingHorizontal: 12,
   },
   historyDropdownLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   historyHeading: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.8,
   },
   historyCountBadge: {
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.35)',
+    borderColor: "rgba(139, 92, 246, 0.35)",
   },
   historyCountBadgeText: {
-    color: '#C4B5FD',
+    color: "#C4B5FD",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   historyChevronCircle: {
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   scriptHistoryList: {
     marginTop: 10,
   },
   scriptCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.md,
     padding: 14,
@@ -2212,26 +2669,26 @@ const styles = StyleSheet.create({
     borderLeftColor: THEME.colors.primary,
   },
   scriptHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    justifyContent: "space-between",
     marginBottom: 4,
   },
   scriptSceneNumber: {
     color: THEME.colors.primaryLight,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   scriptAuthor: {
     color: THEME.colors.textDim,
     fontSize: 10,
   },
   scriptBody: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
     lineHeight: 18,
   },
   editorCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderRadius: 0,
     padding: 18,
@@ -2242,14 +2699,14 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   editorHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 6,
   },
   editorHeading: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   inspirationText: {
@@ -2264,15 +2721,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.colors.border,
     padding: 14,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
     minHeight: 110,
     marginBottom: 16,
   },
   submitBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     paddingVertical: 16,
@@ -2286,63 +2743,63 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   submitBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   directorActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 14,
   },
   quickPresetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: THEME.radius.sm,
     gap: 5,
   },
   quickPresetBtnText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   previewToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: THEME.radius.sm,
     gap: 5,
   },
   previewToggleBtnText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   promptPreviewCard: {
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
     borderRadius: THEME.radius.md,
     padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: "rgba(139, 92, 246, 0.3)",
     marginBottom: 14,
   },
   promptPreviewTitle: {
     color: THEME.colors.primaryLight,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.5,
     marginBottom: 6,
   },
   promptPreviewContent: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
     lineHeight: 16,
   },
   shotCard: {
@@ -2353,13 +2810,13 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   shotTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 8,
   },
   shotPill: {
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 4,
@@ -2367,44 +2824,44 @@ const styles = StyleSheet.create({
   shotPillText: {
     color: THEME.colors.primaryLight,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   shotTimestamp: {
     color: THEME.colors.textDim,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   fillHintBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(234, 179, 8, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(234, 179, 8, 0.15)",
     borderWidth: 1,
-    borderColor: 'rgba(234, 179, 8, 0.4)',
+    borderColor: "rgba(234, 179, 8, 0.4)",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 4,
     gap: 4,
   },
   fillHintBtnDisabled: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     opacity: 0.5,
   },
   fillHintBtnText: {
-    color: '#FACC15',
+    color: "#FACC15",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 0.3,
   },
   fillHintBtnTextDisabled: {
     color: THEME.colors.textDim,
   },
   keyboardMicTipBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(56, 189, 248, 0.08)",
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.22)',
+    borderColor: "rgba(56, 189, 248, 0.22)",
     borderRadius: THEME.radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -2415,32 +2872,32 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(56, 189, 248, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   keyboardMicTipText: {
     flex: 1,
-    color: '#BAE6FD',
+    color: "#BAE6FD",
     fontSize: 12,
     lineHeight: 16,
   },
   keyboardMicTipTitle: {
-    color: '#38BDF8',
-    fontWeight: '700',
+    color: "#38BDF8",
+    fontWeight: "700",
   },
   fieldLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginTop: 10,
     marginBottom: 4,
   },
   fieldLabel: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
+    fontWeight: "700",
+    textTransform: "uppercase",
     letterSpacing: 0.5,
     marginBottom: 4,
   },
@@ -2451,24 +2908,24 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
     minHeight: 40,
     marginBottom: 12,
   },
   fieldInputMulti: {
     minHeight: 56,
-    textAlignVertical: 'top',
+    textAlignVertical: "top",
   },
   fieldInputDisabled: {
-    backgroundColor: 'rgba(139, 92, 246, 0.08)',
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    backgroundColor: "rgba(139, 92, 246, 0.08)",
+    borderColor: "rgba(139, 92, 246, 0.3)",
     color: THEME.colors.textDim,
   },
   micBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 4,
@@ -2477,154 +2934,154 @@ const styles = StyleSheet.create({
   micBtnText: {
     color: THEME.colors.primaryLight,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   micRecordingBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EF4444',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#EF4444",
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 4,
     gap: 4,
   },
   micRecordingBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   voiceAttachedBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: "rgba(16, 185, 129, 0.3)",
     borderRadius: THEME.radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
     marginBottom: 6,
   },
   voiceAttachedLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
   },
   voiceAttachedText: {
-    color: '#10B981',
+    color: "#10B981",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   removeVoiceBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
   },
   removeVoiceText: {
-    color: '#EF4444',
+    color: "#EF4444",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   scriptHeaderLeft: {
     flex: 1,
   },
   playSceneBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#8B5CF6',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#8B5CF6",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     gap: 4,
   },
   playSceneBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   generatingClipBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 4,
     gap: 6,
   },
   generatingClipText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   sceneThumbWrap: {
     marginTop: 8,
     borderRadius: 8,
-    overflow: 'hidden',
+    overflow: "hidden",
     height: 120,
-    backgroundColor: '#000',
-    position: 'relative',
+    backgroundColor: "#000",
+    position: "relative",
   },
   sceneThumbImg: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
+    width: "100%",
+    height: "100%",
+    resizeMode: "cover",
   },
   sceneThumbOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(0,0,0,0.35)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 8,
   },
   thumbPlayIconCircle: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(139, 92, 246, 0.9)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(139, 92, 246, 0.9)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   sceneThumbText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(5, 7, 10, 0.85)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 12,
   },
   sourcePickerCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.xl,
     padding: 18,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
     shadowRadius: 20,
     elevation: 10,
   },
   pickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 6,
   },
   pickerHeaderTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   pickerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   pickerSub: {
     color: THEME.colors.textMuted,
@@ -2636,8 +3093,8 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   sourceOptionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 14,
@@ -2649,17 +3106,17 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 12,
   },
   sourceTextWrap: {
     flex: 1,
   },
   sourceOptionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   sourceOptionSub: {
     color: THEME.colors.textDim,
@@ -2667,33 +3124,33 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   cancelPickerBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 12,
     marginTop: 4,
   },
   cancelPickerText: {
     color: THEME.colors.textMuted,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   quickDescRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 6,
     marginBottom: 12,
   },
   quickDescChip: {
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    backgroundColor: "rgba(139, 92, 246, 0.12)",
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: "rgba(139, 92, 246, 0.3)",
   },
   quickDescChipText: {
     color: THEME.colors.primaryLight,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   charDescModalInput: {
     backgroundColor: THEME.colors.surfaceSubtle,
@@ -2701,23 +3158,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.colors.border,
     padding: 12,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
     lineHeight: 18,
     minHeight: 100,
-    textAlignVertical: 'top',
+    textAlignVertical: "top",
     marginBottom: 8,
   },
   charDescModalInputDisabled: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     color: THEME.colors.textDim,
     opacity: 0.65,
   },
   modalActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
     gap: 10,
   },
   modalCancelBtn: {
@@ -2728,7 +3185,7 @@ const styles = StyleSheet.create({
   modalCancelBtnText: {
     color: THEME.colors.textMuted,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   modalSaveBtn: {
     backgroundColor: THEME.colors.primary,
@@ -2737,45 +3194,45 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.md,
   },
   modalSaveBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   charEditPill: {
-    position: 'absolute',
+    position: "absolute",
     top: 4,
     right: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.78)",
     paddingVertical: 2,
     paddingHorizontal: 6,
     borderRadius: 10,
     borderWidth: 0.8,
-    borderColor: 'rgba(236, 72, 153, 0.7)',
+    borderColor: "rgba(236, 72, 153, 0.7)",
     gap: 3,
   },
   charEditPillText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 9,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalSectionLabel: {
     color: THEME.colors.textMuted,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.8,
     marginBottom: 8,
   },
   modalPhotoActionsRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     marginBottom: 16,
   },
   modalPhotoActionBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     padding: 10,
@@ -2786,16 +3243,16 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   modalPhotoTextCol: {
     flex: 1,
   },
   modalPhotoActionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalPhotoActionSub: {
     color: THEME.colors.textDim,
@@ -2803,9 +3260,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   modalTextHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 4,
   },
   modalHelpText: {
@@ -2815,13 +3272,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   modalSelectedPhotoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderRadius: THEME.radius.md,
     padding: 8,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: "rgba(16, 185, 129, 0.3)",
     marginBottom: 16,
     gap: 10,
   },
@@ -2835,15 +3292,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalSelectedBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
     marginBottom: 2,
   },
   modalSelectedBadgeText: {
-    color: '#10B981',
+    color: "#10B981",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalSelectedSubText: {
     color: THEME.colors.textDim,
@@ -2851,115 +3308,115 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   modalRemovePhotoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    backgroundColor: "rgba(239, 68, 68, 0.12)",
     paddingVertical: 5,
     paddingHorizontal: 8,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
+    borderColor: "rgba(239, 68, 68, 0.3)",
   },
   modalRemovePhotoText: {
-    color: '#EF4444',
+    color: "#EF4444",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalNoticeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
     borderRadius: THEME.radius.md,
     paddingVertical: 8,
     paddingHorizontal: 10,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    borderColor: "rgba(245, 158, 11, 0.35)",
     marginBottom: 14,
     gap: 8,
   },
   modalNoticeBannerText: {
     flex: 1,
-    color: '#FBBF24',
+    color: "#FBBF24",
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
     lineHeight: 15,
   },
   recaptureFrameBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
-    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+    backgroundColor: "rgba(6, 182, 212, 0.12)",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.3)',
+    borderColor: "rgba(6, 182, 212, 0.3)",
   },
   recaptureFrameBtnText: {
-    color: '#06B6D4',
+    color: "#06B6D4",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   fullFrameBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0, 0, 0, 0.88)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 16,
   },
   fullFrameModalContainer: {
-    width: '100%',
+    width: "100%",
     maxWidth: 500,
-    backgroundColor: '#1E1B2E',
+    backgroundColor: "#1E1B2E",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.35)',
-    overflow: 'hidden',
+    borderColor: "rgba(6, 182, 212, 0.35)",
+    overflow: "hidden",
   },
   fullFrameModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   fullFrameModalTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   fullFrameCloseBtn: {
     padding: 4,
   },
   fullFrameImage: {
-    width: '100%',
+    width: "100%",
     height: 260,
-    backgroundColor: '#000',
+    backgroundColor: "#000",
   },
   fullFrameFooter: {
     padding: 16,
-    backgroundColor: '#181528',
+    backgroundColor: "#181528",
     gap: 8,
   },
   fullFrameBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 5,
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    alignSelf: "flex-start",
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: "rgba(16, 185, 129, 0.3)",
   },
   fullFrameBadgeText: {
-    color: '#10B981',
+    color: "#10B981",
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.5,
   },
   fullFrameModalNotice: {

@@ -1,8 +1,11 @@
+/// <reference path="../deno.d.ts" />
+
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency, 10s audio segment mapping,
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { uploadToR2OrSupabase } from "../_shared/r2Storage.ts";
 import {
   RegExpMatcher,
   englishDataset,
@@ -379,7 +382,12 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+      // Lifecycle policy:
+      // - Micro-scene master cut: permanent (expiresAt = null, never deleted)
+      // - Friends Highlights: deleted after 14 days
+      const expiresAt = isFriendsHighlights
+        ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
       const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
@@ -391,6 +399,11 @@ Deno.serve(async (req: Request) => {
               master_video_url: masterVideoUrl,
               video_expires_at: expiresAt,
               video_expired: false,
+              final_stitch_at: new Date().toISOString(),
+              active_claim_scene_index: null,
+              active_claim_user_id: null,
+              active_claim_username: null,
+              active_claim_expires_at: null,
             })
             .eq("id", roomId);
         } catch (e) {
@@ -911,7 +924,7 @@ Deno.serve(async (req: Request) => {
     const newlyRenderedUrl = clipVideoUrls[0] || "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
     let storedVideoUrl = newlyRenderedUrl;
 
-    // Only upload to Supabase storage if we generated a real new AI video (not the static default fallback)
+    // Upload to Cloudflare R2 (or fallback to Supabase storage) if we generated a real new AI video
     const isRealAiVideo = newlyRenderedUrl.includes("fal.media") || newlyRenderedUrl.includes("fal.run") || newlyRenderedUrl.includes("bytedance");
     if (isRealAiVideo) {
       try {
@@ -921,19 +934,12 @@ Deno.serve(async (req: Request) => {
           const movieId = room.movie_id || roomId;
           const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
 
-          const { error: uploadError } = await supabase.storage
-            .from("story-media")
-            .upload(storagePath, videoBuffer, {
-              contentType: "video/mp4",
-              upsert: true,
-            });
-
-          if (!uploadError) {
-            const { data: { publicUrl } } = supabase.storage
-              .from("story-media")
-              .getPublicUrl(storagePath);
-            storedVideoUrl = publicUrl;
-          }
+          storedVideoUrl = await uploadToR2OrSupabase({
+            key: storagePath,
+            data: videoBuffer,
+            contentType: "video/mp4",
+            supabase,
+          });
         }
       } catch (err) {
         console.warn(`Video storage upload warning (using Fal CDN URL):`, err);
@@ -1050,7 +1056,12 @@ Deno.serve(async (req: Request) => {
         masterVideoUrl = "master_stitched_playlist";
       }
 
-      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+      // Lifecycle policy:
+      // - Micro-scene master cut: permanent (never expires, expiresAt = null)
+      // - Friends Highlights: deleted after 14 days
+      const expiresAt = isFriendsHighlights
+        ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
 
       const isPrimaryRoomMovie = !targetMovieId || targetMovieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
@@ -1066,6 +1077,11 @@ Deno.serve(async (req: Request) => {
               last_frame_url: finalLastFrameUrl,
               video_expires_at: expiresAt,
               video_expired: false,
+              final_stitch_at: new Date().toISOString(),
+              active_claim_scene_index: null,
+              active_claim_user_id: null,
+              active_claim_username: null,
+              active_claim_expires_at: null,
             })
             .eq("id", roomId);
         } catch (e) {
@@ -1090,7 +1106,7 @@ Deno.serve(async (req: Request) => {
 
       console.log(`🏆 Film Relay "${room.title}" completely finished with master: ${masterVideoUrl}`);
     } else {
-      // Intermediate scene: keep room open for next turn
+      // Intermediate scene: keep room open for next turn, update last_scene_rendered_at, and release claim
       const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
@@ -1101,6 +1117,11 @@ Deno.serve(async (req: Request) => {
               block_video_urls: updatedBlockUrls,
               last_frame_url: finalLastFrameUrl,
               final_video_url: storedVideoUrl,
+              last_scene_rendered_at: new Date().toISOString(),
+              active_claim_scene_index: null,
+              active_claim_user_id: null,
+              active_claim_username: null,
+              active_claim_expires_at: null,
             })
             .eq("id", roomId);
         } catch (e) {

@@ -1,3 +1,5 @@
+/// <reference path="../deno.d.ts" />
+
 // Supabase Deno Edge Function: revenuecat-webhook
 // Securely receives and validates RevenueCat in-app purchase events
 // and credits the user's balance in public.profiles.
@@ -6,20 +8,21 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
 };
 
 // Credit mapping for RevenueCat in-app purchase product IDs
 const PRODUCT_CREDIT_MAP: Record<string, number> = {
   // New DirectMemoir consumable products
-  "directmemoir_4_credits": 4,
-  "directmemoir_7_credits": 7,
-  "directmemoir_16_credits": 16,
+  directmemoir_4_credits: 4,
+  directmemoir_7_credits: 7,
+  directmemoir_16_credits: 16,
   // Legacy mappings & fallbacks
-  "cinerelay_1_film": 4,
-  "cinerelay_5_films": 16,
-  "cinerelay_15_films": 50,
-  "default_pack": 4,
+  cinerelay_1_film: 4,
+  cinerelay_5_films: 16,
+  cinerelay_15_films: 50,
+  default_pack: 4,
 };
 
 Deno.serve(async (req: Request) => {
@@ -43,7 +46,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const payload = await req.json().catch(() => ({}));
-    console.log("Received RevenueCat webhook payload:", JSON.stringify(payload));
+    console.log(
+      "Received RevenueCat webhook payload:",
+      JSON.stringify(payload),
+    );
 
     const event = payload.event || payload;
     const eventType = event.type; // e.g. "INITIAL_PURCHASE", "NON_RENEWING_PURCHASE", "RENEWAL"
@@ -70,10 +76,13 @@ Deno.serve(async (req: Request) => {
 
     if (eventType && !qualifyingEvents.includes(eventType)) {
       console.log(`Ignoring event type: ${eventType}`);
-      return new Response(JSON.stringify({ message: `Ignored event ${eventType}` }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ message: `Ignored event ${eventType}` }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
@@ -84,7 +93,7 @@ Deno.serve(async (req: Request) => {
       {
         p_rc_customer_id: appUserId,
         p_credits: creditsToGrant,
-      }
+      },
     );
 
     if (error) {
@@ -95,7 +104,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    console.log(`Granted ${creditsToGrant} credits to user ${appUserId}. New balance: ${newBalance}`);
+    console.log(
+      `Granted ${creditsToGrant} credits to user ${appUserId}. New balance: ${newBalance}`,
+    );
 
     return new Response(
       JSON.stringify({
@@ -107,7 +118,7 @@ Deno.serve(async (req: Request) => {
       {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      },
     );
   } catch (error) {
     console.error("revenuecat-webhook error:", error);
@@ -116,7 +127,7 @@ Deno.serve(async (req: Request) => {
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      },
     );
   }
 });
