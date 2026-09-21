@@ -403,10 +403,74 @@ export interface PromptAndSaveVideoParams {
   videoUrl: string;
   watermarkedUrl?: string | null;
   title: string;
+  roomId?: string;
+  movieId?: string;
+  clipUrls?: string[];
+  audioUrl?: string | null;
+  isWatermarked?: boolean;
   onStartSaving?: () => void;
   onFinishSaving?: () => void;
   onSuccess?: (isWatermarked: boolean) => void;
   onError?: (error: string) => void;
+}
+
+/**
+ * Request Modal FFmpeg cloud worker to stitch clips and optionally burn the DirectMemoir watermark.
+ */
+export async function requestStitchedVideo({
+  clipUrls,
+  audioUrl,
+  roomId,
+  movieId,
+  isWatermarked = false,
+}: {
+  clipUrls: string[];
+  audioUrl?: string | null;
+  roomId?: string;
+  movieId?: string;
+  isWatermarked?: boolean;
+}): Promise<string | null> {
+  const supabaseUrl =
+    process.env.EXPO_PUBLIC_SUPABASE_URL ||
+    "https://xglkynabkhbusmgsnnga.supabase.co";
+  const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
+  const modalWebhook =
+    "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
+
+  const videoClips = (clipUrls || []).filter(Boolean);
+  if (videoClips.length === 0) return null;
+
+  try {
+    console.log(
+      `⚡ [sharing] Requesting Modal FFmpeg stitch (watermarked: ${isWatermarked}, clips: ${videoClips.length})...`
+    );
+    const res = await fetch(modalWebhook, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        room_id: roomId || "export_room",
+        movie_id: movieId || roomId || "export_movie",
+        video_clip_urls: videoClips,
+        master_audio_url: audioUrl || "",
+        supabase_url: supabaseUrl,
+        service_role_key: anonKey,
+        is_watermarked: isWatermarked,
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && data.master_video_url) {
+        console.log(`✅ [sharing] Modal FFmpeg returned video: ${data.master_video_url}`);
+        return data.master_video_url;
+      }
+    } else {
+      console.warn(`Modal stitch worker returned HTTP ${res.status}:`, await res.text());
+    }
+  } catch (err) {
+    console.warn("requestStitchedVideo error:", err);
+  }
+  return null;
 }
 
 /**
@@ -417,13 +481,24 @@ export function promptAndSaveVideo({
   videoUrl,
   watermarkedUrl,
   title,
+  roomId,
+  movieId,
+  clipUrls,
+  audioUrl,
+  isWatermarked,
   onStartSaving,
   onFinishSaving,
   onSuccess,
   onError,
 }: PromptAndSaveVideoParams): void {
   const targetUrl = videoUrl;
-  if (!targetUrl || (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))) {
+  const hasClips = Array.isArray(clipUrls) && clipUrls.some(Boolean);
+  if (
+    !targetUrl ||
+    (!targetUrl.startsWith("http://") &&
+      !targetUrl.startsWith("https://") &&
+      !(targetUrl === "master_stitched_playlist" && hasClips))
+  ) {
     Alert.alert("Download Unavailable", "No playable video URL is available to download.");
     return;
   }
@@ -433,8 +508,77 @@ export function promptAndSaveVideo({
   const executeSave = async (isWatermarkedChoice: boolean) => {
     try {
       onStartSaving?.();
-      const saveUrl = (isWatermarkedChoice && watermarkedUrl) ? watermarkedUrl : targetUrl;
-      const fileSuffix = isWatermarkedChoice ? `${cleanTitle}_Preview` : `${cleanTitle}_Clean_HD`;
+      let saveUrl = targetUrl;
+
+      if (isWatermarkedChoice) {
+        // If we already have a pre-rendered watermarked URL that is a real single MP4, use it
+        if (
+          watermarkedUrl &&
+          watermarkedUrl !== "master_stitched_playlist" &&
+          (watermarkedUrl.startsWith("http://") || watermarkedUrl.startsWith("https://"))
+        ) {
+          saveUrl = watermarkedUrl;
+        } else {
+          // Request cloud FFmpeg worker to burn DirectMemoir preview watermark into video
+          const videoClips =
+            clipUrls && clipUrls.length > 0
+              ? clipUrls.filter(Boolean)
+              : targetUrl && targetUrl !== "master_stitched_playlist"
+                ? [targetUrl]
+                : [];
+          if (videoClips.length > 0) {
+            const generatedUrl = await requestStitchedVideo({
+              clipUrls: videoClips,
+              audioUrl,
+              roomId,
+              movieId,
+              isWatermarked: true,
+            });
+            if (generatedUrl) {
+              saveUrl = generatedUrl;
+            }
+          }
+        }
+      } else {
+        // Clean Cut (1 credit used)
+        if (
+          targetUrl === "master_stitched_playlist" ||
+          targetUrl.includes("_watermarked")
+        ) {
+          // Need clean stitched MP4
+          const videoClips =
+            clipUrls && clipUrls.length > 0
+              ? clipUrls.filter(Boolean)
+              : targetUrl && targetUrl !== "master_stitched_playlist"
+                ? [targetUrl]
+                : [];
+          if (videoClips.length > 0) {
+            const generatedCleanUrl = await requestStitchedVideo({
+              clipUrls: videoClips,
+              audioUrl,
+              roomId,
+              movieId,
+              isWatermarked: false,
+            });
+            if (generatedCleanUrl) {
+              saveUrl = generatedCleanUrl;
+            }
+          }
+        }
+      }
+
+      // If saveUrl is still playlist identifier, fall back to first clip
+      if (
+        saveUrl === "master_stitched_playlist" &&
+        clipUrls &&
+        clipUrls.length > 0
+      ) {
+        saveUrl = clipUrls[0];
+      }
+
+      const fileSuffix = isWatermarkedChoice
+        ? `${cleanTitle}_Preview`
+        : `${cleanTitle}_Clean_HD`;
       const result = await saveVideoToDevice(saveUrl, fileSuffix);
 
       if (result.success) {
@@ -447,7 +591,10 @@ export function promptAndSaveVideo({
         );
         onSuccess?.(isWatermarkedChoice);
       } else {
-        Alert.alert("Download Failed", result.error || "Could not save video to photo gallery.");
+        Alert.alert(
+          "Download Failed",
+          result.error || "Could not save video to photo gallery."
+        );
         onError?.(result.error || "Could not save video to photo gallery.");
       }
     } catch (err: any) {

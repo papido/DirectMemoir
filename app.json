@@ -6,18 +6,13 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "scheme": [
-      "directmemoir",
-      "cinerelay"
-    ],
+    "scheme": ["directmemoir", "cinerelay"],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.directmemoir.app",
+      "appleTeamId": "L9UQ55GAYZ",
       "infoPlist": {
-        "UIBackgroundModes": [
-          "audio",
-          "audio"
-        ],
+        "UIBackgroundModes": ["audio"],
         "NSMicrophoneUsageDescription": "DirectMemoir needs microphone access for voice-assisted turn recording.",
         "NSPhotoLibraryUsageDescription": "DirectMemoir allows you to upload reference art and save your generated 30-second movies to your camera roll.",
         "NSPhotoLibraryAddUsageDescription": "DirectMemoir allows you to save finished AI music videos and movies to your device photo gallery.",
@@ -28,6 +23,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
+        "resizeMode": "contain",
         "backgroundColor": "#0B0D13"
       },
       "package": "com.directmemoir.app",
@@ -76,11 +72,10 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash.png",
-          "resizeMode": "contain",
+          "resizeMode": "cover",
           "backgroundColor": "#0B0D13"
         }
       ],
-      "expo-audio",
       "expo-asset",
       "expo-web-browser"
     ],

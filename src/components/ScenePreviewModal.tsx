@@ -202,6 +202,8 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     promptAndSaveVideo({
       videoUrl: targetUrl,
       title: title || "DirectMemoir_Scene",
+      clipUrls: [targetUrl],
+      isWatermarked: watermarked,
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
       onSuccess: () => {

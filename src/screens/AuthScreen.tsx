@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
 } from "react-native";
 import {
   Film,
@@ -71,11 +72,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+        overScrollMode="never"
       >
         {/* Cinema Brand Header */}
         <View style={styles.brandHeader}>
           <View style={styles.logoBadge}>
-            <Film size={36} color="#8B5CF6" />
+            <Image
+              source={require("../../assets/icon.png")}
+              style={styles.brandLogo}
+              resizeMode="cover"
+            />
           </View>
           <Text style={styles.brandTitle}>DIRECTMEMOIR</Text>
           <Text style={styles.brandSubtitle}>
@@ -242,15 +250,24 @@ const styles = StyleSheet.create({
     marginBottom: 28,
   },
   logoBadge: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: "rgba(139, 92, 246, 0.15)",
-    borderWidth: 1.5,
-    borderColor: "rgba(139, 92, 246, 0.4)",
+    width: 76,
+    height: 76,
+    borderRadius: 22,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 14,
+    borderWidth: 1.5,
+    borderColor: "rgba(139, 92, 246, 0.4)",
+    shadowColor: "#8B5CF6",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  brandLogo: {
+    width: "100%",
+    height: "100%",
   },
   brandTitle: {
     color: "#FFF",

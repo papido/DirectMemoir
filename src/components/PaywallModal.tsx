@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect } from "react";
 import {
   Modal,
   View,
@@ -9,21 +9,32 @@ import {
   Animated,
   PanResponder,
   Dimensions,
-} from 'react-native';
-import { X, Zap, Sparkles, Check, Film, ShieldCheck, Gift } from 'lucide-react-native';
-import { usePaywallStore } from '../stores/paywallStore';
-import { useAuthStore } from '../stores/authStore';
-import { CreditPackage } from '../types';
-import { THEME } from '../constants/theme';
+} from "react-native";
+import {
+  X,
+  Zap,
+  Sparkles,
+  Check,
+  Film,
+  ShieldCheck,
+  Gift,
+} from "lucide-react-native";
+import { usePaywallStore } from "../stores/paywallStore";
+import { useAuthStore } from "../stores/authStore";
+import { CreditPackage } from "../types";
+import { THEME } from "../constants/theme";
 
-const SCREEN_HEIGHT = Dimensions.get('window').height;
+const SCREEN_HEIGHT = Dimensions.get("window").height;
 
 interface PaywallModalProps {
   visible?: boolean;
   onDismiss?: () => void;
 }
 
-export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }) => {
+export const PaywallModal: React.FC<PaywallModalProps> = ({
+  visible,
+  onDismiss,
+}) => {
   const {
     isOpen: storeIsOpen,
     packages,
@@ -90,8 +101,10 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponder: (_, gestureState) => Math.abs(gestureState.dy) > 2,
-      onMoveShouldSetPanResponderCapture: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponderCapture: (_, gestureState) =>
+        Math.abs(gestureState.dy) > 2,
       onPanResponderMove: (_, gestureState) => {
         if (gestureState.dy > 0) {
           translateY.setValue(gestureState.dy);
@@ -117,7 +130,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
           useNativeDriver: true,
         }).start();
       },
-    })
+    }),
   ).current;
 
   const handlePurchase = () => {
@@ -134,7 +147,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
       onRequestClose={() => animateDismiss()}
     >
       <View style={styles.modalOverlay}>
-        <Animated.View style={[styles.backdropBackground, { opacity: backdropOpacity }]}>
+        <Animated.View
+          style={[styles.backdropBackground, { opacity: backdropOpacity }]}
+        >
           <TouchableOpacity
             style={styles.dismissArea}
             activeOpacity={1}
@@ -143,7 +158,10 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
         </Animated.View>
         <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
           {/* Swipe Grabber Handle */}
-          <View {...panResponder.panHandlers} style={styles.grabberHandleContainer}>
+          <View
+            {...panResponder.panHandlers}
+            style={styles.grabberHandleContainer}
+          >
             <View style={styles.grabberBar} />
           </View>
 
@@ -152,15 +170,21 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
             <View style={styles.badgeRow}>
               <View style={styles.creditChip}>
                 <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-                <Text style={styles.creditChipText}>{credits} Credits Left</Text>
+                <Text style={styles.creditChipText}>
+                  {credits} Credits Left
+                </Text>
               </View>
             </View>
-            <TouchableOpacity onPress={() => animateDismiss()} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <TouchableOpacity
+              onPress={() => animateDismiss()}
+              style={styles.closeBtn}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
               <X size={20} color={THEME.colors.textMuted} />
             </TouchableOpacity>
           </View>
 
-      <View style={styles.scrollContent}>
+          <View style={styles.scrollContent}>
             {/* Title & Pitch */}
             <View style={styles.titleSection}>
               <View style={styles.crownIcon}>
@@ -168,7 +192,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
               </View>
               <Text style={styles.mainTitle}>Get Film Credits</Text>
               <Text style={styles.mainSub}>
-                1 Credit = 10s Scene Generation, Retake, or Friends Highlight. Master stitch is free with watermark or 1 credit for clean HD export.
+                1 Credit = 10s Scene Generation, Retake, or Friends Highlight.
+                Master stitch is free with watermark or 1 credit for clean HD
+                export.
               </Text>
             </View>
 
@@ -190,7 +216,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
             <View style={styles.packageList}>
               {packages.map((pkg: CreditPackage) => {
                 const isSelected = selectedPackage?.id === pkg.id;
-                const unitPrice = (parseFloat(pkg.priceString.replace('$', '')) / pkg.credits).toFixed(2);
+                const unitPrice = (
+                  parseFloat(pkg.priceString.replace("$", "")) / pkg.credits
+                ).toFixed(2);
                 return (
                   <TouchableOpacity
                     key={pkg.id}
@@ -204,11 +232,18 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
                   >
                     {pkg.popular && (
                       <View style={styles.popularBadge}>
-                        <Text style={styles.popularBadgeText}>MOST POPULAR</Text>
+                        <Text style={styles.popularBadgeText}>
+                          MOST POPULAR
+                        </Text>
                       </View>
                     )}
                     {pkg.bestValue && (
-                      <View style={[styles.popularBadge, { backgroundColor: '#10B981' }]}>
+                      <View
+                        style={[
+                          styles.popularBadge,
+                          { backgroundColor: "#10B981" },
+                        ]}
+                      >
                         <Text style={styles.popularBadgeText}>BEST VALUE</Text>
                       </View>
                     )}
@@ -245,9 +280,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
                 <ActivityIndicator color="#FFF" />
               ) : (
                 <>
-                  <Film size={18} color="#FFF" style={{ marginRight: 8 }} />
                   <Text style={styles.purchaseBtnText}>
-                    Purchase {selectedPackage?.title} ({selectedPackage?.priceString})
+                    Purchase {selectedPackage?.title} (
+                    {selectedPackage?.priceString})
                   </Text>
                 </>
               )}
@@ -257,7 +292,11 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
             <View style={styles.referralHintCard}>
               <Gift size={14} color="#F59E0B" />
               <Text style={styles.referralHintText}>
-                Want free credits? <Text style={{ color: '#F59E0B', fontWeight: '700' }}>Invite friends to your crew room</Text> to earn +1 credit for every friend who joins!
+                Want free credits?{" "}
+                <Text style={{ color: "#F59E0B", fontWeight: "700" }}>
+                  Invite friends to your crew room
+                </Text>{" "}
+                to earn +1 credit for every friend who joins!
               </Text>
             </View>
 
@@ -281,17 +320,17 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onDismiss }
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: "flex-end",
   },
   backdropBackground: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: "rgba(0, 0, 0, 0.65)",
   },
   dismissArea: {
     flex: 1,
   },
   sheet: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
@@ -303,41 +342,41 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   grabberHandleContainer: {
-    width: '100%',
-    alignItems: 'center',
+    width: "100%",
+    alignItems: "center",
     paddingTop: 4,
     paddingBottom: 4,
-    backgroundColor: 'transparent',
+    backgroundColor: "transparent",
   },
   grabberBar: {
     width: 44,
     height: 5,
     borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
+    backgroundColor: "rgba(255, 255, 255, 0.4)",
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   creditChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceHighlight,
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: THEME.radius.full,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: "rgba(245, 158, 11, 0.3)",
   },
   creditChipText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 5,
   },
   closeBtn: {
@@ -349,100 +388,100 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   titleSection: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: 20,
   },
   crownIcon: {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 10,
   },
   mainTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: "800",
     marginBottom: 6,
   },
   mainSub: {
     color: THEME.colors.textMuted,
     fontSize: 13,
-    textAlign: 'center',
+    textAlign: "center",
     lineHeight: 18,
     paddingHorizontal: 12,
   },
   errorBanner: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: "rgba(239, 68, 68, 0.15)",
     padding: 10,
     borderRadius: 8,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#EF4444',
+    borderColor: "#EF4444",
   },
   errorText: {
-    color: '#EF4444',
+    color: "#EF4444",
     fontSize: 12,
-    textAlign: 'center',
+    textAlign: "center",
   },
   successBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(16, 185, 129, 0.15)",
     padding: 10,
     borderRadius: 8,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#10B981',
+    borderColor: "#10B981",
   },
   successText: {
-    color: '#10B981',
+    color: "#10B981",
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
     marginLeft: 6,
   },
   packageList: {
     marginBottom: 16,
   },
   packageCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 16,
     marginBottom: 12,
     borderWidth: 1.5,
     borderColor: THEME.colors.border,
-    position: 'relative',
+    position: "relative",
   },
   selectedPackageCard: {
     borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    backgroundColor: "rgba(139, 92, 246, 0.08)",
   },
   popularCardBorder: {
-    borderColor: 'rgba(245, 158, 11, 0.5)',
+    borderColor: "rgba(245, 158, 11, 0.5)",
   },
   popularBadge: {
-    position: 'absolute',
+    position: "absolute",
     top: -10,
     right: 16,
-    backgroundColor: '#F59E0B',
+    backgroundColor: "#F59E0B",
     paddingVertical: 2,
     paddingHorizontal: 8,
     borderRadius: 4,
   },
   popularBadgeText: {
-    color: '#000',
+    color: "#000",
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   cardLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     flex: 1,
   },
   radioOuter: {
@@ -451,8 +490,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 2,
     borderColor: THEME.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 12,
   },
   radioInner: {
@@ -465,9 +504,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   packageTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   packageSub: {
     color: THEME.colors.textMuted,
@@ -475,12 +514,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   cardRight: {
-    alignItems: 'flex-end',
+    alignItems: "flex-end",
   },
   packagePrice: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   perFilmText: {
     color: THEME.colors.textDim,
@@ -494,8 +533,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   featureItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 6,
   },
   featCheck: {
@@ -507,9 +546,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   purchaseBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     paddingVertical: 16,
@@ -521,24 +560,24 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   purchaseBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 8,
   },
   restoreText: {
     color: THEME.colors.textDim,
     fontSize: 12,
-    textDecorationLine: 'underline',
+    textDecorationLine: "underline",
   },
   secureBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   secureText: {
     color: THEME.colors.textDim,
@@ -546,18 +585,18 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   referralHintCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.1)",
     borderRadius: THEME.radius.md,
     padding: 10,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.25)',
+    borderColor: "rgba(245, 158, 11, 0.25)",
     gap: 8,
   },
   referralHintText: {
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: "rgba(255, 255, 255, 0.8)",
     fontSize: 11,
     lineHeight: 15,
     flex: 1,

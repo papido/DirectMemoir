@@ -557,14 +557,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         });
       }
 
-      // Auto-delete short movies if all carousel scenes are empty (no scene videos and no master video)
-      list = list.filter((m) => {
-        const hasMaster = Boolean(m.final_video_url || m.master_video_url);
-        const hasBlockClips = Array.isArray(m.block_video_urls) && m.block_video_urls.some((u) => Boolean(u && u.trim()));
-        const hasTurnClips = Array.isArray(m.turns) && m.turns.some((t: any) => Boolean(t?.clip_video_url && t.clip_video_url.trim()));
-        const isCarouselEmpty = !hasMaster && !hasBlockClips && !hasTurnClips;
-        return !isCarouselEmpty;
-      });
+      // Keep all short movies (do not delete empty short movies when scenes are pending or in progress)
+      // Users can delete movies explicitly via long-press if desired.
 
       // Persist the sanitized list
       await AsyncStorage.setItem(storageKey, JSON.stringify(list));
@@ -908,6 +902,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     ? selectedRoom?.final_song_url
     : null;
 
+  const currentMovieClips: string[] = activeTurns
+    .map((t) => t.clip_video_url)
+    .filter(Boolean) as string[];
+
   // Auto-scroll to carousel when scene is submitted or during generation
   const lastTargetTurnRef = useRef<number | null>(null);
   useEffect(() => {
@@ -986,38 +984,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     activeRoom?.current_block_index,
   ]);
 
-  // Allow creating a new short movie once all scenes are completed (or final stitched video is ready):
-  // - If shortMovies has 0 movies, user can create 1.
-  // - If a movie has generated all required scenes (e.g. 3/3 scenes done) OR has a final master video, it is considered complete.
-  const hasIncompleteMovie = shortMovies.some((m) => {
-    const isMovieHighlights =
-      (m.project_type || selectedRoom?.project_type) === "friends_highlights";
-    const reqScenes = isMovieHighlights ? Math.max(1, members.length) : 3;
-
-    // If it's the currently selected movie, check allScenesCompleted (for highlights) or activeFinalVideo (for micro_scene)
-    if (m.id === currentMovie.id) {
-      return isMovieHighlights
-        ? !allScenesCompleted
-        : !(allScenesCompleted || Boolean(activeFinalVideo));
-    }
-    // For any other movie in the list, check its scenes or final video
-    const movieTurns = Array.isArray(m.turns) ? m.turns : [];
-    const movieBlocks = Array.isArray(m.block_video_urls)
-      ? m.block_video_urls
-      : [];
-    const doneTurnsCount = movieTurns.filter((t) =>
-      Boolean(t.clip_video_url),
-    ).length;
-    const doneBlocksCount = movieBlocks.filter(Boolean).length;
-    const isDone = isMovieHighlights
-      ? Math.max(doneTurnsCount, doneBlocksCount) >= reqScenes
-      : Math.max(doneTurnsCount, doneBlocksCount) >= reqScenes ||
-        Boolean(m.final_video_url || m.master_video_url);
-    return !isDone;
-  });
-
-  const canCreateNewMovie =
-    shortMovies.length === 0 ? true : !hasIncompleteMovie;
+  // Allow creating a new short movie as long as a scene generation isn't actively running
+  const canCreateNewMovie = !isGenerating;
 
   // Fetch user rooms from database on mount or when user changes
   useEffect(() => {
@@ -1579,6 +1547,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              master_watermarked_url: isWatermarkedCut
+                ? stitchedUrl
+                : m.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
             };
           }
@@ -1685,10 +1656,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     videoUrl: string,
     clipTitle: string,
     isWatermarked?: boolean,
+    watermarkedUrl?: string | null,
+    clipUrls?: string[],
+    audioUrl?: string | null,
   ) => {
     if (
       !videoUrl ||
-      (!videoUrl.startsWith("http://") && !videoUrl.startsWith("https://"))
+      (!videoUrl.startsWith("http://") &&
+        !videoUrl.startsWith("https://") &&
+        videoUrl !== "master_stitched_playlist")
     ) {
       Alert.alert(
         "Download Unavailable",
@@ -1699,7 +1675,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
     promptAndSaveVideo({
       videoUrl,
+      watermarkedUrl,
       title: clipTitle,
+      isWatermarked,
+      roomId: selectedRoom?.id,
+      movieId: currentMovie?.id,
+      clipUrls:
+        clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
+      audioUrl: audioUrl || activeFinalSong,
       onStartSaving: () =>
         setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: true })),
       onFinishSaving: () =>
@@ -1718,8 +1701,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     if (!selectedRoom) return;
     if (!canCreateNewMovie) {
       Alert.alert(
-        "Short Movie In Progress",
-        "You can only work on 1 short movie at a time. Please complete all 3 scenes of your current movie before starting a new one.",
+        "Scene Generation In Progress",
+        "Please wait until the current scene finishes rendering before starting a new movie.",
         [{ text: "Got it" }],
       );
       return;
@@ -1741,8 +1724,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
     if (!canCreateNewMovie) {
       Alert.alert(
-        "Short Movie In Progress",
-        "Please finish all 3 scenes of your current movie before creating a new one.",
+        "Scene Generation In Progress",
+        "Please wait until the current scene finishes rendering before creating a new movie.",
         [{ text: "OK" }],
       );
       setIsSceneTitleModalOpen(false);
@@ -1757,93 +1740,28 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         ? `Friends Highlights ${shortMovies.length + 1}`
         : `Micro-Scene ${shortMovies.length + 1}`);
 
-    const isUntouchedBlankPlaceholder =
-      shortMovies.length === 1 &&
-      (!shortMovies[0]?.turns || shortMovies[0].turns.length === 0) &&
-      (!shortMovies[0]?.block_video_urls ||
-        shortMovies[0].block_video_urls.length === 0) &&
-      !shortMovies[0]?.final_video_url &&
-      !shortMovies[0]?.master_video_url;
-
     let updatedMovies: ShortMovieItem[];
     let activeMovieId: string;
 
-    if (shortMovies.length === 0) {
-      activeMovieId = "movie_" + Date.now();
-      const newMovie: ShortMovieItem = {
-        id: activeMovieId,
-        title: sceneTitle,
-        project_type: directMode,
-        duration_mode: "30s",
-        genre: selectedRoom.genre || "Cinematic",
-        created_at: new Date().toISOString(),
-        final_video_url: null,
-        master_video_url: null,
-        character_a_url: null,
-        character_b_url: null,
-        character_a_desc: "",
-        character_b_desc: "",
-        reference_images: [],
-        turns: [],
-      };
-      updatedMovies = [newMovie];
-    } else if (isUntouchedBlankPlaceholder) {
-      // Re-use and configure the untouched blank placeholder (0 scenes recorded)
-      activeMovieId = shortMovies[0].id;
-      const updatedFirstMovie: ShortMovieItem = {
-        ...(shortMovies[0] || {}),
-        id: activeMovieId,
-        title: sceneTitle,
-        project_type: directMode,
-        duration_mode: "30s",
-        genre: selectedRoom.genre || "Cinematic",
-        created_at:
-          shortMovies[0]?.created_at ||
-          selectedRoom.created_at ||
-          new Date().toISOString(),
-        final_video_url: null,
-        master_video_url: null,
-        character_a_url: shortMovies[0]?.character_a_url || null,
-        character_b_url: shortMovies[0]?.character_b_url || null,
-        character_a_desc: shortMovies[0]?.character_a_desc || "",
-        character_b_desc: shortMovies[0]?.character_b_desc || "",
-        reference_images: shortMovies[0]?.reference_images || [],
-        turns: [],
-      };
-      updatedMovies = [updatedFirstMovie];
-    } else {
-      // If there's an untouched blank placeholder titled after the room (e.g. 'Eaty') with no turns or clips, remove it so it doesn't linger as a ghost movie
-      const cleanExistingMovies = shortMovies.filter((m) => {
-        const isUntouchedRoomPlaceholder =
-          m.id === selectedRoom.id &&
-          (!m.turns || m.turns.length === 0) &&
-          (!m.block_video_urls || m.block_video_urls.length === 0) &&
-          !m.final_video_url &&
-          !m.master_video_url;
-        return !isUntouchedRoomPlaceholder;
-      });
-
-      // User is adding a NEW short movie to the crew room alongside existing ones!
-      // Put new movie at the most left (index 0) of the list with fresh independent character slots and empty turns
-      activeMovieId = "movie_" + Date.now();
-      const newMovie: ShortMovieItem = {
-        id: activeMovieId,
-        title: sceneTitle,
-        project_type: directMode,
-        duration_mode: "30s",
-        genre: selectedRoom.genre || "Cinematic",
-        created_at: new Date().toISOString(),
-        final_video_url: null,
-        master_video_url: null,
-        character_a_url: null,
-        character_b_url: null,
-        character_a_desc: "",
-        character_b_desc: "",
-        reference_images: [],
-        turns: [],
-      };
-      updatedMovies = [newMovie, ...cleanExistingMovies];
-    }
+    // User is adding a new short movie to the crew room alongside existing ones!
+    activeMovieId = "movie_" + Date.now();
+    const newMovie: ShortMovieItem = {
+      id: activeMovieId,
+      title: sceneTitle,
+      project_type: directMode,
+      duration_mode: "30s",
+      genre: selectedRoom.genre || "Cinematic",
+      created_at: new Date().toISOString(),
+      final_video_url: null,
+      master_video_url: null,
+      character_a_url: null,
+      character_b_url: null,
+      character_a_desc: "",
+      character_b_desc: "",
+      reference_images: [],
+      turns: [],
+    };
+    updatedMovies = [newMovie, ...shortMovies];
 
     setShortMovies(updatedMovies);
     setSelectedMovieId(activeMovieId);
@@ -1881,19 +1799,24 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     };
 
     try {
+      const isOnlyMovie = shortMovies.length === 0;
       await updateRoom(selectedRoom.id, {
         project_type: directMode,
         duration_mode: "30s",
         genre: updatedRoom.genre,
         status: "in_progress",
         current_scene_title: sceneTitle,
-        original_character_a_url: null,
-        character_a_url: null,
-        character_b_url: null,
-        character_a_desc: "",
-        character_b_desc: "",
-        reference_images: [],
-        block_video_urls: [],
+        ...(isOnlyMovie
+          ? {
+              original_character_a_url: null,
+              character_a_url: null,
+              character_b_url: null,
+              character_a_desc: "",
+              character_b_desc: "",
+              reference_images: [],
+              block_video_urls: [],
+            }
+          : {}),
       });
     } catch (err) {
       console.warn("Failed to update room mode before directing:", err);
@@ -3404,13 +3327,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     disabled={
                                       downloadingClipMap[activeFinalVideo]
                                     }
-                                    onPress={() =>
-                                      handleDownloadMovieClip(
-                                        activeFinalVideo,
-                                        `${currentMovie.title || "Movie"}_MasterCut`,
-                                        Boolean(currentMovie.is_watermarked),
-                                      )
-                                    }
+                                     onPress={() =>
+                                       handleDownloadMovieClip(
+                                         activeFinalVideo,
+                                         `${currentMovie.title || "Movie"}_MasterCut`,
+                                         Boolean(currentMovie.is_watermarked),
+                                         currentMovie.master_watermarked_url ||
+                                           (currentMovie.is_watermarked
+                                             ? activeFinalVideo
+                                             : null),
+                                         currentMovieClips,
+                                         activeFinalSong,
+                                       )
+                                     }
                                   >
                                     {downloadingClipMap[activeFinalVideo] ? (
                                       <ActivityIndicator

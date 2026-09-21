@@ -56,6 +56,10 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
       videoUrl: urlToSave,
       watermarkedUrl: room.master_watermarked_url || (room.is_watermarked ? urlToSave : null),
       title: room.title || "DirectMemoir_Film",
+      roomId: room.id,
+      clipUrls: room.block_video_urls || [],
+      audioUrl: room.final_song_url,
+      isWatermarked: Boolean(room.is_watermarked),
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
       onSuccess: () => {

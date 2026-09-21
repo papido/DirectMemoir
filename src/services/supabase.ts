@@ -153,7 +153,7 @@ export async function invokeOrchestrateMedia(
   try {
     const targetMovieId = movieId || room?.movie_id;
     const { data, error } = await supabase.functions.invoke('orchestrate-media', {
-      body: { roomId, movieId: targetMovieId, blockIndex, forceMock, turnIndex, room, turns, isFinal },
+      body: { roomId, movieId: targetMovieId, blockIndex, forceMock, turnIndex, room, turns, isFinal, is_watermarked: room?.is_watermarked },
     });
 
     if (error) {
