@@ -28,6 +28,7 @@ import {
 import * as Clipboard from "expo-clipboard";
 import { useAuthStore } from "../stores/authStore";
 import { useRoomStore } from "../stores/roomStore";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CreditBadge } from "../components/CreditBadge";
 import { inviteViaWhatsApp, inviteViaIMessage } from "../services/sharing";
 import { StoryRoom, ProjectType } from "../types";
@@ -50,6 +51,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenPremiere,
   onOpenProfile,
 }) => {
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const { userRooms, joinRoomById } = useRoomStore();
   const [selectedMode, setSelectedMode] =
@@ -194,7 +196,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   return (
     <View style={styles.container}>
       {/* Top Navigation Bar */}
-      <View style={styles.topBar}>
+      <View
+        style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
+      >
         <TouchableOpacity
           style={styles.userProfile}
           onPress={() => onOpenProfile?.()}
@@ -208,13 +212,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             }}
             style={styles.avatar}
           />
-          <View>
+          <View style={{ flexShrink: 1 }}>
             <View
               style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
             >
               <Text style={styles.greeting}>Director 🎬</Text>
             </View>
-            <Text style={styles.username}>@{user?.username || "Guest"}</Text>
+            <Text style={styles.username} numberOfLines={1}>
+              @{user?.username || "Guest"}
+            </Text>
           </View>
         </TouchableOpacity>
 
@@ -448,11 +454,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
     backgroundColor: THEME.colors.surface,
+    zIndex: 100,
+    elevation: 10,
   },
   userProfile: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    flexShrink: 1,
+    marginRight: 10,
   },
   avatar: {
     width: 38,

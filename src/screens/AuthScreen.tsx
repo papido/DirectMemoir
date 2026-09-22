@@ -25,12 +25,14 @@ import {
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { THEME } from "../constants/theme";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface AuthScreenProps {
   onAuthenticated: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
+  const insets = useSafeAreaInsets();
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -87,7 +89,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     >
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: insets.top + 56 },
+        ]}
         keyboardShouldPersistTaps="handled"
         bounces={true}
         alwaysBounceVertical={true}
@@ -182,7 +187,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               activeOpacity={0.7}
             >
               <Text style={styles.privacyNoticeText}>
-                By creating an account, you agree to our{" "}
+                By creating an account, you agree to our{"\n"}
                 <Text style={styles.privacyLinkText}>Privacy Policy</Text>
               </Text>
             </TouchableOpacity>

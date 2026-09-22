@@ -1,33 +1,39 @@
 // CineRelay: Main Application Entry & Native Stack Navigation
-import React, { useEffect } from 'react';
-import { StyleSheet, View, ActivityIndicator } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
-import * as Linking from 'expo-linking';
-import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
-import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useEffect } from "react";
+import { StyleSheet, View, ActivityIndicator } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import * as Linking from "expo-linking";
+import {
+  NavigationContainer,
+  NavigationContainerRef,
+} from "@react-navigation/native";
+import {
+  createNativeStackNavigator,
+  NativeStackScreenProps,
+} from "@react-navigation/native-stack";
 
-import { useAuthStore } from './src/stores/authStore';
-import { useRoomStore } from './src/stores/roomStore';
-import { AuthScreen } from './src/screens/AuthScreen';
-import { HomeScreen } from './src/screens/HomeScreen';
-import { CreateRoomScreen } from './src/screens/CreateRoomScreen';
-import { LobbyScreen } from './src/screens/LobbyScreen';
-import { StoryRoomScreen } from './src/screens/StoryRoomScreen';
-import { FilmPremiereScreen } from './src/screens/FilmPremiereScreen';
-import { MainTabNavigator } from './src/navigation/MainTabNavigator';
-import { DirectorProfileModal } from './src/components/DirectorProfileModal';
-import { PaywallModal } from './src/components/PaywallModal';
-import { usePaywallStore } from './src/stores/paywallStore';
-import { StoryRoom, ProjectType } from './src/types';
-import { THEME } from './src/constants/theme';
+import { useAuthStore } from "./src/stores/authStore";
+import { useRoomStore } from "./src/stores/roomStore";
+import { AuthScreen } from "./src/screens/AuthScreen";
+import { HomeScreen } from "./src/screens/HomeScreen";
+import { CreateRoomScreen } from "./src/screens/CreateRoomScreen";
+import { LobbyScreen } from "./src/screens/LobbyScreen";
+import { StoryRoomScreen } from "./src/screens/StoryRoomScreen";
+import { FilmPremiereScreen } from "./src/screens/FilmPremiereScreen";
+import { MainTabNavigator } from "./src/navigation/MainTabNavigator";
+import { DirectorProfileModal } from "./src/components/DirectorProfileModal";
+import { PaywallModal } from "./src/components/PaywallModal";
+import { usePaywallStore } from "./src/stores/paywallStore";
+import { StoryRoom, ProjectType } from "./src/types";
+import { THEME } from "./src/constants/theme";
 
 export type RootStackParamList = {
   MainTabs: undefined;
   Home: undefined;
   CreateRoom: { initialProjectType?: ProjectType } | undefined;
   Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
-  StoryRoom: { room: StoryRoom; originTab?: 'HomeTab' | 'CrewTab' };
+  StoryRoom: { room: StoryRoom; originTab?: "HomeTab" | "CrewTab" };
   FilmPremiere: { room: StoryRoom };
 };
 
@@ -37,21 +43,27 @@ function extractRoomIdFromUrl(url: string): string | null {
   if (!url) return null;
   try {
     const parsed = Linking.parse(url);
-    if (parsed.queryParams?.roomId && typeof parsed.queryParams.roomId === 'string') {
+    if (
+      parsed.queryParams?.roomId &&
+      typeof parsed.queryParams.roomId === "string"
+    ) {
       return parsed.queryParams.roomId.trim();
     }
-    if (parsed.queryParams?.room && typeof parsed.queryParams.room === 'string') {
+    if (
+      parsed.queryParams?.room &&
+      typeof parsed.queryParams.room === "string"
+    ) {
       return parsed.queryParams.room.trim();
     }
     // Handling directmemoir://room/{id} or cinerelay://room/{id} where hostname='room' and path='{id}'
-    if (parsed.hostname === 'room' && parsed.path) {
-      const clean = parsed.path.replace(/^\//, '').split('/')[0]?.trim();
+    if (parsed.hostname === "room" && parsed.path) {
+      const clean = parsed.path.replace(/^\//, "").split("/")[0]?.trim();
       if (clean) return clean;
     }
     // Handling exp://.../--/room/{id} or https://.../room/{id}
     if (parsed.path) {
-      const parts = parsed.path.split('/');
-      const roomIdx = parts.indexOf('room');
+      const parts = parsed.path.split("/");
+      const roomIdx = parts.indexOf("room");
       if (roomIdx !== -1 && parts[roomIdx + 1]) {
         return parts[roomIdx + 1].trim();
       }
@@ -62,7 +74,7 @@ function extractRoomIdFromUrl(url: string): string | null {
       return match[1].trim();
     }
   } catch (err) {
-    console.warn('Error parsing deep link url:', err);
+    console.warn("Error parsing deep link url:", err);
   }
   return null;
 }
@@ -71,7 +83,8 @@ export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
   const { joinRoomById, resetActiveRoom } = useRoomStore();
   const [isProfileOpen, setIsProfileOpen] = React.useState(false);
-  const navigationRef = React.useRef<NavigationContainerRef<RootStackParamList>>(null);
+  const navigationRef =
+    React.useRef<NavigationContainerRef<RootStackParamList>>(null);
 
   // Initialize Auth and Deep Linking
   useEffect(() => {
@@ -83,7 +96,11 @@ export default function App() {
       if (!url) return;
 
       // Handle OAuth Redirect / Auth Callback
-      if (url.includes('auth/callback') || url.includes('#access_token') || url.includes('code=')) {
+      if (
+        url.includes("auth/callback") ||
+        url.includes("#access_token") ||
+        url.includes("code=")
+      ) {
         await useAuthStore.getState().handleOAuthCallback(url);
         return;
       }
@@ -102,8 +119,8 @@ export default function App() {
           const room = useRoomStore.getState().activeRoom;
           if (room && navigationRef.current) {
             // Join room crew members: navigate to Crew tab with this room selected (NOT starting movies automatically)
-            navigationRef.current.navigate('MainTabs', {
-              screen: 'CrewTab',
+            navigationRef.current.navigate("MainTabs", {
+              screen: "CrewTab",
               params: { selectedRoomId: room.id },
             } as any);
           }
@@ -115,7 +132,7 @@ export default function App() {
       if (url) handleDeepLink({ url });
     });
 
-    const sub = Linking.addEventListener('url', handleDeepLink);
+    const sub = Linking.addEventListener("url", handleDeepLink);
     return () => sub.remove();
   }, []);
 
@@ -129,19 +146,21 @@ export default function App() {
   // Show loading indicator during initial auth check
   if (authLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={THEME.colors.primary} />
-      </View>
+      <SafeAreaProvider>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={THEME.colors.primary} />
+        </View>
+      </SafeAreaProvider>
     );
   }
 
   // If user is not logged in, gate strictly on AuthScreen
   if (!user) {
     return (
-      <>
+      <SafeAreaProvider>
         <StatusBar style="light" />
         <AuthScreen onAuthenticated={() => {}} />
-      </>
+      </SafeAreaProvider>
     );
   }
 
@@ -150,119 +169,147 @@ export default function App() {
       <View style={styles.container}>
         <StatusBar style="light" />
         <NavigationContainer ref={navigationRef}>
-        <Stack.Navigator
-          initialRouteName="MainTabs"
-          screenOptions={{
-            headerShown: false,
-            gestureEnabled: true,
-            fullScreenGestureEnabled: true,
-            animation: 'slide_from_right',
-            contentStyle: { backgroundColor: THEME.colors.background },
-          }}
-        >
-          <Stack.Screen name="MainTabs">
-            {({ navigation }) => (
-              <MainTabNavigator
-                onOpenCreate={(mode) => {
-                  navigation.navigate('CreateRoom', { initialProjectType: mode || 'micro_scene' });
-                }}
-                onOpenRoom={(room, directToStory, originTab) => {
-                  if (directToStory) {
-                    navigation.navigate('StoryRoom', { room, originTab });
-                  } else if (room.status === 'completed') {
-                    navigation.navigate('FilmPremiere', { room });
-                  } else if (room.status === 'in_progress') {
-                    navigation.navigate('StoryRoom', { room, originTab });
-                  } else if (room.status === 'generating_media') {
-                    navigation.navigate('MainTabs', { screen: 'CrewTab', params: { selectedRoomId: room.id } } as any);
-                  } else {
-                    navigation.navigate('Lobby', { room });
+          <Stack.Navigator
+            initialRouteName="MainTabs"
+            screenOptions={{
+              headerShown: false,
+              gestureEnabled: true,
+              fullScreenGestureEnabled: true,
+              animation: "slide_from_right",
+              contentStyle: { backgroundColor: THEME.colors.background },
+            }}
+          >
+            <Stack.Screen name="MainTabs">
+              {({ navigation }) => (
+                <MainTabNavigator
+                  onOpenCreate={(mode) => {
+                    navigation.navigate("CreateRoom", {
+                      initialProjectType: mode || "micro_scene",
+                    });
+                  }}
+                  onOpenRoom={(room, directToStory, originTab) => {
+                    if (directToStory) {
+                      navigation.navigate("StoryRoom", { room, originTab });
+                    } else if (room.status === "completed") {
+                      navigation.navigate("FilmPremiere", { room });
+                    } else if (room.status === "in_progress") {
+                      navigation.navigate("StoryRoom", { room, originTab });
+                    } else if (room.status === "generating_media") {
+                      navigation.navigate("MainTabs", {
+                        screen: "CrewTab",
+                        params: { selectedRoomId: room.id },
+                      } as any);
+                    } else {
+                      navigation.navigate("Lobby", { room });
+                    }
+                  }}
+                  onOpenPremiere={(room) => {
+                    navigation.navigate("FilmPremiere", { room });
+                  }}
+                  onOpenProfileModal={() => {
+                    setIsProfileOpen(true);
+                  }}
+                />
+              )}
+            </Stack.Screen>
+
+            <Stack.Screen name="CreateRoom">
+              {({
+                route,
+                navigation,
+              }: NativeStackScreenProps<RootStackParamList, "CreateRoom">) => (
+                <CreateRoomScreen
+                  initialProjectType={
+                    route.params?.initialProjectType || "micro_scene"
                   }
-                }}
-                onOpenPremiere={(room) => {
-                  navigation.navigate('FilmPremiere', { room });
-                }}
-                onOpenProfileModal={() => {
-                  setIsProfileOpen(true);
-                }}
-              />
-            )}
-          </Stack.Screen>
+                  onBack={() => navigation.goBack()}
+                  onRoomCreated={(room) => {
+                    navigation.replace("Lobby", { room });
+                  }}
+                />
+              )}
+            </Stack.Screen>
 
-          <Stack.Screen name="CreateRoom">
-            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'CreateRoom'>) => (
-              <CreateRoomScreen
-                initialProjectType={route.params?.initialProjectType || 'micro_scene'}
-                onBack={() => navigation.goBack()}
-                onRoomCreated={(room) => {
-                  navigation.replace('Lobby', { room });
-                }}
-              />
-            )}
-          </Stack.Screen>
+            <Stack.Screen name="Lobby">
+              {({
+                route,
+                navigation,
+              }: NativeStackScreenProps<RootStackParamList, "Lobby">) => (
+                <LobbyScreen
+                  room={route.params.room}
+                  openCheckInOnLoad={route.params.openCheckInOnLoad}
+                  onBack={() => {
+                    resetActiveRoom();
+                    navigation.navigate("MainTabs");
+                  }}
+                  onStartStory={() => {
+                    navigation.navigate("StoryRoom", {
+                      room: route.params.room,
+                    });
+                  }}
+                />
+              )}
+            </Stack.Screen>
 
-          <Stack.Screen name="Lobby">
-            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'Lobby'>) => (
-              <LobbyScreen
-                room={route.params.room}
-                openCheckInOnLoad={route.params.openCheckInOnLoad}
-                onBack={() => {
-                  resetActiveRoom();
-                  navigation.navigate('MainTabs');
-                }}
-                onStartStory={() => {
-                  navigation.navigate('StoryRoom', { room: route.params.room });
-                }}
-              />
-            )}
-          </Stack.Screen>
+            <Stack.Screen name="StoryRoom">
+              {({
+                route,
+                navigation,
+              }: NativeStackScreenProps<RootStackParamList, "StoryRoom">) => (
+                <StoryRoomScreen
+                  room={route.params.room}
+                  onBack={() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else if (route.params.originTab) {
+                      navigation.navigate("MainTabs", {
+                        screen: route.params.originTab,
+                      } as any);
+                    } else {
+                      navigation.navigate("MainTabs");
+                    }
+                  }}
+                />
+              )}
+            </Stack.Screen>
 
-          <Stack.Screen name="StoryRoom">
-            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'StoryRoom'>) => (
-              <StoryRoomScreen
-                room={route.params.room}
-                onBack={() => {
-                  if (navigation.canGoBack()) {
-                    navigation.goBack();
-                  } else if (route.params.originTab) {
-                    navigation.navigate('MainTabs', { screen: route.params.originTab } as any);
-                  } else {
-                    navigation.navigate('MainTabs');
-                  }
-                }}
-              />
-            )}
-          </Stack.Screen>
+            <Stack.Screen name="FilmPremiere">
+              {({
+                route,
+                navigation,
+              }: NativeStackScreenProps<
+                RootStackParamList,
+                "FilmPremiere"
+              >) => (
+                <FilmPremiereScreen
+                  room={route.params.room}
+                  onBack={() => {
+                    resetActiveRoom();
+                    navigation.navigate("MainTabs");
+                  }}
+                  onNewFilm={() => {
+                    resetActiveRoom();
+                    navigation.navigate("CreateRoom", {
+                      initialProjectType: "micro_scene",
+                    });
+                  }}
+                />
+              )}
+            </Stack.Screen>
+          </Stack.Navigator>
+        </NavigationContainer>
 
-          <Stack.Screen name="FilmPremiere">
-            {({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'FilmPremiere'>) => (
-              <FilmPremiereScreen
-                room={route.params.room}
-                onBack={() => {
-                  resetActiveRoom();
-                  navigation.navigate('MainTabs');
-                }}
-                onNewFilm={() => {
-                  resetActiveRoom();
-                  navigation.navigate('CreateRoom', { initialProjectType: 'micro_scene' });
-                }}
-              />
-            )}
-          </Stack.Screen>
-        </Stack.Navigator>
-      </NavigationContainer>
+        {/* Global React Native Modals */}
+        <PaywallModal />
 
-      {/* Global React Native Modals */}
-      <PaywallModal />
-
-      <DirectorProfileModal
-        visible={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        onSwitchAccount={() => setIsProfileOpen(false)}
-      />
-    </View>
-  </SafeAreaProvider>
-);
+        <DirectorProfileModal
+          visible={isProfileOpen}
+          onClose={() => setIsProfileOpen(false)}
+          onSwitchAccount={() => setIsProfileOpen(false)}
+        />
+      </View>
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -273,7 +320,7 @@ const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
     backgroundColor: THEME.colors.background,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

@@ -44,6 +44,7 @@ import {
 import { useAuthStore } from "../stores/authStore";
 import { useRoomStore } from "../stores/roomStore";
 import { usePaywallStore } from "../stores/paywallStore";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { invokeOrchestrateMedia } from "../services/supabase";
 import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
 import { CreditBadge } from "../components/CreditBadge";
@@ -88,6 +89,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   onOpenRoom,
   onOpenCreate,
 }) => {
+  const insets = useSafeAreaInsets();
   const currentUser = useAuthStore((s) => s.user);
   const {
     userRooms,
@@ -1680,8 +1682,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       isWatermarked,
       roomId: selectedRoom?.id,
       movieId: currentMovie?.id,
-      clipUrls:
-        clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
+      clipUrls: clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
       audioUrl: audioUrl || activeFinalSong,
       onStartSaving: () =>
         setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: true })),
@@ -1876,12 +1877,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   return (
     <View style={styles.container}>
       {/* Top Bar */}
-      <View style={styles.topBar}>
+      <View
+        style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
+      >
         <View style={styles.headerTitleRow}>
           <View style={styles.crewIconBadge}>
             <Users size={18} color={THEME.colors.primary} />
           </View>
-          <View>
+          <View style={{ flexShrink: 1 }}>
             <Text style={styles.headerTitle}>Film Crew</Text>
             <Text style={styles.headerSubtitle}>
               Direct together in real-time
@@ -2451,32 +2454,63 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
 
                       // Calculate dynamic cloud storage expiry for micro-scenes and friends highlights
-                      const effectiveFinalStitchAt = currentMovie.final_stitch_at || selectedRoom?.final_stitch_at;
-                      const effectiveVideoExpiresAt = currentMovie.video_expires_at || selectedRoom?.video_expires_at;
-                      const effectiveLastRenderedAt = currentMovie.last_scene_rendered_at || selectedRoom?.last_scene_rendered_at;
+                      const effectiveFinalStitchAt =
+                        currentMovie.final_stitch_at ||
+                        selectedRoom?.final_stitch_at;
+                      const effectiveVideoExpiresAt =
+                        currentMovie.video_expires_at ||
+                        selectedRoom?.video_expires_at;
+                      const effectiveLastRenderedAt =
+                        currentMovie.last_scene_rendered_at ||
+                        selectedRoom?.last_scene_rendered_at;
 
                       let sceneExpiryBadgeText = "";
                       if (isFriendsHighlights) {
                         if (effectiveVideoExpiresAt) {
-                          const diffMs = new Date(effectiveVideoExpiresAt).getTime() - Date.now();
-                          const days = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+                          const diffMs =
+                            new Date(effectiveVideoExpiresAt).getTime() -
+                            Date.now();
+                          const days = Math.max(
+                            1,
+                            Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
+                          );
                           sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"}`;
                         } else {
                           sceneExpiryBadgeText = "Expires in 14 days";
                         }
                       } else {
                         if (effectiveFinalStitchAt) {
-                          const expireMs = new Date(effectiveFinalStitchAt).getTime() + 7 * 24 * 60 * 60 * 1000;
+                          const expireMs =
+                            new Date(effectiveFinalStitchAt).getTime() +
+                            7 * 24 * 60 * 60 * 1000;
                           const diffMs = expireMs - Date.now();
-                          const days = Math.max(1, Math.min(7, Math.ceil(diffMs / (1000 * 60 * 60 * 24))));
+                          const days = Math.max(
+                            1,
+                            Math.min(
+                              7,
+                              Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
+                            ),
+                          );
                           sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"}`;
                         } else {
-                          const baseTime = effectiveLastRenderedAt || turn?.created_at || currentMovie.created_at || selectedRoom?.created_at;
+                          const baseTime =
+                            effectiveLastRenderedAt ||
+                            turn?.created_at ||
+                            currentMovie.created_at ||
+                            selectedRoom?.created_at;
                           let days = 3;
                           if (baseTime) {
-                            const expireMs = new Date(baseTime).getTime() + 3 * 24 * 60 * 60 * 1000;
+                            const expireMs =
+                              new Date(baseTime).getTime() +
+                              3 * 24 * 60 * 60 * 1000;
                             const diffMs = expireMs - Date.now();
-                            days = Math.max(1, Math.min(3, Math.ceil(diffMs / (1000 * 60 * 60 * 24))));
+                            days = Math.max(
+                              1,
+                              Math.min(
+                                3,
+                                Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
+                              ),
+                            );
                           }
                           sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"} if not stitched`;
                         }
@@ -2765,7 +2799,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                       const isClaimActive = Boolean(
                         selectedRoom?.active_claim_expires_at &&
-                        new Date(selectedRoom.active_claim_expires_at).getTime() > Date.now(),
+                        new Date(
+                          selectedRoom.active_claim_expires_at,
+                        ).getTime() > Date.now(),
                       );
 
                       const isClaimedByMe = Boolean(
@@ -2814,11 +2850,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     activeOpacity={0.8}
                                     onPress={async () => {
                                       if (selectedRoom?.id) {
-                                        const res = await useRoomStore.getState().claimScene(
-                                          selectedRoom.id,
-                                          sceneNum,
-                                          currentUser?.username || "Director",
-                                        );
+                                        const res = await useRoomStore
+                                          .getState()
+                                          .claimScene(
+                                            selectedRoom.id,
+                                            sceneNum,
+                                            currentUser?.username || "Director",
+                                          );
                                         if (res.success) {
                                           handleDirectThisScene(true);
                                         } else if (res.claimed_by) {
@@ -2857,12 +2895,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={[
                                     styles.lockedBadge,
                                     {
-                                      backgroundColor: "rgba(245, 158, 11, 0.2)",
+                                      backgroundColor:
+                                        "rgba(245, 158, 11, 0.2)",
                                       borderColor: "rgba(245, 158, 11, 0.4)",
                                     },
                                   ]}
                                 >
-                                  <Text style={[styles.lockedBadgeText, { color: "#F59E0B" }]}>
+                                  <Text
+                                    style={[
+                                      styles.lockedBadgeText,
+                                      { color: "#F59E0B" },
+                                    ]}
+                                  >
                                     RESERVED
                                   </Text>
                                 </View>
@@ -2871,12 +2915,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={[
                                     styles.currentTurnBadge,
                                     {
-                                      backgroundColor: "rgba(16, 185, 129, 0.2)",
+                                      backgroundColor:
+                                        "rgba(16, 185, 129, 0.2)",
                                       borderColor: "rgba(16, 185, 129, 0.4)",
                                     },
                                   ]}
                                 >
-                                  <Text style={[styles.currentTurnBadgeText, { color: "#10B981" }]}>
+                                  <Text
+                                    style={[
+                                      styles.currentTurnBadgeText,
+                                      { color: "#10B981" },
+                                    ]}
+                                  >
                                     RESERVED BY YOU
                                   </Text>
                                 </View>
@@ -2948,21 +2998,29 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   Play 10s Scene Video
                                 </Text>
                               </View>
-                              <View style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 6,
-                                marginTop: 8,
-                                alignSelf: "center",
-                                backgroundColor: "rgba(255, 255, 255, 0.08)",
-                                borderWidth: 1,
-                                borderColor: "rgba(6, 182, 212, 0.3)",
-                                paddingHorizontal: 12,
-                                paddingVertical: 5,
-                                borderRadius: 12,
-                              }}>
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  marginTop: 8,
+                                  alignSelf: "center",
+                                  backgroundColor: "rgba(255, 255, 255, 0.08)",
+                                  borderWidth: 1,
+                                  borderColor: "rgba(6, 182, 212, 0.3)",
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 5,
+                                  borderRadius: 12,
+                                }}
+                              >
                                 <Cloud size={13} color="#06B6D4" />
-                                <Text style={{ fontSize: 12, fontWeight: "600", color: "#E2E8F0" }}>
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: "600",
+                                    color: "#E2E8F0",
+                                  }}
+                                >
                                   Cloud Storage • {sceneExpiryBadgeText}
                                 </Text>
                               </View>
@@ -2992,7 +3050,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 <View
                                   style={[
                                     styles.carouselLockedIconWrap,
-                                    { backgroundColor: "rgba(245, 158, 11, 0.2)" },
+                                    {
+                                      backgroundColor:
+                                        "rgba(245, 158, 11, 0.2)",
+                                    },
                                   ]}
                                 >
                                   <Lock size={16} color="#F59E0B" />
@@ -3015,7 +3076,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     lineHeight: 15,
                                   }}
                                 >
-                                  Reserved for production (15-min lease). Scene is locked so only 1 user can generate video at a time.
+                                  Reserved for production (15-min lease). Scene
+                                  is locked so only 1 user can generate video at
+                                  a time.
                                 </Text>
                               </View>
                             ) : isClaimedByMe ? (
@@ -3025,7 +3088,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     styles.carouselDirectActionBox,
                                     {
                                       borderColor: "#10B981",
-                                      backgroundColor: "rgba(16, 185, 129, 0.12)",
+                                      backgroundColor:
+                                        "rgba(16, 185, 129, 0.12)",
                                     },
                                   ]}
                                   activeOpacity={0.85}
@@ -3034,7 +3098,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   <View
                                     style={[
                                       styles.carouselDirectIconCircle,
-                                      { backgroundColor: "rgba(16, 185, 129, 0.2)" },
+                                      {
+                                        backgroundColor:
+                                          "rgba(16, 185, 129, 0.2)",
+                                      },
                                     ]}
                                   >
                                     <Clapperboard size={20} color="#10B981" />
@@ -3048,12 +3115,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     🎯 Director's Chair Reserved!
                                   </Text>
                                   <Text style={styles.carouselDirectPromptSub}>
-                                    You hold the lock. Tap to write script & render 10s video.
+                                    You hold the lock. Tap to write script &
+                                    render 10s video.
                                   </Text>
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
-                                  style={{ alignItems: "center", paddingVertical: 6 }}
+                                  style={{
+                                    alignItems: "center",
+                                    paddingVertical: 6,
+                                  }}
                                   activeOpacity={0.7}
                                   onPress={async () => {
                                     if (selectedRoom?.id) {
@@ -3108,7 +3179,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       } else {
                                         Alert.alert(
                                           "Claim Notice",
-                                          res.error || "Could not reserve scene.",
+                                          res.error ||
+                                            "Could not reserve scene.",
                                         );
                                       }
                                     } else {
@@ -3125,7 +3197,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       <Clapperboard size={20} color="#06B6D4" />
                                     )}
                                   </View>
-                                  <Text style={styles.carouselDirectPromptTitle}>
+                                  <Text
+                                    style={styles.carouselDirectPromptTitle}
+                                  >
                                     {sceneNum === 1 &&
                                     (shortMovies.length === 0 ||
                                       !currentMovie.title)
@@ -3144,7 +3218,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={styles.carouselNudgeActionBtn}
                                   activeOpacity={0.8}
                                   onPress={() =>
-                                    handleOpenNudgeModal(sceneNum, assignedMember)
+                                    handleOpenNudgeModal(
+                                      sceneNum,
+                                      assignedMember,
+                                    )
                                   }
                                 >
                                   <Bell size={12} color="#F59E0B" />
@@ -3192,15 +3269,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               >
                                 {turn.scene_text}
                               </Text>
-                              <View style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 6,
-                                marginTop: 6,
-                                paddingHorizontal: 4,
-                              }}>
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  marginTop: 6,
+                                  paddingHorizontal: 4,
+                                }}
+                              >
                                 <Cloud size={12} color="#94A3B8" />
-                                <Text style={{ fontSize: 11.5, fontWeight: "500", color: "#94A3B8" }}>
+                                <Text
+                                  style={{
+                                    fontSize: 11.5,
+                                    fontWeight: "500",
+                                    color: "#94A3B8",
+                                  }}
+                                >
                                   Cloud Storage • {sceneExpiryBadgeText}
                                 </Text>
                               </View>
@@ -3327,19 +3412,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     disabled={
                                       downloadingClipMap[activeFinalVideo]
                                     }
-                                     onPress={() =>
-                                       handleDownloadMovieClip(
-                                         activeFinalVideo,
-                                         `${currentMovie.title || "Movie"}_MasterCut`,
-                                         Boolean(currentMovie.is_watermarked),
-                                         currentMovie.master_watermarked_url ||
-                                           (currentMovie.is_watermarked
-                                             ? activeFinalVideo
-                                             : null),
-                                         currentMovieClips,
-                                         activeFinalSong,
-                                       )
-                                     }
+                                    onPress={() =>
+                                      handleDownloadMovieClip(
+                                        activeFinalVideo,
+                                        `${currentMovie.title || "Movie"}_MasterCut`,
+                                        Boolean(currentMovie.is_watermarked),
+                                        currentMovie.master_watermarked_url ||
+                                          (currentMovie.is_watermarked
+                                            ? activeFinalVideo
+                                            : null),
+                                        currentMovieClips,
+                                        activeFinalSong,
+                                      )
+                                    }
                                   >
                                     {downloadingClipMap[activeFinalVideo] ? (
                                       <ActivityIndicator
@@ -3429,29 +3514,42 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   />
                                   <View style={styles.thumbOverlay}>
                                     <View style={styles.thumbPlayCircleGreen}>
-                                      <Play size={14} color="#FFF" fill="#FFF" />
+                                      <Play
+                                        size={14}
+                                        color="#FFF"
+                                        fill="#FFF"
+                                      />
                                     </View>
                                     <Text style={styles.thumbText}>
                                       Play Master Cut (23s)
                                     </Text>
                                   </View>
                                 </TouchableOpacity>
-                                <View style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  gap: 6,
-                                  marginTop: 8,
-                                  alignSelf: "center",
-                                  backgroundColor: "rgba(16, 185, 129, 0.12)",
-                                  borderWidth: 1,
-                                  borderColor: "rgba(16, 185, 129, 0.3)",
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 5,
-                                  borderRadius: 12,
-                                }}>
+                                <View
+                                  style={{
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    marginTop: 8,
+                                    alignSelf: "center",
+                                    backgroundColor: "rgba(16, 185, 129, 0.12)",
+                                    borderWidth: 1,
+                                    borderColor: "rgba(16, 185, 129, 0.3)",
+                                    paddingHorizontal: 12,
+                                    paddingVertical: 5,
+                                    borderRadius: 12,
+                                  }}
+                                >
                                   <Cloud size={13} color="#10B981" />
-                                  <Text style={{ fontSize: 12, fontWeight: "600", color: "#10B981" }}>
-                                    Permanent Cloud Storage • Master Cut Stored Forever
+                                  <Text
+                                    style={{
+                                      fontSize: 12,
+                                      fontWeight: "600",
+                                      color: "#10B981",
+                                    }}
+                                  >
+                                    Permanent Cloud Storage • Master Cut Stored
+                                    Forever
                                   </Text>
                                 </View>
                               </>
@@ -3499,17 +3597,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             )}
 
                             {/* Permanent Cloud Storage Footer Notice for Micro-Scene Master Cut */}
-                            <View style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              marginTop: 8,
-                              paddingHorizontal: 2,
-                              justifyContent: "center",
-                            }}>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 4,
+                                marginTop: 8,
+                                paddingHorizontal: 2,
+                                justifyContent: "center",
+                              }}
+                            >
                               <ShieldCheck size={10} color="#10B981" />
                               <Text style={{ fontSize: 9.5, color: "#94A3B8" }}>
-                                Permanent Cloud Storage • Master cut never expires
+                                Permanent Cloud Storage • Master cut never
+                                expires
                               </Text>
                             </View>
                           </View>
@@ -3517,8 +3618,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       })()}
                   </ScrollView>
                 )}
-
-
               </View>
             </View>
           </View>
@@ -4047,11 +4146,15 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderBottomWidth: 1,
     borderColor: THEME.colors.border,
+    zIndex: 100,
+    elevation: 10,
   },
   headerTitleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    flexShrink: 1,
+    marginRight: 10,
   },
   crewIconBadge: {
     width: 38,
