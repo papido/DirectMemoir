@@ -11,7 +11,9 @@ import {
   Platform,
   ScrollView,
   Image,
+  Linking,
 } from "react-native";
+import * as WebBrowser from "expo-web-browser";
 import {
   Film,
   Mail,
@@ -64,17 +66,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     if (ok) onAuthenticated();
   };
 
+  const handleOpenPrivacyPolicy = async () => {
+    const url = "https://recipeflow.top/privacy-policy/";
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        await WebBrowser.openBrowserAsync(url);
+      }
+    } catch (e) {
+      await Linking.openURL(url).catch(() => {});
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
+        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
-        bounces={false}
-        showsVerticalScrollIndicator={false}
-        overScrollMode="never"
+        bounces={true}
+        alwaysBounceVertical={true}
+        showsVerticalScrollIndicator={true}
       >
         {/* Cinema Brand Header */}
         <View style={styles.brandHeader}>
@@ -156,6 +173,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               secureTextEntry
             />
           </View>
+
+          {/* Privacy Policy Link above Create Director Profile */}
+          {isSignUp && (
+            <TouchableOpacity
+              style={styles.privacyRow}
+              onPress={handleOpenPrivacyPolicy}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.privacyNoticeText}>
+                By creating an account, you agree to our{" "}
+                <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+              </Text>
+            </TouchableOpacity>
+          )}
 
           {/* Primary Action Button */}
           <TouchableOpacity
@@ -239,14 +270,18 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: THEME.colors.background,
   },
+  scrollView: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: "center",
     paddingHorizontal: 24,
-    paddingVertical: 40,
+    paddingTop: Platform.OS === "ios" ? 76 : 52,
+    paddingBottom: 48,
   },
   brandHeader: {
     alignItems: "center",
+    marginTop: 14,
     marginBottom: 28,
   },
   logoBadge: {
@@ -424,5 +459,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     marginLeft: 8,
+  },
+  privacyRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+    marginTop: 2,
+    paddingHorizontal: 6,
+  },
+  privacyNoticeText: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 18,
+  },
+  privacyLinkText: {
+    color: THEME.colors.accentCyan,
+    fontSize: 12,
+    fontWeight: "700",
+    textDecorationLine: "underline",
   },
 });

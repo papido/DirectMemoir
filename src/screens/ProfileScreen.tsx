@@ -9,17 +9,27 @@ import {
   Image,
   ScrollView,
   Alert,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+  Linking,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import {
   User,
   Check,
   LogOut,
   Zap,
   Sparkles,
-  Film,
-  Award,
   ShieldCheck,
   ChevronRight,
+  KeyRound,
+  Trash2,
+  Shield,
+  ExternalLink,
+  Lock,
+  X,
 } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { usePaywallStore } from '../stores/paywallStore';
@@ -49,6 +59,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
   const session = useAuthStore((s) => s.session);
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const signOut = useAuthStore((s) => s.signOut);
+  const changePassword = useAuthStore((s) => s.changePassword);
+  const deleteAccount = useAuthStore((s) => s.deleteAccount);
   const openPaywall = usePaywallStore((s) => s.openPaywall);
   const completedFilms = useRoomStore((s) => s.completedFilms);
 
@@ -58,6 +70,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
   );
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Change Password Modal state
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+
+  // Account Deletion Loading state
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -81,6 +103,97 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2500);
     }
+  };
+
+  const handleOpenPrivacyPolicy = async () => {
+    const url = 'https://recipeflow.top/privacy-policy/';
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        await WebBrowser.openBrowserAsync(url);
+      }
+    } catch (err) {
+      await Linking.openURL(url).catch(() => {});
+    }
+  };
+
+  const handleOpenChangePassword = () => {
+    if (!session?.user) {
+      Alert.alert(
+        'Guest Account',
+        'Guest accounts do not use a password. Please sign up or link an email account to protect your profile and set a password.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign In / Sign Up',
+            onPress: () => {
+              if (onSwitchAccount) {
+                onSwitchAccount();
+              }
+            },
+          },
+        ]
+      );
+      return;
+    }
+    setPasswordError(null);
+    setNewPassword('');
+    setConfirmPassword('');
+    setIsPasswordModalOpen(true);
+  };
+
+  const handleSubmitPasswordChange = async () => {
+    setPasswordError(null);
+    if (!newPassword || newPassword.length < 6) {
+      setPasswordError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setIsChangingPassword(true);
+    const result = await changePassword(newPassword);
+    setIsChangingPassword(false);
+
+    if (result.success) {
+      setIsPasswordModalOpen(false);
+      setNewPassword('');
+      setConfirmPassword('');
+      Alert.alert('Password Updated', 'Your account password has been updated successfully.');
+    } else {
+      setPasswordError(result.error || 'Failed to update password. Please try again.');
+    }
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'Are you sure you want to permanently delete your account? This action is irreversible. All your profile data, writer rooms, turns, and credits will be permanently deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            setIsDeletingAccount(true);
+            const ok = await deleteAccount();
+            setIsDeletingAccount(false);
+            if (ok) {
+              Alert.alert('Account Deleted', 'Your account and data have been completely deleted.');
+              if (onSwitchAccount) {
+                onSwitchAccount();
+              }
+            } else {
+              Alert.alert('Error', 'Failed to delete account. Please try again or contact support.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleSignOut = async () => {
@@ -130,7 +243,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
             <Image source={{ uri: selectedAvatar }} style={styles.avatarPreview} />
           </View>
           <Text style={styles.profileHandle}>@{username || 'Director'}</Text>
-          
+
           <View style={styles.statusBadgeWrap}>
             <ShieldCheck size={12} color={THEME.colors.accentCyan} style={{ marginRight: 4 }} />
             <Text style={styles.statusBadgeText}>
@@ -179,18 +292,247 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onSwitchAccount, o
           <ChevronRight size={18} color={THEME.colors.textMuted} />
         </TouchableOpacity>
 
-        {/* Switch / Sign Out Button */}
-        <TouchableOpacity
-          style={styles.signOutBtn}
-          onPress={handleSignOut}
-          activeOpacity={0.8}
-        >
-          <LogOut size={16} color="#EF4444" style={{ marginRight: 8 }} />
-          <Text style={styles.signOutText}>Switch Account / Sign Out</Text>
-        </TouchableOpacity>
+        {/* Persona Customization Card */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionLabel}>DIRECTOR PERSONA</Text>
+
+          <View style={styles.inputWrap}>
+            <Text style={styles.inputPrefix}>@</Text>
+            <TextInput
+              style={styles.input}
+              value={username}
+              onChangeText={setUsername}
+              placeholder="director_handle"
+              placeholderTextColor={THEME.colors.textDim}
+              autoCapitalize="none"
+              maxLength={20}
+            />
+          </View>
+
+          <Text style={[styles.sectionLabel, { marginTop: 14, marginBottom: 8 }]}>
+            CHOOSE AVATAR
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.avatarScroll}
+            contentContainerStyle={styles.avatarList}
+          >
+            {AVATAR_SEEDS.map((seed) => {
+              const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
+              const isSelected = selectedAvatar === url;
+              return (
+                <TouchableOpacity
+                  key={seed}
+                  style={[styles.avatarOption, isSelected && styles.avatarOptionSelected]}
+                  onPress={() => setSelectedAvatar(url)}
+                  activeOpacity={0.8}
+                >
+                  <Image source={{ uri: url }} style={styles.avatarOptionImg} />
+                  {isSelected && (
+                    <View style={styles.selectedCheck}>
+                      <Check size={10} color="#FFF" />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <TouchableOpacity
+            style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
+            onPress={handleSave}
+            disabled={isSaving}
+            activeOpacity={0.8}
+          >
+            <Check size={16} color="#FFF" style={{ marginRight: 6 }} />
+            <Text style={styles.saveBtnText}>
+              {isSaving ? 'Saving...' : savedNotice ? 'Saved!' : 'Save Persona'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Account & Security Section */}
+        <View style={styles.settingsGroup}>
+          <Text style={styles.settingsGroupTitle}>ACCOUNT & PRIVACY</Text>
+
+          {/* Change Password Button */}
+          <TouchableOpacity
+            style={styles.settingsItem}
+            onPress={handleOpenChangePassword}
+            activeOpacity={0.7}
+          >
+            <View style={styles.settingsItemLeft}>
+              <View style={[styles.settingsIconWrap, { backgroundColor: 'rgba(139, 92, 246, 0.15)' }]}>
+                <KeyRound size={18} color={THEME.colors.primaryLight} />
+              </View>
+              <View>
+                <Text style={styles.settingsItemTitle}>Change Password</Text>
+                <Text style={styles.settingsItemSub}>
+                  {session ? 'Update your account password' : 'Sign in to set password'}
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={18} color={THEME.colors.textMuted} />
+          </TouchableOpacity>
+
+          <View style={styles.settingsDivider} />
+
+          {/* Privacy Policy Button */}
+          <TouchableOpacity
+            style={styles.settingsItem}
+            onPress={handleOpenPrivacyPolicy}
+            activeOpacity={0.7}
+          >
+            <View style={styles.settingsItemLeft}>
+              <View style={[styles.settingsIconWrap, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
+                <Shield size={18} color={THEME.colors.accentCyan} />
+              </View>
+              <View>
+                <Text style={styles.settingsItemTitle}>Privacy Policy</Text>
+                <Text style={styles.settingsItemSub}>Read our user data & privacy terms</Text>
+              </View>
+            </View>
+            <ExternalLink size={16} color={THEME.colors.accentCyan} />
+          </TouchableOpacity>
+
+          <View style={styles.settingsDivider} />
+
+          {/* Switch Account / Sign Out Button */}
+          <TouchableOpacity
+            style={styles.settingsItem}
+            onPress={handleSignOut}
+            activeOpacity={0.7}
+          >
+            <View style={styles.settingsItemLeft}>
+              <View style={[styles.settingsIconWrap, { backgroundColor: 'rgba(239, 68, 68, 0.12)' }]}>
+                <LogOut size={18} color="#EF4444" />
+              </View>
+              <View>
+                <Text style={[styles.settingsItemTitle, { color: '#EF4444' }]}>
+                  Switch Account / Sign Out
+                </Text>
+                <Text style={styles.settingsItemSub}>Log out of this device</Text>
+              </View>
+            </View>
+            <ChevronRight size={18} color={THEME.colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Danger Zone: Account Deletion */}
+        <View style={styles.dangerZoneCard}>
+          <TouchableOpacity
+            style={styles.deleteAccountBtn}
+            onPress={handleDeleteAccount}
+            activeOpacity={0.8}
+            disabled={isDeletingAccount}
+          >
+            {isDeletingAccount ? (
+              <ActivityIndicator size="small" color="#EF4444" style={{ marginRight: 8 }} />
+            ) : (
+              <Trash2 size={16} color="#EF4444" style={{ marginRight: 8 }} />
+            )}
+            <Text style={styles.deleteAccountText}>
+              {isDeletingAccount ? 'Deleting Account...' : 'Delete Account'}
+            </Text>
+          </TouchableOpacity>
+          <Text style={styles.deleteAccountSubtext}>
+            Permanently erases all your director records, rooms, and credits. This action cannot be undone.
+          </Text>
+        </View>
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Change Password Modal */}
+      <Modal
+        visible={isPasswordModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsPasswordModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalDialog}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderTitleRow}>
+                <View style={[styles.settingsIconWrap, { backgroundColor: 'rgba(139, 92, 246, 0.15)', marginRight: 10 }]}>
+                  <KeyRound size={18} color={THEME.colors.primaryLight} />
+                </View>
+                <Text style={styles.modalTitle}>Change Password</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsPasswordModalOpen(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <X size={20} color={THEME.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              Enter your new password below. It must be at least 6 characters long.
+            </Text>
+
+            {passwordError ? (
+              <View style={styles.modalErrorBox}>
+                <Text style={styles.modalErrorText}>{passwordError}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.modalInputWrap}>
+              <Lock size={16} color={THEME.colors.textMuted} style={{ marginRight: 10 }} />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="New Password"
+                placeholderTextColor={THEME.colors.textDim}
+                secureTextEntry
+                value={newPassword}
+                onChangeText={setNewPassword}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={styles.modalInputWrap}>
+              <Lock size={16} color={THEME.colors.textMuted} style={{ marginRight: 10 }} />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Confirm New Password"
+                placeholderTextColor={THEME.colors.textDim}
+                secureTextEntry
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={styles.modalActionsRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setIsPasswordModalOpen(false)}
+                activeOpacity={0.8}
+                disabled={isChangingPassword}
+              >
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalSubmitBtn}
+                onPress={handleSubmitPasswordChange}
+                activeOpacity={0.8}
+                disabled={isChangingPassword}
+              >
+                {isChangingPassword ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.modalSubmitBtnText}>Update Password</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };
@@ -356,15 +698,14 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    marginBottom: 14,
+    marginBottom: 16,
   },
   sectionLabel: {
     color: THEME.colors.textMuted,
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.8,
-    marginBottom: 10,
-    textAlign: 'center',
+    marginBottom: 8,
   },
   inputWrap: {
     flexDirection: 'row',
@@ -388,17 +729,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   avatarScroll: {
-    marginTop: 4,
+    marginTop: 2,
+    marginBottom: 14,
   },
   avatarList: {
     gap: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
   },
   avatarOption: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: THEME.colors.surface,
     borderWidth: 2,
     borderColor: THEME.colors.border,
@@ -411,9 +753,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(139, 92, 246, 0.2)',
   },
   avatarOptionImg: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
   selectedCheck: {
     position: 'absolute',
@@ -428,37 +770,203 @@ const styles = StyleSheet.create({
   },
   saveBtn: {
     backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.lg,
-    height: 48,
+    borderRadius: THEME.radius.md,
+    height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
-    marginBottom: 14,
-    shadowColor: THEME.colors.primary,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
   },
   saveBtnText: {
     color: '#FFF',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
-  signOutBtn: {
+  settingsGroup: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    marginBottom: 16,
+    overflow: 'hidden',
+  },
+  settingsGroupTitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  settingsItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  settingsItemLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  settingsIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsItemTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  settingsItemSub: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+  },
+  settingsDivider: {
+    height: 1,
+    backgroundColor: THEME.colors.border,
+    marginLeft: 64,
+  },
+  dangerZoneCard: {
+    backgroundColor: 'rgba(239, 68, 68, 0.05)',
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+    padding: 16,
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  deleteAccountBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    width: '100%',
     paddingVertical: 12,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
     borderRadius: THEME.radius.md,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    marginBottom: 8,
   },
-  signOutText: {
+  deleteAccountText: {
     color: '#EF4444',
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  deleteAccountSubtext: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 15,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalDialog: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  modalHeaderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    color: '#FFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  modalSubtitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginBottom: 16,
+  },
+  modalErrorBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    borderRadius: THEME.radius.sm,
+    padding: 10,
+    marginBottom: 12,
+  },
+  modalErrorText: {
+    color: '#EF4444',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  modalInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceSubtle,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    paddingHorizontal: 12,
+    height: 46,
+    marginBottom: 12,
+  },
+  modalInput: {
+    flex: 1,
+    color: '#FFF',
+    fontSize: 14,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  modalCancelBtnText: {
+    color: THEME.colors.textMuted,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  modalSubmitBtn: {
+    flex: 1.4,
+    height: 44,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSubmitBtnText: {
+    color: '#FFF',
+    fontSize: 14,
     fontWeight: '700',
   },
 });

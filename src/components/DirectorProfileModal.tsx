@@ -12,8 +12,10 @@ import {
   Animated,
   PanResponder,
   Dimensions,
+  Linking,
 } from 'react-native';
-import { X, Check, LogOut, User } from 'lucide-react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { X, Check, LogOut, User, Shield, Trash2, ExternalLink } from 'lucide-react-native';
 import { useAuthStore } from '../stores/authStore';
 import { THEME } from '../constants/theme';
 
@@ -47,6 +49,7 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   const session = useAuthStore((s) => s.session);
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const signOut = useAuthStore((s) => s.signOut);
+  const deleteAccount = useAuthStore((s) => s.deleteAccount);
 
   const [username, setUsername] = useState(user?.username || '');
   const [selectedAvatar, setSelectedAvatar] = useState(
@@ -152,13 +155,66 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
     animateDismiss();
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    animateDismiss(() => {
-      if (onSwitchAccount) {
-        onSwitchAccount();
+  const handleOpenPrivacyPolicy = async () => {
+    const url = 'https://recipeflow.top/privacy-policy/';
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        await WebBrowser.openBrowserAsync(url);
       }
-    });
+    } catch (e) {
+      await Linking.openURL(url).catch(() => {});
+    }
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'Are you sure you want to permanently delete your account? All your data, profile, and credits will be erased immediately. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            const ok = await deleteAccount();
+            if (ok) {
+              animateDismiss(() => {
+                if (onSwitchAccount) {
+                  onSwitchAccount();
+                }
+              });
+            } else {
+              Alert.alert('Error', 'Failed to delete account.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSignOut = async () => {
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out or switch accounts?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            await signOut();
+            animateDismiss(() => {
+              if (onSwitchAccount) {
+                onSwitchAccount();
+              }
+            });
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -270,6 +326,17 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
           </Text>
         </TouchableOpacity>
 
+        {/* Privacy Policy Link */}
+        <TouchableOpacity
+          style={styles.privacyPolicyBtn}
+          onPress={handleOpenPrivacyPolicy}
+          activeOpacity={0.7}
+        >
+          <Shield size={14} color={THEME.colors.accentCyan} style={{ marginRight: 6 }} />
+          <Text style={styles.privacyPolicyText}>Privacy Policy</Text>
+          <ExternalLink size={12} color={THEME.colors.accentCyan} style={{ marginLeft: 4 }} />
+        </TouchableOpacity>
+
         {/* Switch / Sign Out Button */}
         <TouchableOpacity
           style={styles.signOutBtn}
@@ -278,6 +345,16 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
         >
           <LogOut size={16} color="#EF4444" style={{ marginRight: 8 }} />
           <Text style={styles.signOutText}>Switch Account / Sign Out</Text>
+        </TouchableOpacity>
+
+        {/* Delete Account Button */}
+        <TouchableOpacity
+          style={styles.deleteAccountBtn}
+          onPress={handleDeleteAccount}
+          activeOpacity={0.8}
+        >
+          <Trash2 size={15} color="#EF4444" style={{ marginRight: 6 }} />
+          <Text style={styles.deleteAccountText}>Delete Account</Text>
         </TouchableOpacity>
       </View>
         </Animated.View>
@@ -511,10 +588,39 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.md,
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.25)',
+    marginBottom: 10,
   },
   signOutText: {
     color: '#EF4444',
     fontSize: 13,
     fontWeight: '700',
+  },
+  privacyPolicyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  privacyPolicyText: {
+    color: THEME.colors.accentCyan,
+    fontSize: 13,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  deleteAccountBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    backgroundColor: 'transparent',
+    borderRadius: THEME.radius.md,
+  },
+  deleteAccountText: {
+    color: '#EF4444',
+    fontSize: 13,
+    fontWeight: '600',
+    opacity: 0.85,
   },
 });

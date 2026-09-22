@@ -34,6 +34,8 @@ interface AuthState {
   refreshProfile: () => Promise<void>;
   syncDeviceCreditsWithServer: (userId: string) => Promise<number>;
   signOut: () => Promise<void>;
+  changePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  deleteAccount: () => Promise<boolean>;
 }
 
 const GUEST_STORAGE_KEY = "@cinerelay_guest_profile";
@@ -471,5 +473,74 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await supabase.auth.signOut().catch(() => {});
     await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
     set({ user: null, session: null, error: null });
+  },
+
+  changePassword: async (newPassword: string) => {
+    const { session } = get();
+    if (!session?.user) {
+      return {
+        success: false,
+        error: "You must be signed in with an account to change your password.",
+      };
+    }
+    try {
+      set({ isLoading: true, error: null });
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err.message || "Failed to update password",
+      };
+    } finally {
+      set({ isLoading: false });
+    }
+  },
+
+  deleteAccount: async () => {
+    try {
+      set({ isLoading: true, error: null });
+      const { session } = get();
+
+      if (session?.user?.id) {
+        try {
+          const { error: rpcError } = await supabase.rpc("delete_user_account");
+          if (rpcError) {
+            console.warn("RPC delete_user_account fallback:", rpcError);
+            await supabase
+              .from("room_members")
+              .delete()
+              .eq("user_id", session.user.id);
+            await supabase
+              .from("story_turns")
+              .delete()
+              .eq("user_id", session.user.id);
+            await supabase
+              .from("profiles")
+              .delete()
+              .eq("id", session.user.id);
+          }
+        } catch (e) {
+          console.warn("Error during remote account deletion:", e);
+        }
+      }
+
+      await supabase.auth.signOut().catch(() => {});
+      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+      await AsyncStorage.removeItem(DEVICE_CLAIMED_KEY);
+      await AsyncStorage.removeItem(DEVICE_CREDITS_KEY);
+
+      set({ user: null, session: null, error: null });
+      return true;
+    } catch (err: any) {
+      console.error("Delete account error:", err);
+      set({ error: err.message || "Failed to delete account" });
+      return false;
+    } finally {
+      set({ isLoading: false });
+    }
   },
 }));
