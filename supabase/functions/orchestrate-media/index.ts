@@ -1196,6 +1196,14 @@ async function generateMedia(req: Request): Promise<Response> {
     const finalLastFrameUrl =
       lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
     const isFinalCompletion = isFinal === true;
+    const isWatermarked =
+      body.is_watermarked !== undefined
+        ? Boolean(body.is_watermarked)
+        : bodyRoom?.is_watermarked !== undefined
+          ? Boolean(bodyRoom.is_watermarked)
+          : room?.is_watermarked !== undefined
+            ? Boolean(room.is_watermarked)
+            : true;
 
     let masterVideoUrl = storedVideoUrl;
 
@@ -1249,14 +1257,6 @@ async function generateMedia(req: Request): Promise<Response> {
       let stitchedSuccess = false;
       const targetMovieId =
         bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
-      const isWatermarked =
-        body.is_watermarked !== undefined
-          ? Boolean(body.is_watermarked)
-          : bodyRoom?.is_watermarked !== undefined
-            ? Boolean(bodyRoom.is_watermarked)
-            : room?.is_watermarked !== undefined
-              ? Boolean(room.is_watermarked)
-              : true;
 
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
