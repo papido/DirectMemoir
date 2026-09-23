@@ -1,5 +1,5 @@
 // CreateRoomScreen: Film Title, Musical Genre, BPM, Key Setup & 1-2 Reference Images (Camera & Gallery)
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Modal,
   View,
@@ -12,12 +12,24 @@ import {
   Image,
   Alert,
   Keyboard,
-} from 'react-native';
-import { Sparkles, Film, ImagePlus, Trash2, Camera, ImageIcon, UserCheck, Edit3, Clock, ArrowLeft, X } from 'lucide-react-native';
-import * as ImagePicker from 'expo-image-picker';
-import { useRoomStore } from '../stores/roomStore';
-import { StoryRoom, ProjectType } from '../types';
-import { THEME } from '../constants/theme';
+} from "react-native";
+import {
+  Sparkles,
+  Film,
+  ImagePlus,
+  Trash2,
+  Camera,
+  ImageIcon,
+  UserCheck,
+  Edit3,
+  Clock,
+  ArrowLeft,
+  X,
+} from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
+import { useRoomStore } from "../stores/roomStore";
+import { StoryRoom, ProjectType } from "../types";
+import { THEME } from "../constants/theme";
 
 interface CreateRoomScreenProps {
   initialProjectType?: ProjectType;
@@ -26,16 +38,17 @@ interface CreateRoomScreenProps {
 }
 
 export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
-  initialProjectType = 'micro_scene',
+  initialProjectType = "micro_scene",
   onBack,
   onRoomCreated,
 }) => {
-  const [projectType, setProjectType] = useState<ProjectType>(initialProjectType);
-  const [title, setTitle] = useState('');
+  const [projectType, setProjectType] =
+    useState<ProjectType>(initialProjectType);
+  const [title, setTitle] = useState("");
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
-  const [characterADesc, setCharacterADesc] = useState('');
-  const [characterBDesc, setCharacterBDesc] = useState('');
-  const [characterMode, setCharacterMode] = useState<'text' | 'photos'>('text');
+  const [characterADesc, setCharacterADesc] = useState("");
+  const [characterBDesc, setCharacterBDesc] = useState("");
+  const [characterMode, setCharacterMode] = useState<"text" | "photos">("text");
   const [pickerModalVisible, setPickerModalVisible] = useState(false);
 
   const { createRoom, isLoading } = useRoomStore();
@@ -48,7 +61,10 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
 
   const handleOpenSourcePicker = () => {
     if (referenceImages.length >= 2) {
-      Alert.alert('Maximum Reached', 'You can upload up to 2 reference images per film.');
+      Alert.alert(
+        "Maximum Reached",
+        "You can upload up to 2 reference images per film.",
+      );
       return;
     }
     setPickerModalVisible(true);
@@ -57,9 +73,13 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   const handlePickFromCamera = async () => {
     setPickerModalVisible(false);
     try {
-      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      const permissionResult =
+        await ImagePicker.requestCameraPermissionsAsync();
       if (!permissionResult.granted) {
-        Alert.alert('Permission Required', 'Camera access is needed to capture reference photos.');
+        Alert.alert(
+          "Permission Required",
+          "Camera access is needed to capture reference photos.",
+        );
         return;
       }
 
@@ -73,25 +93,30 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         setReferenceImages((prev) => [...prev, result.assets[0].uri]);
       }
     } catch (err: any) {
-      console.warn('Camera error:', err);
-      Alert.alert('Camera Error', err?.message || 'Failed to capture photo.');
+      console.warn("Camera error:", err);
+      Alert.alert("Camera Error", err?.message || "Failed to capture photo.");
     }
   };
 
   const handlePickFromGallery = async () => {
     setPickerModalVisible(false);
     try {
-      let permissionResult = await ImagePicker.getMediaLibraryPermissionsAsync();
+      let permissionResult =
+        await ImagePicker.getMediaLibraryPermissionsAsync();
       if (!permissionResult.granted) {
-        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        permissionResult =
+          await ImagePicker.requestMediaLibraryPermissionsAsync();
       }
       if (!permissionResult.granted) {
-        Alert.alert('Permission Required', 'Photo library access is needed to pick reference art.');
+        Alert.alert(
+          "Permission Required",
+          "Photo library access is needed to pick reference art.",
+        );
         return;
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+        mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [16, 9],
         quality: 0.65,
@@ -101,29 +126,31 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         setReferenceImages((prev) => [...prev, result.assets[0].uri]);
       }
     } catch (err: any) {
-      console.warn('Gallery picker error:', err);
-      Alert.alert('Gallery Error', err?.message || 'Failed to pick image.');
+      console.warn("Gallery picker error:", err);
+      Alert.alert("Gallery Error", err?.message || "Failed to pick image.");
     }
   };
 
   const handleRemoveImage = (indexToRemove: number) => {
-    setReferenceImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setReferenceImages((prev) =>
+      prev.filter((_, idx) => idx !== indexToRemove),
+    );
   };
 
   const handleBack = () => {
     setReferenceImages([]);
-    setCharacterADesc('');
-    setCharacterBDesc('');
-    setTitle('');
+    setCharacterADesc("");
+    setCharacterBDesc("");
+    setTitle("");
     onBack();
   };
 
   React.useEffect(() => {
     return () => {
       setReferenceImages([]);
-      setCharacterADesc('');
-      setCharacterBDesc('');
-      setTitle('');
+      setCharacterADesc("");
+      setCharacterBDesc("");
+      setTitle("");
     };
   }, []);
 
@@ -131,342 +158,479 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
     if (!title.trim()) return;
     const room = await createRoom(
       title.trim(),
-      'Cinematic',
+      "Cinematic",
       120,
-      'C Major',
+      "C Major",
       referenceImages,
       characterADesc.trim(),
       characterBDesc.trim(),
-      projectType
+      projectType,
     );
     if (room) {
-      setTitle('');
+      setTitle("");
       setReferenceImages([]);
-      setCharacterADesc('');
-      setCharacterBDesc('');
+      setCharacterADesc("");
+      setCharacterBDesc("");
       onRoomCreated(room);
     }
   };
 
   return (
     <View style={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity
-              onPress={handleBack}
-              style={styles.backBtn}
-              activeOpacity={0.7}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <TouchableOpacity
+            onPress={handleBack}
+            style={styles.backBtn}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <ArrowLeft size={22} color="#FFF" />
+          </TouchableOpacity>
+          <View style={styles.iconWrap}>
+            {projectType === "friends_highlights" ? (
+              <Sparkles size={16} color="#F59E0B" />
+            ) : (
+              <Film size={16} color="#8B5CF6" />
+            )}
+          </View>
+          <Text style={styles.headerTitle}>
+            {projectType === "friends_highlights"
+              ? "New Friends Highlights"
+              : "New Micro-Scene (23s)"}
+          </Text>
+        </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={() => Keyboard.dismiss()}
+      >
+        {/* Project Type Callout */}
+        <View style={styles.projectTypeCard}>
+          <View style={styles.projectTypeBadgeHeader}>
+            <View
+              style={[
+                styles.projectTypeBadge,
+                projectType === "friends_highlights"
+                  ? styles.badgeFriendsHighlights
+                  : styles.badgeMicroScene,
+              ]}
             >
-              <ArrowLeft size={22} color="#FFF" />
-            </TouchableOpacity>
-            <View style={styles.iconWrap}>
-              {projectType === 'friends_highlights' ? (
-                <Sparkles size={16} color="#F59E0B" />
+              {projectType === "friends_highlights" ? (
+                <Sparkles size={14} color="#FFF" />
               ) : (
-                <Film size={16} color="#8B5CF6" />
+                <Film size={14} color="#FFF" />
               )}
+              <Text style={styles.projectTypeBadgeText}>
+                {projectType === "friends_highlights"
+                  ? "Friends Highlights Mode"
+                  : "Micro-Scene Mode"}
+              </Text>
             </View>
-            <Text style={styles.headerTitle}>
-              {projectType === 'friends_highlights' ? 'New Friends Highlights' : 'New Micro-Scene (30s)'}
+          </View>
+
+          <View style={styles.projectTypeInfoRow}>
+            <Clock
+              size={13}
+              color={
+                projectType === "friends_highlights" ? "#F59E0B" : "#8B5CF6"
+              }
+            />
+            <Text style={styles.projectTypeInfoText}>
+              {projectType === "friends_highlights"
+                ? "Duration: Friends highlight reel (Collaborative cuts with voice lip-sync)"
+                : "Duration: Strictly under 30 seconds (3 continuous scenes stitched together)"}
             </Text>
           </View>
         </View>
 
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          onScrollBeginDrag={() => Keyboard.dismiss()}
-        >
-          {/* Project Type Callout */}
-          <View style={styles.projectTypeCard}>
-            <View style={styles.projectTypeBadgeHeader}>
-              <View style={[
-                styles.projectTypeBadge,
-                projectType === 'friends_highlights' ? styles.badgeFriendsHighlights : styles.badgeMicroScene
-              ]}>
-                {projectType === 'friends_highlights' ? (
-                  <Sparkles size={14} color="#FFF" />
-                ) : (
-                  <Film size={14} color="#FFF" />
-                )}
-                <Text style={styles.projectTypeBadgeText}>
-                  {projectType === 'friends_highlights' ? 'Friends Highlights Mode' : 'Micro-Scene Mode'}
-                </Text>
-              </View>
-            </View>
+        {/* Film Title */}
+        <Text style={styles.label}>Movie Title</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="e.g. Cyber City Midnight"
+          placeholderTextColor={THEME.colors.textDim}
+          value={title}
+          onChangeText={setTitle}
+        />
 
-            <View style={styles.projectTypeInfoRow}>
-              <Clock size={13} color={projectType === 'friends_highlights' ? '#F59E0B' : '#8B5CF6'} />
-              <Text style={styles.projectTypeInfoText}>
-                {projectType === 'friends_highlights'
-                  ? 'Duration: Friends highlight reel (Collaborative cuts with voice lip-sync)'
-                  : 'Duration: Strictly under 30 seconds (3 continuous scenes stitched together)'}
-              </Text>
-            </View>
-          </View>
-
-          {/* Film Title */}
-          <Text style={styles.label}>Movie Title</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. Cyber City Midnight"
-            placeholderTextColor={THEME.colors.textDim}
-            value={title}
-            onChangeText={setTitle}
+        {/* Character Casting: Photos or Text Description */}
+        <View style={styles.sectionTitleRow}>
+          <UserCheck
+            size={16}
+            color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
           />
+          <Text style={styles.sectionTitle}>Character Casting (A & B)</Text>
+        </View>
+        <Text style={styles.sectionSubtitle}>
+          Define your 2 lead characters either by describing them in text or by
+          uploading reference photos:
+        </Text>
 
-          {/* Character Casting: Photos or Text Description */}
-          <View style={styles.sectionTitleRow}>
-            <UserCheck size={16} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
-            <Text style={styles.sectionTitle}>Character Casting (A & B)</Text>
-          </View>
-          <Text style={styles.sectionSubtitle}>
-            Define your 2 lead characters either by describing them in text or by uploading reference photos:
-          </Text>
-
-          {/* Mode Switcher: Text vs Photos */}
-          <View style={styles.castingModeRow}>
-            <TouchableOpacity
-              style={[
-                styles.castingModeBtn,
-                characterMode === 'text' && (projectType === 'micro_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
-              ]}
-              onPress={() => setCharacterMode('text')}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.castingModeBtnText, characterMode === 'text' && styles.castingModeBtnTextActive]}>
-                ✍️   Describe by Text
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.castingModeBtn,
-                characterMode === 'photos' && (projectType === 'micro_scene' ? styles.castingModeBtnActivePurple : styles.castingModeBtnActive),
-              ]}
-              onPress={() => setCharacterMode('photos')}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.castingModeBtnText, characterMode === 'photos' && styles.castingModeBtnTextActive]}>
-                📷   Upload Photos ({referenceImages.length}/2)
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* OPTION 1: Describe Characters by Text */}
-          {characterMode === 'text' && (
-            <View style={styles.textCastingCard}>
-              <View style={styles.presetsRow}>
-                <Text style={styles.presetsLabel}>Quick Presets:</Text>
-                <TouchableOpacity
-                  style={styles.presetTag}
-                  onPress={() => {
-                    setCharacterADesc('Leo, office worker in rumpled dress shirt and loosened tie, desperately craving sugar');
-                    setCharacterBDesc('Mia, sharp colleague in smart casual blazer with lightning-fast reflexes and a competitive smirk');
-                  }}
-                >
-                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>🍩 Last Doughnut</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetTag}
-                  onPress={() => {
-                    setCharacterADesc('Cyberpunk lead vocalist with glowing purple implants, sharp jawline, and mirrored jacket');
-                    setCharacterBDesc('Netrunner co-star with messy dark hair, holographic neon visor, and leather streetwear');
-                  }}
-                >
-                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Cyber Duo</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetTag}
-                  onPress={() => {
-                    setCharacterADesc('80s synthwave singer with wild retro curls, headband, and vibrant neon windbreaker');
-                    setCharacterBDesc('Lead guitarist with vintage denim vest, aviator sunglasses, and 80s electric guitar');
-                  }}
-                >
-                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>80s Rockers</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetTag}
-                  onPress={() => {
-                    setCharacterADesc('Film noir detective in shadowy fedora, classic trench coat, and cigarette smoke');
-                    setCharacterBDesc('Mysterious lounge singer in elegant crimson evening gown and dark gloves');
-                  }}
-                >
-                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Film Noir</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetTag}
-                  onPress={() => {
-                    setCharacterADesc('Anime musician with spiky blue hair, oversized streetwear hoodie, and confident grin');
-                    setCharacterBDesc('Calm companion with headphone around neck, silver bob haircut, and aesthetic jacket');
-                  }}
-                >
-                  <Text style={[styles.presetTagText, projectType === 'micro_scene' && styles.presetTagTextPurple]}>Anime Pair</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.charInputLabel}>Character A (Lead Vocalist)</Text>
-              <TextInput
-                style={[styles.input, styles.charTextInput]}
-                placeholder="e.g. Charismatic singer with sharp jawline, messy dark hair, and neon leather jacket"
-                placeholderTextColor={THEME.colors.textDim}
-                value={characterADesc}
-                onChangeText={setCharacterADesc}
-                multiline
-                numberOfLines={2}
-              />
-
-              <Text style={styles.charInputLabel}>Character B (Co-Star / Companion)</Text>
-              <TextInput
-                style={[styles.input, styles.charTextInput]}
-                placeholder="e.g. Co-star guitarist with blonde bob, cat-eye makeup, and vintage denim vest"
-                placeholderTextColor={THEME.colors.textDim}
-                value={characterBDesc}
-                onChangeText={setCharacterBDesc}
-                multiline
-                numberOfLines={2}
-              />
-
-              <View style={[styles.promptInjectNotice, projectType === 'micro_scene' && styles.promptInjectNoticePurple]}>
-                <Sparkles size={13} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
-                <Text style={[styles.promptInjectNoticeText, projectType === 'micro_scene' && styles.promptInjectNoticeTextPurple]}>
-                  These descriptions will be injected directly into the 10-second video prompts to establish Character A & B's visual identity!
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* OPTION 2: Upload Photos (Camera or Gallery) */}
-          {characterMode === 'photos' && (
-            <View>
-              <View style={styles.imageGrid}>
-                {referenceImages.map((uri, index) => (
-                  <View key={index} style={styles.imagePreviewWrap}>
-                    <Image source={{ uri }} style={styles.imagePreview} />
-                    <View style={styles.imageTagBadge}>
-                      <Text style={styles.imageTagText}>
-                        {index === 0 ? 'Character A Photo' : 'Character B Photo'}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.deleteImageBtn}
-                      onPress={() => handleRemoveImage(index)}
-                      activeOpacity={0.8}
-                    >
-                      <Trash2 size={14} color="#FFF" />
-                    </TouchableOpacity>
-                  </View>
-                ))}
-
-                {referenceImages.length < 2 && (
-                  <TouchableOpacity
-                    style={styles.addImageBtn}
-                    onPress={handleOpenSourcePicker}
-                    activeOpacity={0.8}
-                  >
-                    <ImagePlus size={24} color={THEME.colors.primaryLight} />
-                    <Text style={styles.addImageText}>
-                      {referenceImages.length === 0 ? 'Upload Character A' : 'Upload Character B'}
-                    </Text>
-                    <Text style={styles.addImageSub}>Camera or Gallery (16:9)</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          )}
-
-          {/* Submit Button */}
+        {/* Mode Switcher: Text vs Photos */}
+        <View style={styles.castingModeRow}>
           <TouchableOpacity
             style={[
-              styles.submitBtn,
-              projectType === 'friends_highlights' && styles.submitBtnAmber,
-              !title.trim() && styles.disabledSubmitBtn,
+              styles.castingModeBtn,
+              characterMode === "text" &&
+                (projectType === "micro_scene"
+                  ? styles.castingModeBtnActivePurple
+                  : styles.castingModeBtnActive),
             ]}
-            onPress={handleCreate}
-            disabled={!title.trim() || isLoading}
+            onPress={() => setCharacterMode("text")}
             activeOpacity={0.8}
           >
-            {isLoading ? (
-              <ActivityIndicator color="#FFF" />
-            ) : (
-              <Text style={styles.submitBtnText}>
-                {projectType === 'friends_highlights' ? 'Create Friends Highlights' : 'Create Micro-Scene (30s)'}
-              </Text>
-            )}
+            <Text
+              style={[
+                styles.castingModeBtnText,
+                characterMode === "text" && styles.castingModeBtnTextActive,
+              ]}
+            >
+              ✍️ Describe by Text
+            </Text>
           </TouchableOpacity>
-        </ScrollView>
 
-        {/* Image Source Selection Modal (Camera vs Gallery) */}
-        <Modal
-          visible={pickerModalVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPickerModalVisible(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <View style={styles.sourcePickerCard}>
-              <View style={styles.pickerHeader}>
-                <Text style={styles.pickerTitle}>Add Reference Image</Text>
-                <TouchableOpacity onPress={() => setPickerModalVisible(false)}>
-                  <X size={18} color={THEME.colors.textMuted} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.pickerSub}>
-                Choose how you want to add your character or concept art:
-              </Text>
+          <TouchableOpacity
+            style={[
+              styles.castingModeBtn,
+              characterMode === "photos" &&
+                (projectType === "micro_scene"
+                  ? styles.castingModeBtnActivePurple
+                  : styles.castingModeBtnActive),
+            ]}
+            onPress={() => setCharacterMode("photos")}
+            activeOpacity={0.8}
+          >
+            <Text
+              style={[
+                styles.castingModeBtnText,
+                characterMode === "photos" && styles.castingModeBtnTextActive,
+              ]}
+            >
+              📷 Upload Photos ({referenceImages.length}/2)
+            </Text>
+          </TouchableOpacity>
+        </View>
 
-              {/* Camera Option */}
+        {/* OPTION 1: Describe Characters by Text */}
+        {characterMode === "text" && (
+          <View style={styles.textCastingCard}>
+            <View style={styles.presetsRow}>
+              <Text style={styles.presetsLabel}>Quick Presets:</Text>
               <TouchableOpacity
-                style={styles.sourceOptionBtn}
-                onPress={handlePickFromCamera}
-                activeOpacity={0.8}
+                style={styles.presetTag}
+                onPress={() => {
+                  setCharacterADesc(
+                    "Leo, office worker in rumpled dress shirt and loosened tie, desperately craving sugar",
+                  );
+                  setCharacterBDesc(
+                    "Mia, sharp colleague in smart casual blazer with lightning-fast reflexes and a competitive smirk",
+                  );
+                }}
               >
-                <View style={[
-                  styles.sourceIconBox,
-                  { backgroundColor: projectType === 'micro_scene' ? 'rgba(139, 92, 246, 0.15)' : 'rgba(245, 158, 11, 0.15)' }
-                ]}>
-                  <Camera size={22} color={projectType === 'micro_scene' ? '#8B5CF6' : '#F59E0B'} />
-                </View>
-                <View style={styles.sourceTextWrap}>
-                  <Text style={styles.sourceOptionTitle}>Snap Photo with Camera</Text>
-                  <Text style={styles.sourceOptionSub}>Capture character sketch or scenery live</Text>
-                </View>
+                <Text
+                  style={[
+                    styles.presetTagText,
+                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                  ]}
+                >
+                  🍩 Last Doughnut
+                </Text>
               </TouchableOpacity>
 
-              {/* Gallery Option */}
               <TouchableOpacity
-                style={styles.sourceOptionBtn}
-                onPress={handlePickFromGallery}
-                activeOpacity={0.8}
+                style={styles.presetTag}
+                onPress={() => {
+                  setCharacterADesc(
+                    "Cyberpunk lead vocalist with glowing purple implants, sharp jawline, and mirrored jacket",
+                  );
+                  setCharacterBDesc(
+                    "Netrunner co-star with messy dark hair, holographic neon visor, and leather streetwear",
+                  );
+                }}
               >
-                <View style={[styles.sourceIconBox, { backgroundColor: 'rgba(139, 92, 246, 0.15)' }]}>
-                  <ImageIcon size={22} color="#8B5CF6" />
-                </View>
-                <View style={styles.sourceTextWrap}>
-                  <Text style={styles.sourceOptionTitle}>Choose from Photo Gallery</Text>
-                  <Text style={styles.sourceOptionSub}>Pick concept art or mood board from photos</Text>
-                </View>
+                <Text
+                  style={[
+                    styles.presetTagText,
+                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                  ]}
+                >
+                  Cyber Duo
+                </Text>
               </TouchableOpacity>
 
-              {/* Cancel Button */}
               <TouchableOpacity
-                style={styles.cancelPickerBtn}
-                onPress={() => setPickerModalVisible(false)}
-                activeOpacity={0.8}
+                style={styles.presetTag}
+                onPress={() => {
+                  setCharacterADesc(
+                    "80s synthwave singer with wild retro curls, headband, and vibrant neon windbreaker",
+                  );
+                  setCharacterBDesc(
+                    "Lead guitarist with vintage denim vest, aviator sunglasses, and 80s electric guitar",
+                  );
+                }}
               >
-                <Text style={styles.cancelPickerText}>Cancel</Text>
+                <Text
+                  style={[
+                    styles.presetTagText,
+                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                  ]}
+                >
+                  80s Rockers
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.presetTag}
+                onPress={() => {
+                  setCharacterADesc(
+                    "Film noir detective in shadowy fedora, classic trench coat, and cigarette smoke",
+                  );
+                  setCharacterBDesc(
+                    "Mysterious lounge singer in elegant crimson evening gown and dark gloves",
+                  );
+                }}
+              >
+                <Text
+                  style={[
+                    styles.presetTagText,
+                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                  ]}
+                >
+                  Film Noir
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.presetTag}
+                onPress={() => {
+                  setCharacterADesc(
+                    "Anime musician with spiky blue hair, oversized streetwear hoodie, and confident grin",
+                  );
+                  setCharacterBDesc(
+                    "Calm companion with headphone around neck, silver bob haircut, and aesthetic jacket",
+                  );
+                }}
+              >
+                <Text
+                  style={[
+                    styles.presetTagText,
+                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                  ]}
+                >
+                  Anime Pair
+                </Text>
               </TouchableOpacity>
             </View>
+
+            <Text style={styles.charInputLabel}>
+              Character A (Lead Vocalist)
+            </Text>
+            <TextInput
+              style={[styles.input, styles.charTextInput]}
+              placeholder="e.g. Charismatic singer with sharp jawline, messy dark hair, and neon leather jacket"
+              placeholderTextColor={THEME.colors.textDim}
+              value={characterADesc}
+              onChangeText={setCharacterADesc}
+              multiline
+              numberOfLines={2}
+            />
+
+            <Text style={styles.charInputLabel}>
+              Character B (Co-Star / Companion)
+            </Text>
+            <TextInput
+              style={[styles.input, styles.charTextInput]}
+              placeholder="e.g. Co-star guitarist with blonde bob, cat-eye makeup, and vintage denim vest"
+              placeholderTextColor={THEME.colors.textDim}
+              value={characterBDesc}
+              onChangeText={setCharacterBDesc}
+              multiline
+              numberOfLines={2}
+            />
+
+            <View
+              style={[
+                styles.promptInjectNotice,
+                projectType === "micro_scene" &&
+                  styles.promptInjectNoticePurple,
+              ]}
+            >
+              <Sparkles
+                size={13}
+                color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
+              />
+              <Text
+                style={[
+                  styles.promptInjectNoticeText,
+                  projectType === "micro_scene" &&
+                    styles.promptInjectNoticeTextPurple,
+                ]}
+              >
+                These descriptions will be injected directly into the 10-second
+                video prompts to establish Character A & B's visual identity!
+              </Text>
+            </View>
           </View>
-        </Modal>
+        )}
+
+        {/* OPTION 2: Upload Photos (Camera or Gallery) */}
+        {characterMode === "photos" && (
+          <View>
+            <View style={styles.imageGrid}>
+              {referenceImages.map((uri, index) => (
+                <View key={index} style={styles.imagePreviewWrap}>
+                  <Image source={{ uri }} style={styles.imagePreview} />
+                  <View style={styles.imageTagBadge}>
+                    <Text style={styles.imageTagText}>
+                      {index === 0 ? "Character A Photo" : "Character B Photo"}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.deleteImageBtn}
+                    onPress={() => handleRemoveImage(index)}
+                    activeOpacity={0.8}
+                  >
+                    <Trash2 size={14} color="#FFF" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+
+              {referenceImages.length < 2 && (
+                <TouchableOpacity
+                  style={styles.addImageBtn}
+                  onPress={handleOpenSourcePicker}
+                  activeOpacity={0.8}
+                >
+                  <ImagePlus size={24} color={THEME.colors.primaryLight} />
+                  <Text style={styles.addImageText}>
+                    {referenceImages.length === 0
+                      ? "Upload Character A"
+                      : "Upload Character B"}
+                  </Text>
+                  <Text style={styles.addImageSub}>
+                    Camera or Gallery (16:9)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* Submit Button */}
+        <TouchableOpacity
+          style={[
+            styles.submitBtn,
+            projectType === "friends_highlights" && styles.submitBtnAmber,
+            !title.trim() && styles.disabledSubmitBtn,
+          ]}
+          onPress={handleCreate}
+          disabled={!title.trim() || isLoading}
+          activeOpacity={0.8}
+        >
+          {isLoading ? (
+            <ActivityIndicator color="#FFF" />
+          ) : (
+            <Text style={styles.submitBtnText}>
+              {projectType === "friends_highlights"
+                ? "Create Friends Highlights"
+                : "Create Micro-Scene (23s)"}
+            </Text>
+          )}
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* Image Source Selection Modal (Camera vs Gallery) */}
+      <Modal
+        visible={pickerModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.sourcePickerCard}>
+            <View style={styles.pickerHeader}>
+              <Text style={styles.pickerTitle}>Add Reference Image</Text>
+              <TouchableOpacity onPress={() => setPickerModalVisible(false)}>
+                <X size={18} color={THEME.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.pickerSub}>
+              Choose how you want to add your character or concept art:
+            </Text>
+
+            {/* Camera Option */}
+            <TouchableOpacity
+              style={styles.sourceOptionBtn}
+              onPress={handlePickFromCamera}
+              activeOpacity={0.8}
+            >
+              <View
+                style={[
+                  styles.sourceIconBox,
+                  {
+                    backgroundColor:
+                      projectType === "micro_scene"
+                        ? "rgba(139, 92, 246, 0.15)"
+                        : "rgba(245, 158, 11, 0.15)",
+                  },
+                ]}
+              >
+                <Camera
+                  size={22}
+                  color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
+                />
+              </View>
+              <View style={styles.sourceTextWrap}>
+                <Text style={styles.sourceOptionTitle}>
+                  Snap Photo with Camera
+                </Text>
+                <Text style={styles.sourceOptionSub}>
+                  Capture character sketch or scenery live
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* Gallery Option */}
+            <TouchableOpacity
+              style={styles.sourceOptionBtn}
+              onPress={handlePickFromGallery}
+              activeOpacity={0.8}
+            >
+              <View
+                style={[
+                  styles.sourceIconBox,
+                  { backgroundColor: "rgba(139, 92, 246, 0.15)" },
+                ]}
+              >
+                <ImageIcon size={22} color="#8B5CF6" />
+              </View>
+              <View style={styles.sourceTextWrap}>
+                <Text style={styles.sourceOptionTitle}>
+                  Choose from Photo Gallery
+                </Text>
+                <Text style={styles.sourceOptionSub}>
+                  Pick concept art or mood board from photos
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* Cancel Button */}
+            <TouchableOpacity
+              style={styles.cancelPickerBtn}
+              onPress={() => setPickerModalVisible(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.cancelPickerText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -477,9 +641,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingTop: 54,
     paddingBottom: 16,
@@ -488,32 +652,32 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
   },
   headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   iconWrap: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 10,
   },
   headerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   backBtn: {
     marginRight: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   closeBtn: {
     padding: 6,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   scrollContent: {
     padding: 20,
@@ -528,12 +692,12 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   projectTypeBadgeHeader: {
-    flexDirection: 'row',
+    flexDirection: "row",
     marginBottom: 8,
   },
   projectTypeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: THEME.radius.full,
@@ -543,16 +707,16 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
   },
   badgeFriendsHighlights: {
-    backgroundColor: '#D97706',
+    backgroundColor: "#D97706",
   },
   projectTypeBadgeText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   projectTypeInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 4,
     gap: 6,
   },
@@ -563,9 +727,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   label: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 8,
   },
   input: {
@@ -575,20 +739,20 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
     paddingHorizontal: 14,
     height: 48,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
     marginBottom: 16,
   },
   sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginTop: 10,
     marginBottom: 4,
   },
   sectionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   sectionSubtitle: {
@@ -598,14 +762,14 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   castingModeRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     marginBottom: 12,
   },
   castingModeBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     paddingVertical: 10,
@@ -614,21 +778,21 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   castingModeBtnActive: {
-    borderColor: '#EC4899',
-    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    borderColor: "#EC4899",
+    backgroundColor: "rgba(236, 72, 153, 0.2)",
   },
   castingModeBtnActivePurple: {
-    borderColor: '#8B5CF6',
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    borderColor: "#8B5CF6",
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
   },
   castingModeBtnText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   castingModeBtnTextActive: {
-    color: '#FFF',
-    fontWeight: '800',
+    color: "#FFF",
+    fontWeight: "800",
   },
   textCastingCard: {
     backgroundColor: THEME.colors.surfaceSubtle,
@@ -639,15 +803,15 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   presetsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
     marginBottom: 12,
   },
   presetsLabel: {
     color: THEME.colors.textDim,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     marginRight: 6,
   },
   presetTag: {
@@ -661,17 +825,17 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   presetTagText: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   presetTagTextPurple: {
-    color: '#8B5CF6',
+    color: "#8B5CF6",
   },
   charInputLabel: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 4,
   },
   charTextInput: {
@@ -681,99 +845,99 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   promptInjectNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(236, 72, 153, 0.1)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(236, 72, 153, 0.1)",
     borderRadius: THEME.radius.sm,
     padding: 8,
     borderWidth: 1,
-    borderColor: 'rgba(236, 72, 153, 0.25)',
+    borderColor: "rgba(236, 72, 153, 0.25)",
   },
   promptInjectNoticePurple: {
-    backgroundColor: 'rgba(139, 92, 246, 0.1)',
-    borderColor: 'rgba(139, 92, 246, 0.25)',
+    backgroundColor: "rgba(139, 92, 246, 0.1)",
+    borderColor: "rgba(139, 92, 246, 0.25)",
   },
   promptInjectNoticeText: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: "600",
     marginLeft: 6,
     flex: 1,
   },
   promptInjectNoticeTextPurple: {
-    color: '#8B5CF6',
+    color: "#8B5CF6",
   },
   imageGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     marginBottom: 10,
   },
   imagePreviewWrap: {
-    width: '48%',
+    width: "48%",
     height: 110,
     borderRadius: THEME.radius.md,
-    overflow: 'hidden',
-    position: 'relative',
-    marginRight: '4%',
+    overflow: "hidden",
+    position: "relative",
+    marginRight: "4%",
     marginBottom: 8,
     borderWidth: 1.5,
     borderColor: THEME.colors.primary,
   },
   imagePreview: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   imageTagBadge: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 4,
     left: 4,
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    backgroundColor: "rgba(0,0,0,0.75)",
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
   imageTagText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   deleteImageBtn: {
-    position: 'absolute',
+    position: "absolute",
     top: 6,
     right: 6,
-    backgroundColor: 'rgba(239, 68, 68, 0.85)',
+    backgroundColor: "rgba(239, 68, 68, 0.85)",
     width: 24,
     height: 24,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   addImageBtn: {
-    width: '48%',
+    width: "48%",
     height: 110,
     borderRadius: THEME.radius.md,
     borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(139, 92, 246, 0.5)',
+    borderStyle: "dashed",
+    borderColor: "rgba(139, 92, 246, 0.5)",
     backgroundColor: THEME.colors.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     padding: 8,
   },
   addImageText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginTop: 6,
   },
   addImageSub: {
     color: THEME.colors.textDim,
     fontSize: 10,
-    textAlign: 'center',
+    textAlign: "center",
     marginTop: 2,
   },
   presetsScroll: {
-    flexDirection: 'row',
+    flexDirection: "row",
     marginBottom: 18,
   },
   presetChip: {
@@ -787,27 +951,27 @@ const styles = StyleSheet.create({
   },
   selectedPresetChip: {
     borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
   },
   selectedPresetChipPink: {
-    borderColor: '#EC4899',
-    backgroundColor: 'rgba(236, 72, 153, 0.2)',
+    borderColor: "#EC4899",
+    backgroundColor: "rgba(236, 72, 153, 0.2)",
   },
   presetChipText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   selectedPresetChipText: {
-    color: '#FFF',
-    fontWeight: '700',
+    color: "#FFF",
+    fontWeight: "700",
   },
   submitBtn: {
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginTop: 5,
     shadowColor: THEME.colors.primary,
     shadowOffset: { width: 0, height: 4 },
@@ -815,26 +979,26 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
   },
   submitBtnAmber: {
-    backgroundColor: '#D97706',
-    shadowColor: '#F59E0B',
+    backgroundColor: "#D97706",
+    shadowColor: "#F59E0B",
   },
   disabledSubmitBtn: {
     opacity: 0.5,
   },
   submitBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(5, 7, 10, 0.85)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 20,
   },
   sourcePickerCard: {
-    width: '100%',
+    width: "100%",
     maxWidth: 360,
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.xl,
@@ -843,15 +1007,15 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   pickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 6,
   },
   pickerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 17,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   pickerSub: {
     color: THEME.colors.textMuted,
@@ -859,8 +1023,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   sourceOptionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 14,
@@ -872,17 +1036,17 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 12,
   },
   sourceTextWrap: {
     flex: 1,
   },
   sourceOptionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   sourceOptionSub: {
     color: THEME.colors.textDim,
@@ -890,30 +1054,30 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   cancelPickerBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 12,
     marginTop: 4,
   },
   cancelPickerText: {
     color: THEME.colors.textMuted,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   customMusicCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 14,
     marginTop: 18,
     marginBottom: 4,
     borderWidth: 1.5,
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    borderColor: "rgba(245, 158, 11, 0.35)",
   },
   customMusicLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     flex: 1,
     marginRight: 10,
   },
@@ -921,35 +1085,35 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 10,
   },
   customMusicTextWrap: {
     flex: 1,
   },
   musicBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 2,
   },
   customMusicTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   newBadge: {
-    backgroundColor: '#F59E0B',
+    backgroundColor: "#F59E0B",
     paddingVertical: 1,
     paddingHorizontal: 5,
     borderRadius: 3,
     marginLeft: 6,
   },
   newBadgeText: {
-    color: '#000',
+    color: "#000",
     fontSize: 8,
-    fontWeight: '900',
+    fontWeight: "900",
   },
   customMusicSub: {
     color: THEME.colors.textDim,

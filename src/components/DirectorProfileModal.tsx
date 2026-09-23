@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from "react";
 import {
   Modal,
   View,
@@ -13,13 +13,21 @@ import {
   PanResponder,
   Dimensions,
   Linking,
-} from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import { X, Check, LogOut, User, Shield, Trash2, ExternalLink } from 'lucide-react-native';
-import { useAuthStore } from '../stores/authStore';
-import { THEME } from '../constants/theme';
+} from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import {
+  X,
+  Check,
+  LogOut,
+  User,
+  Shield,
+  Trash2,
+  ExternalLink,
+} from "lucide-react-native";
+import { useAuthStore } from "../stores/authStore";
+import { THEME } from "../constants/theme";
 
-const SCREEN_HEIGHT = Dimensions.get('window').height;
+const SCREEN_HEIGHT = Dimensions.get("window").height;
 
 interface DirectorProfileModalProps {
   visible?: boolean;
@@ -28,16 +36,16 @@ interface DirectorProfileModalProps {
 }
 
 const AVATAR_SEEDS = [
-  'Nolan',
-  'Kubrick',
-  'Tarantino',
-  'Spielberg',
-  'Scorsese',
-  'Greta',
-  'Miyazaki',
-  'Fincher',
-  'Denis',
-  'Chloe',
+  "Nolan",
+  "Kubrick",
+  "Tarantino",
+  "Spielberg",
+  "Scorsese",
+  "Greta",
+  "Miyazaki",
+  "Fincher",
+  "Denis",
+  "Chloe",
 ];
 
 export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
@@ -51,9 +59,9 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   const signOut = useAuthStore((s) => s.signOut);
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
 
-  const [username, setUsername] = useState(user?.username || '');
+  const [username, setUsername] = useState(user?.username || "");
   const [selectedAvatar, setSelectedAvatar] = useState(
-    user?.avatar_url || 'https://api.dicebear.com/7.x/bottts/png?seed=Nolan'
+    user?.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
   );
   const [isSaving, setIsSaving] = useState(false);
 
@@ -65,7 +73,9 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setSelectedAvatar(user.avatar_url || 'https://api.dicebear.com/7.x/bottts/png?seed=Nolan');
+      setSelectedAvatar(
+        user.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
+      );
     }
   }, [user]);
 
@@ -111,8 +121,10 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponder: (_, gestureState) => Math.abs(gestureState.dy) > 2,
-      onMoveShouldSetPanResponderCapture: (_, gestureState) => Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        Math.abs(gestureState.dy) > 2,
+      onMoveShouldSetPanResponderCapture: (_, gestureState) =>
+        Math.abs(gestureState.dy) > 2,
       onPanResponderMove: (_, gestureState) => {
         if (gestureState.dy > 0) {
           translateY.setValue(gestureState.dy);
@@ -138,12 +150,12 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
           useNativeDriver: true,
         }).start();
       },
-    })
+    }),
   ).current;
 
   const handleSave = async () => {
     if (!username.trim()) {
-      Alert.alert('Invalid Handle', 'Please enter a valid Director handle.');
+      Alert.alert("Invalid Handle", "Please enter a valid Director handle.");
       return;
     }
     setIsSaving(true);
@@ -156,7 +168,7 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   };
 
   const handleOpenPrivacyPolicy = async () => {
-    const url = 'https://recipeflow.top/privacy-policy/';
+    const url = "https://recipeflow.top";
     try {
       const supported = await Linking.canOpenURL(url);
       if (supported) {
@@ -171,13 +183,13 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
 
   const handleDeleteAccount = () => {
     Alert.alert(
-      'Delete Account',
-      'Are you sure you want to permanently delete your account? All your data, profile, and credits will be erased immediately. This action cannot be undone.',
+      "Delete Account",
+      "Are you sure you want to permanently delete your account? All your data, profile, and credits will be erased immediately. This action cannot be undone.",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Delete Permanently',
-          style: 'destructive',
+          text: "Delete Permanently",
+          style: "destructive",
           onPress: async () => {
             const ok = await deleteAccount();
             if (ok) {
@@ -187,23 +199,23 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
                 }
               });
             } else {
-              Alert.alert('Error', 'Failed to delete account.');
+              Alert.alert("Error", "Failed to delete account.");
             }
           },
         },
-      ]
+      ],
     );
   };
 
   const handleSignOut = async () => {
     Alert.alert(
-      'Sign Out',
-      'Are you sure you want to sign out or switch accounts?',
+      "Sign Out",
+      "Are you sure you want to sign out or switch accounts?",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Sign Out',
-          style: 'destructive',
+          text: "Sign Out",
+          style: "destructive",
           onPress: async () => {
             await signOut();
             animateDismiss(() => {
@@ -213,7 +225,7 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
             });
           },
         },
-      ]
+      ],
     );
   };
 
@@ -225,7 +237,9 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
       onRequestClose={() => animateDismiss()}
     >
       <View style={styles.modalOverlay}>
-        <Animated.View style={[styles.backdropBackground, { opacity: backdropOpacity }]}>
+        <Animated.View
+          style={[styles.backdropBackground, { opacity: backdropOpacity }]}
+        >
           <TouchableOpacity
             style={styles.dismissArea}
             activeOpacity={1}
@@ -234,7 +248,10 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
         </Animated.View>
         <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
           {/* Swipe Grabber Handle */}
-          <View {...panResponder.panHandlers} style={styles.grabberHandleContainer}>
+          <View
+            {...panResponder.panHandlers}
+            style={styles.grabberHandleContainer}
+          >
             <View style={styles.grabberBar} />
           </View>
 
@@ -246,117 +263,101 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
               </View>
               <Text style={styles.headerTitle}>Director Profile</Text>
             </View>
-            <TouchableOpacity onPress={() => animateDismiss()} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <TouchableOpacity
+              onPress={() => animateDismiss()}
+              style={styles.closeBtn}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
               <X size={20} color={THEME.colors.textMuted} />
             </TouchableOpacity>
           </View>
 
-      <View style={styles.scrollContent}>
-        {/* Centered Avatar Preview */}
-        <View style={styles.previewSection}>
-          <View style={styles.avatarGlowWrap}>
-            <Image source={{ uri: selectedAvatar }} style={styles.avatarPreview} />
+          <View style={styles.scrollContent}>
+            {/* Centered Avatar Preview */}
+            <View style={styles.previewSection}>
+              <View style={styles.avatarGlowWrap}>
+                <Image
+                  source={{ uri: selectedAvatar }}
+                  style={styles.avatarPreview}
+                />
+              </View>
+              <Text style={styles.previewHandle}>
+                @{username || "Director"}
+              </Text>
+              <View style={styles.badgeWrap}>
+                <Text style={styles.accountTypeBadge}>
+                  {session ? "AUTHENTICATED DIRECTOR" : "GUEST DIRECTOR"}
+                </Text>
+              </View>
+            </View>
+
+            {/* Centered Input Card */}
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionLabel}>DIRECTOR HANDLE</Text>
+              <View style={styles.inputWrap}>
+                <Text style={styles.inputPrefix}>@</Text>
+                <TextInput
+                  style={styles.input}
+                  value={username}
+                  onChangeText={setUsername}
+                  placeholder="director_handle"
+                  placeholderTextColor={THEME.colors.textDim}
+                  autoCapitalize="none"
+                  maxLength={20}
+                />
+              </View>
+            </View>
+
+            {/* Choose Persona Avatar Card */}
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionLabel}>CHOOSE CINEMA AVATAR</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.avatarScroll}
+                contentContainerStyle={styles.avatarList}
+              >
+                {AVATAR_SEEDS.map((seed) => {
+                  const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
+                  const isSelected = selectedAvatar === url;
+                  return (
+                    <TouchableOpacity
+                      key={seed}
+                      style={[
+                        styles.avatarOption,
+                        isSelected && styles.avatarOptionSelected,
+                      ]}
+                      onPress={() => setSelectedAvatar(url)}
+                      activeOpacity={0.8}
+                    >
+                      <Image
+                        source={{ uri: url }}
+                        style={styles.avatarOptionImg}
+                      />
+                      {isSelected && (
+                        <View style={styles.selectedCheck}>
+                          <Check size={10} color="#FFF" />
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {/* Action Buttons */}
+            <TouchableOpacity
+              style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
+              onPress={handleSave}
+              disabled={isSaving}
+              activeOpacity={0.8}
+            >
+              <Check size={18} color="#FFF" style={{ marginRight: 8 }} />
+              <Text style={styles.saveBtnText}>
+                {isSaving ? "Saving..." : "Update Persona"}
+              </Text>
+            </TouchableOpacity>
           </View>
-          <Text style={styles.previewHandle}>@{username || 'Director'}</Text>
-          <View style={styles.badgeWrap}>
-            <Text style={styles.accountTypeBadge}>
-              {session ? 'AUTHENTICATED DIRECTOR' : 'GUEST DIRECTOR'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Centered Input Card */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>DIRECTOR HANDLE</Text>
-          <View style={styles.inputWrap}>
-            <Text style={styles.inputPrefix}>@</Text>
-            <TextInput
-              style={styles.input}
-              value={username}
-              onChangeText={setUsername}
-              placeholder="director_handle"
-              placeholderTextColor={THEME.colors.textDim}
-              autoCapitalize="none"
-              maxLength={20}
-            />
-          </View>
-        </View>
-
-        {/* Choose Persona Avatar Card */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>CHOOSE CINEMA AVATAR</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.avatarScroll}
-            contentContainerStyle={styles.avatarList}
-          >
-            {AVATAR_SEEDS.map((seed) => {
-              const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
-              const isSelected = selectedAvatar === url;
-              return (
-                <TouchableOpacity
-                  key={seed}
-                  style={[styles.avatarOption, isSelected && styles.avatarOptionSelected]}
-                  onPress={() => setSelectedAvatar(url)}
-                  activeOpacity={0.8}
-                >
-                  <Image source={{ uri: url }} style={styles.avatarOptionImg} />
-                  {isSelected && (
-                    <View style={styles.selectedCheck}>
-                      <Check size={10} color="#FFF" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Action Buttons */}
-        <TouchableOpacity
-          style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
-          onPress={handleSave}
-          disabled={isSaving}
-          activeOpacity={0.8}
-        >
-          <Check size={18} color="#FFF" style={{ marginRight: 8 }} />
-          <Text style={styles.saveBtnText}>
-            {isSaving ? 'Saving...' : 'Update Persona'}
-          </Text>
-        </TouchableOpacity>
-
-        {/* Privacy Policy Link */}
-        <TouchableOpacity
-          style={styles.privacyPolicyBtn}
-          onPress={handleOpenPrivacyPolicy}
-          activeOpacity={0.7}
-        >
-          <Shield size={14} color={THEME.colors.accentCyan} style={{ marginRight: 6 }} />
-          <Text style={styles.privacyPolicyText}>Privacy Policy</Text>
-          <ExternalLink size={12} color={THEME.colors.accentCyan} style={{ marginLeft: 4 }} />
-        </TouchableOpacity>
-
-        {/* Switch / Sign Out Button */}
-        <TouchableOpacity
-          style={styles.signOutBtn}
-          onPress={handleSignOut}
-          activeOpacity={0.8}
-        >
-          <LogOut size={16} color="#EF4444" style={{ marginRight: 8 }} />
-          <Text style={styles.signOutText}>Switch Account / Sign Out</Text>
-        </TouchableOpacity>
-
-        {/* Delete Account Button */}
-        <TouchableOpacity
-          style={styles.deleteAccountBtn}
-          onPress={handleDeleteAccount}
-          activeOpacity={0.8}
-        >
-          <Trash2 size={15} color="#EF4444" style={{ marginRight: 6 }} />
-          <Text style={styles.deleteAccountText}>Delete Account</Text>
-        </TouchableOpacity>
-      </View>
         </Animated.View>
       </View>
     </Modal>
@@ -366,17 +367,17 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: "flex-end",
   },
   backdropBackground: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: "rgba(0, 0, 0, 0.65)",
   },
   dismissArea: {
     flex: 1,
   },
   sheet: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
@@ -388,22 +389,22 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   grabberHandleContainer: {
-    width: '100%',
-    alignItems: 'center',
+    width: "100%",
+    alignItems: "center",
     paddingTop: 4,
     paddingBottom: 6,
-    backgroundColor: 'transparent',
+    backgroundColor: "transparent",
   },
   grabberBar: {
     width: 44,
     height: 5,
     borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
+    backgroundColor: "rgba(255, 255, 255, 0.4)",
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingTop: 4,
     paddingBottom: 10,
     borderBottomWidth: 1,
@@ -411,21 +412,21 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   headerTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   iconCircle: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   headerTitle: {
     fontSize: 16,
-    fontWeight: '800',
-    color: '#FFF',
+    fontWeight: "800",
+    color: "#FFF",
   },
   closeBtn: {
     padding: 6,
@@ -434,17 +435,17 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 20,
-    alignItems: 'center',
+    alignItems: "center",
   },
   previewSection: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: 16,
-    width: '100%',
+    width: "100%",
   },
   avatarGlowWrap: {
     padding: 4,
     borderRadius: 48,
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    backgroundColor: "rgba(139, 92, 246, 0.12)",
     marginBottom: 8,
   },
   avatarPreview: {
@@ -456,48 +457,48 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.primary,
   },
   previewHandle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: "800",
     marginBottom: 4,
-    textAlign: 'center',
+    textAlign: "center",
   },
   badgeWrap: {
-    backgroundColor: 'rgba(6, 182, 212, 0.1)',
+    backgroundColor: "rgba(6, 182, 212, 0.1)",
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: THEME.radius.full,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.25)',
+    borderColor: "rgba(6, 182, 212, 0.25)",
   },
   accountTypeBadge: {
     color: THEME.colors.secondary,
     fontSize: 9,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 1,
   },
   sectionCard: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
     padding: 14,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     marginBottom: 12,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   sectionLabel: {
     color: THEME.colors.textMuted,
     fontSize: 11,
     lineHeight: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 0.8,
     marginBottom: 10,
-    textAlign: 'center',
+    textAlign: "center",
   },
   inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.md,
     borderWidth: 1,
@@ -508,12 +509,12 @@ const styles = StyleSheet.create({
   inputPrefix: {
     color: THEME.colors.primaryLight,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
     marginRight: 4,
   },
   input: {
     flex: 1,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
   },
   avatarScroll: {
@@ -524,7 +525,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 8,
     paddingHorizontal: 4,
-    alignItems: 'center',
+    alignItems: "center",
   },
   avatarOption: {
     width: 48,
@@ -533,13 +534,13 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderWidth: 2,
     borderColor: THEME.colors.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
+    justifyContent: "center",
+    alignItems: "center",
+    position: "relative",
   },
   avatarOptionSelected: {
     borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
   },
   avatarOptionImg: {
     width: 40,
@@ -547,24 +548,24 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   selectedCheck: {
-    position: 'absolute',
+    position: "absolute",
     top: -3,
     right: -3,
     backgroundColor: THEME.colors.primary,
     width: 16,
     height: 16,
     borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   saveBtn: {
-    width: '100%',
+    width: "100%",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     height: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     marginTop: 8,
     marginBottom: 16,
     shadowColor: THEME.colors.primary,
@@ -574,53 +575,53 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   saveBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   signOutBtn: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 12,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    backgroundColor: "rgba(239, 68, 68, 0.08)",
     borderRadius: THEME.radius.md,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: "rgba(239, 68, 68, 0.25)",
     marginBottom: 10,
   },
   signOutText: {
-    color: '#EF4444',
+    color: "#EF4444",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   privacyPolicyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 10,
     marginBottom: 8,
   },
   privacyPolicyText: {
     color: THEME.colors.accentCyan,
     fontSize: 13,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
   deleteAccountBtn: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 10,
-    backgroundColor: 'transparent',
+    backgroundColor: "transparent",
     borderRadius: THEME.radius.md,
   },
   deleteAccountText: {
-    color: '#EF4444',
+    color: "#EF4444",
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
     opacity: 0.85,
   },
 });

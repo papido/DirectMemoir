@@ -154,7 +154,7 @@ export function formatNudgeMessage(
   const shortCode = (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
-    : "30s Micro-Scene";
+    : "23s Micro-Scene";
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName
     ? `${senderName} is nudging you`
@@ -442,7 +442,7 @@ export async function requestStitchedVideo({
 
   try {
     console.log(
-      `⚡ [sharing] Requesting Modal FFmpeg stitch (watermarked: ${isWatermarked}, clips: ${videoClips.length})...`
+      `⚡ [sharing] Requesting Modal FFmpeg stitch (watermarked: ${isWatermarked}, clips: ${videoClips.length})...`,
     );
     const res = await fetch(modalWebhook, {
       method: "POST",
@@ -461,11 +461,16 @@ export async function requestStitchedVideo({
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.master_video_url) {
-        console.log(`✅ [sharing] Modal FFmpeg returned video: ${data.master_video_url}`);
+        console.log(
+          `✅ [sharing] Modal FFmpeg returned video: ${data.master_video_url}`,
+        );
         return data.master_video_url;
       }
     } else {
-      console.warn(`Modal stitch worker returned HTTP ${res.status}:`, await res.text());
+      console.warn(
+        `Modal stitch worker returned HTTP ${res.status}:`,
+        await res.text(),
+      );
     }
   } catch (err) {
     console.warn("requestStitchedVideo error:", err);
@@ -499,11 +504,17 @@ export function promptAndSaveVideo({
       !targetUrl.startsWith("https://") &&
       !(targetUrl === "master_stitched_playlist" && hasClips))
   ) {
-    Alert.alert("Download Unavailable", "No playable video URL is available to download.");
+    Alert.alert(
+      "Download Unavailable",
+      "No playable video URL is available to download.",
+    );
     return;
   }
 
-  const cleanTitle = (title || "DirectMemoir_Video").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const cleanTitle = (title || "DirectMemoir_Video").replace(
+    /[^a-zA-Z0-9_-]/g,
+    "_",
+  );
 
   const executeSave = async (isWatermarkedChoice: boolean) => {
     try {
@@ -515,7 +526,8 @@ export function promptAndSaveVideo({
         if (
           watermarkedUrl &&
           watermarkedUrl !== "master_stitched_playlist" &&
-          (watermarkedUrl.startsWith("http://") || watermarkedUrl.startsWith("https://"))
+          (watermarkedUrl.startsWith("http://") ||
+            watermarkedUrl.startsWith("https://"))
         ) {
           saveUrl = watermarkedUrl;
         } else {
@@ -587,13 +599,13 @@ export function promptAndSaveVideo({
           isWatermarkedChoice
             ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery for free.`
             : `Saved "${title}" in high definition without watermark to your photo gallery!\n\n(1 credit used)`,
-          [{ text: "Great" }]
+          [{ text: "Great" }],
         );
         onSuccess?.(isWatermarkedChoice);
       } else {
         Alert.alert(
           "Download Failed",
-          result.error || "Could not save video to photo gallery."
+          result.error || "Could not save video to photo gallery.",
         );
         onError?.(result.error || "Could not save video to photo gallery.");
       }
@@ -625,7 +637,7 @@ export function promptAndSaveVideo({
             style: "default",
             onPress: () => usePaywallStore.getState().openPaywall(),
           },
-        ]
+        ],
       );
       return;
     }
@@ -636,7 +648,10 @@ export function promptAndSaveVideo({
       try {
         await supabase.rpc("deduct_film_credit", { p_user_id: user.id });
       } catch (deductErr) {
-        console.warn("Failed to deduct film credit for watermark removal:", deductErr);
+        console.warn(
+          "Failed to deduct film credit for watermark removal:",
+          deductErr,
+        );
       }
     }
 
@@ -658,7 +673,6 @@ export function promptAndSaveVideo({
         style: "default",
         onPress: handleCleanCut,
       },
-    ]
+    ],
   );
 }
-

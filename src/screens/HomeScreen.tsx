@@ -345,7 +345,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       Micro-Scene
                     </Text>
                     <View style={styles.durationBadge}>
-                      <Text style={styles.durationBadgeText}>30s</Text>
+                      <Text style={styles.durationBadgeText}>23s</Text>
                     </View>
                   </View>
                   <Text style={styles.modeToggleSubText}>
@@ -385,7 +385,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Text style={styles.createBtnText}>
                 {selectedMode === "friends_highlights"
                   ? "Start Friends Highlights"
-                  : "Start Micro-Scene (30s)"}
+                  : "Start Micro-Scene (23s)"}
               </Text>
             </TouchableOpacity>
           </View>

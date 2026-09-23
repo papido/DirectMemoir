@@ -3402,41 +3402,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       Re-stitch
                                     </Text>
                                   </TouchableOpacity>
-                                  <TouchableOpacity
-                                    style={[
-                                      styles.downloadClipBtn,
-                                      downloadedClipMap[activeFinalVideo] &&
-                                        styles.downloadClipBtnSuccess,
-                                    ]}
-                                    activeOpacity={0.8}
-                                    disabled={
-                                      downloadingClipMap[activeFinalVideo]
-                                    }
-                                    onPress={() =>
-                                      handleDownloadMovieClip(
-                                        activeFinalVideo,
-                                        `${currentMovie.title || "Movie"}_MasterCut`,
-                                        Boolean(currentMovie.is_watermarked),
-                                        currentMovie.master_watermarked_url ||
-                                          (currentMovie.is_watermarked
-                                            ? activeFinalVideo
-                                            : null),
-                                        currentMovieClips,
-                                        activeFinalSong,
-                                      )
-                                    }
-                                  >
-                                    {downloadingClipMap[activeFinalVideo] ? (
-                                      <ActivityIndicator
-                                        size="small"
-                                        color="#10B981"
-                                      />
-                                    ) : downloadedClipMap[activeFinalVideo] ? (
-                                      <CheckCircle2 size={11} color="#10B981" />
-                                    ) : (
-                                      <Download size={11} color="#CBD5E1" />
-                                    )}
-                                  </TouchableOpacity>
                                 </View>
                               ) : (
                                 <View style={styles.lockedBadge}>
@@ -3849,7 +3814,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         Micro-Scene
                       </Text>
                       <View style={styles.durationChipCyan}>
-                        <Text style={styles.durationChipTextCyan}>30s</Text>
+                        <Text style={styles.durationChipTextCyan}>23s</Text>
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
@@ -3905,7 +3870,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     <Text style={styles.modalDirectFirstSceneBtnText}>
                       {directMode === "friends_highlights"
                         ? "Direct First Scene (Friends Highlights)"
-                        : "Direct First Scene (30s Micro-Scene)"}
+                        : "Direct First Scene (23s Micro-Scene)"}
                     </Text>
                     <ArrowRight size={16} color="#FFF" />
                   </>
@@ -4104,7 +4069,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         />
       )}
 
-      {/* 10-Second Scene Video Preview Modal & 30s Master Cut Playlist */}
+      {/* 10-Second Scene Video Preview Modal & 23s Master Cut Playlist */}
       {previewVideoUrl && (
         <ScenePreviewModal
           key={`${previewVideoUrl}_${previewPlaylistUrls?.length || 1}`}

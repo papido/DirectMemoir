@@ -1,5 +1,5 @@
 // JoinRoomAuthModal: In-room check-in modal for invited users (Sign In, Sign Up, or Join as Guest)
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Modal,
   View,
@@ -11,12 +11,20 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-} from 'react-native';
-import { Film, User, Mail, Lock, Sparkles, X, ArrowRight } from 'lucide-react-native';
-import { useAuthStore } from '../stores/authStore';
-import { useRoomStore } from '../stores/roomStore';
-import { StoryRoom } from '../types';
-import { THEME } from '../constants/theme';
+} from "react-native";
+import {
+  Film,
+  User,
+  Mail,
+  Lock,
+  Sparkles,
+  X,
+  ArrowRight,
+} from "lucide-react-native";
+import { useAuthStore } from "../stores/authStore";
+import { useRoomStore } from "../stores/roomStore";
+import { StoryRoom } from "../types";
+import { THEME } from "../constants/theme";
 
 interface JoinRoomAuthModalProps {
   visible: boolean;
@@ -25,7 +33,7 @@ interface JoinRoomAuthModalProps {
   onSuccess?: () => void;
 }
 
-type AuthTab = 'guest' | 'signin' | 'signup';
+type AuthTab = "guest" | "signin" | "signup";
 
 export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   visible,
@@ -44,11 +52,13 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   } = useAuthStore();
   const { joinRoomById } = useRoomStore();
 
-  const [activeTab, setActiveTab] = useState<AuthTab>('guest');
-  const [guestName, setGuestName] = useState(user?.username || 'Guest Director');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [username, setUsername] = useState('');
+  const [activeTab, setActiveTab] = useState<AuthTab>("guest");
+  const [guestName, setGuestName] = useState(
+    user?.username || "Guest Director",
+  );
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -66,7 +76,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to join as guest');
+      setErrorMsg(err.message || "Failed to join as guest");
     } finally {
       setLoading(false);
     }
@@ -74,7 +84,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
   const handleSignIn = async () => {
     if (!email.trim() || !password.trim()) {
-      setErrorMsg('Please enter email and password');
+      setErrorMsg("Please enter email and password");
       return;
     }
     setLoading(true);
@@ -86,10 +96,10 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
         onSuccess?.();
         onClose();
       } else {
-        setErrorMsg('Invalid email or password');
+        setErrorMsg("Invalid email or password");
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Sign in failed');
+      setErrorMsg(err.message || "Sign in failed");
     } finally {
       setLoading(false);
     }
@@ -97,32 +107,39 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
   const handleSignUp = async () => {
     if (!email.trim() || !password.trim() || !username.trim()) {
-      setErrorMsg('Please complete all fields');
+      setErrorMsg("Please complete all fields");
       return;
     }
     setLoading(true);
     setErrorMsg(null);
     try {
-      const ok = await signUpWithEmail(email.trim(), password.trim(), username.trim());
+      const ok = await signUpWithEmail(
+        email.trim(),
+        password.trim(),
+        username.trim(),
+      );
       if (ok) {
         await joinRoomById(room.id);
         onSuccess?.();
         onClose();
       } else {
-        setErrorMsg('Could not register account');
+        setErrorMsg("Could not register account");
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Sign up failed');
+      setErrorMsg(err.message || "Sign up failed");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSocialAuth = async (provider: 'google' | 'apple') => {
+  const handleSocialAuth = async (provider: "google" | "apple") => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const ok = provider === 'google' ? await signInWithGoogle() : await signInWithApple();
+      const ok =
+        provider === "google"
+          ? await signInWithGoogle()
+          : await signInWithApple();
       if (ok) {
         await joinRoomById(room.id);
         onSuccess?.();
@@ -136,10 +153,15 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <View style={styles.container}>
           {/* Header */}
@@ -150,7 +172,11 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
               </View>
               <Text style={styles.modalTitle}>Join Film Set</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              activeOpacity={0.7}
+            >
               <X size={20} color={THEME.colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -162,54 +188,78 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
               "{room.title}"
             </Text>
             <Text style={styles.roomBannerSubtitle}>
-              {room.project_type === 'friends_highlights'
-                ? '⭐ Friends Highlights • Single/Multi-Character Cuts'
-                : '🎬 30s Continuous Micro-Scene • Voice & Lip-Sync'}
+              {room.project_type === "friends_highlights"
+                ? "⭐ Friends Highlights • Single/Multi-Character Cuts"
+                : "🎬 23s Continuous Micro-Scene • Voice & Lip-Sync"}
             </Text>
           </View>
 
           {/* Tabs: Guest / Sign In / Sign Up */}
           <View style={styles.tabBar}>
             <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'guest' && styles.tabBtnActive]}
+              style={[
+                styles.tabBtn,
+                activeTab === "guest" && styles.tabBtnActive,
+              ]}
               onPress={() => {
-                setActiveTab('guest');
+                setActiveTab("guest");
                 setErrorMsg(null);
               }}
               activeOpacity={0.8}
             >
               <Sparkles
                 size={13}
-                color={activeTab === 'guest' ? '#FFF' : THEME.colors.textMuted}
+                color={activeTab === "guest" ? "#FFF" : THEME.colors.textMuted}
                 style={{ marginRight: 4 }}
               />
-              <Text style={[styles.tabBtnText, activeTab === 'guest' && styles.tabBtnTextActive]}>
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === "guest" && styles.tabBtnTextActive,
+                ]}
+              >
                 Guest (Fast)
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'signin' && styles.tabBtnActive]}
+              style={[
+                styles.tabBtn,
+                activeTab === "signin" && styles.tabBtnActive,
+              ]}
               onPress={() => {
-                setActiveTab('signin');
+                setActiveTab("signin");
                 setErrorMsg(null);
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.tabBtnText, activeTab === 'signin' && styles.tabBtnTextActive]}>
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === "signin" && styles.tabBtnTextActive,
+                ]}
+              >
                 Sign In
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'signup' && styles.tabBtnActive]}
+              style={[
+                styles.tabBtn,
+                activeTab === "signup" && styles.tabBtnActive,
+              ]}
               onPress={() => {
-                setActiveTab('signup');
+                setActiveTab("signup");
                 setErrorMsg(null);
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.tabBtnText, activeTab === 'signup' && styles.tabBtnTextActive]}>
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === "signup" && styles.tabBtnTextActive,
+                ]}
+              >
                 Sign Up
               </Text>
             </TouchableOpacity>
@@ -228,11 +278,17 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             contentContainerStyle={styles.bodyContent}
           >
             {/* Guest Tab Content */}
-            {activeTab === 'guest' && (
+            {activeTab === "guest" && (
               <View>
-                <Text style={styles.inputLabel}>Choose Your Director Nickname</Text>
+                <Text style={styles.inputLabel}>
+                  Choose Your Director Nickname
+                </Text>
                 <View style={styles.inputWrap}>
-                  <User size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <User
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="e.g. Director Sarah"
@@ -244,7 +300,8 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                 </View>
 
                 <Text style={styles.helperText}>
-                  ✨ 0-friction access. Start co-directing immediately. You can register an account later to save your credits permanently.
+                  ✨ 0-friction access. Start co-directing immediately. You can
+                  register an account later to save your credits permanently.
                 </Text>
 
                 <TouchableOpacity
@@ -257,8 +314,14 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                     <ActivityIndicator color="#FFF" />
                   ) : (
                     <>
-                      <Text style={styles.primaryBtnText}>Join Set as Guest</Text>
-                      <ArrowRight size={16} color="#FFF" style={{ marginLeft: 6 }} />
+                      <Text style={styles.primaryBtnText}>
+                        Join Set as Guest
+                      </Text>
+                      <ArrowRight
+                        size={16}
+                        color="#FFF"
+                        style={{ marginLeft: 6 }}
+                      />
                     </>
                   )}
                 </TouchableOpacity>
@@ -266,11 +329,15 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             )}
 
             {/* Sign In Tab Content */}
-            {activeTab === 'signin' && (
+            {activeTab === "signin" && (
               <View>
                 <Text style={styles.inputLabel}>Account Email</Text>
                 <View style={styles.inputWrap}>
-                  <Mail size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <Mail
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="director@example.com"
@@ -284,7 +351,11 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
                 <Text style={styles.inputLabel}>Password</Text>
                 <View style={styles.inputWrap}>
-                  <Lock size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <Lock
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="Enter password"
@@ -305,8 +376,14 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                     <ActivityIndicator color="#FFF" />
                   ) : (
                     <>
-                      <Text style={styles.primaryBtnText}>Sign In & Enter Room</Text>
-                      <ArrowRight size={16} color="#FFF" style={{ marginLeft: 6 }} />
+                      <Text style={styles.primaryBtnText}>
+                        Sign In & Enter Room
+                      </Text>
+                      <ArrowRight
+                        size={16}
+                        color="#FFF"
+                        style={{ marginLeft: 6 }}
+                      />
                     </>
                   )}
                 </TouchableOpacity>
@@ -314,14 +391,14 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                 <View style={styles.socialRow}>
                   <TouchableOpacity
                     style={styles.socialBtn}
-                    onPress={() => handleSocialAuth('google')}
+                    onPress={() => handleSocialAuth("google")}
                     activeOpacity={0.8}
                   >
                     <Text style={styles.socialBtnText}>Google</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.socialBtn}
-                    onPress={() => handleSocialAuth('apple')}
+                    onPress={() => handleSocialAuth("apple")}
                     activeOpacity={0.8}
                   >
                     <Text style={styles.socialBtnText}>Apple ID</Text>
@@ -331,11 +408,15 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             )}
 
             {/* Sign Up Tab Content */}
-            {activeTab === 'signup' && (
+            {activeTab === "signup" && (
               <View>
                 <Text style={styles.inputLabel}>Director Handle</Text>
                 <View style={styles.inputWrap}>
-                  <User size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <User
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="e.g. Nolan"
@@ -348,7 +429,11 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
                 <Text style={styles.inputLabel}>Email</Text>
                 <View style={styles.inputWrap}>
-                  <Mail size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <Mail
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="director@example.com"
@@ -362,7 +447,11 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
                 <Text style={styles.inputLabel}>Password</Text>
                 <View style={styles.inputWrap}>
-                  <Lock size={16} color={THEME.colors.textMuted} style={styles.inputIcon} />
+                  <Lock
+                    size={16}
+                    color={THEME.colors.textMuted}
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="Create password"
@@ -383,8 +472,14 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                     <ActivityIndicator color="#FFF" />
                   ) : (
                     <>
-                      <Text style={styles.primaryBtnText}>Create Account & Join</Text>
-                      <ArrowRight size={16} color="#FFF" style={{ marginLeft: 6 }} />
+                      <Text style={styles.primaryBtnText}>
+                        Create Account & Join
+                      </Text>
+                      <ArrowRight
+                        size={16}
+                        color="#FFF"
+                        style={{ marginLeft: 6 }}
+                      />
                     </>
                   )}
                 </TouchableOpacity>
@@ -400,44 +495,44 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0, 0, 0, 0.85)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 20,
   },
   container: {
-    width: '100%',
+    width: "100%",
     maxWidth: 420,
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: "rgba(139, 92, 246, 0.3)",
     padding: 20,
-    maxHeight: '90%',
+    maxHeight: "90%",
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 14,
   },
   badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   badge: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
+    justifyContent: "center",
+    alignItems: "center",
     marginRight: 10,
   },
   modalTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 17,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   closeBtn: {
     padding: 4,
@@ -451,16 +546,16 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   roomBannerLabel: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 0.8,
     marginBottom: 2,
   },
   roomBannerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 2,
   },
   roomBannerSubtitle: {
@@ -468,7 +563,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   tabBar: {
-    flexDirection: 'row',
+    flexDirection: "row",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     padding: 3,
@@ -478,9 +573,9 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 8,
     borderRadius: THEME.radius.sm,
   },
@@ -490,24 +585,24 @@ const styles = StyleSheet.create({
   tabBtnText: {
     color: THEME.colors.textMuted,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   tabBtnTextActive: {
-    color: '#FFF',
-    fontWeight: '700',
+    color: "#FFF",
+    fontWeight: "700",
   },
   errorBox: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: "rgba(239, 68, 68, 0.15)",
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderColor: "rgba(239, 68, 68, 0.4)",
     borderRadius: THEME.radius.sm,
     padding: 8,
     marginBottom: 12,
   },
   errorText: {
-    color: '#FCA5A5',
+    color: "#FCA5A5",
     fontSize: 12,
-    textAlign: 'center',
+    textAlign: "center",
   },
   bodyContent: {
     paddingBottom: 4,
@@ -515,15 +610,15 @@ const styles = StyleSheet.create({
   inputLabel: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
+    fontWeight: "700",
+    textTransform: "uppercase",
     letterSpacing: 0.5,
     marginBottom: 6,
     marginTop: 6,
   },
   inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     borderWidth: 1,
@@ -537,7 +632,7 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
   },
   helperText: {
@@ -547,21 +642,21 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.md,
     paddingVertical: 12,
     marginTop: 10,
   },
   primaryBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   socialRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 10,
     marginTop: 12,
   },
@@ -570,13 +665,13 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     paddingVertical: 10,
-    alignItems: 'center',
+    alignItems: "center",
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
   socialBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
 });

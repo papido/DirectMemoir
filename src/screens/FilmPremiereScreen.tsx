@@ -1,5 +1,5 @@
 // FilmPremiereScreen: Screening Room for Completed 30-second Short Film with Continuity Frames & Credits
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -9,16 +9,37 @@ import {
   Image,
   Alert,
   ActivityIndicator,
-} from 'react-native';
-import { ArrowLeft, Share2, Sparkles, Film, MessageCircle, MessageSquare, Plus, Layers, Image as ImageIcon, Download, CheckCircle2, Clock, Cloud, ShieldCheck } from 'lucide-react-native';
-import { MediaSyncPlayer } from '../components/MediaSyncPlayer';
-import { CreditBadge } from '../components/CreditBadge';
-import { shareCompletedFilm, inviteViaWhatsApp, inviteViaIMessage, saveVideoToDevice, promptAndSaveVideo } from '../services/sharing';
-import { useRoomStore } from '../stores/roomStore';
-import { useAuthStore } from '../stores/authStore';
-import { StoryRoom } from '../types';
-import { THEME } from '../constants/theme';
-import { usePaywallStore } from '../stores/paywallStore';
+} from "react-native";
+import {
+  ArrowLeft,
+  Share2,
+  Sparkles,
+  Film,
+  MessageCircle,
+  MessageSquare,
+  Plus,
+  Layers,
+  Image as ImageIcon,
+  Download,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  ShieldCheck,
+} from "lucide-react-native";
+import { MediaSyncPlayer } from "../components/MediaSyncPlayer";
+import { CreditBadge } from "../components/CreditBadge";
+import {
+  shareCompletedFilm,
+  inviteViaWhatsApp,
+  inviteViaIMessage,
+  saveVideoToDevice,
+  promptAndSaveVideo,
+} from "../services/sharing";
+import { useRoomStore } from "../stores/roomStore";
+import { useAuthStore } from "../stores/authStore";
+import { StoryRoom } from "../types";
+import { THEME } from "../constants/theme";
+import { usePaywallStore } from "../stores/paywallStore";
 
 interface FilmPremiereScreenProps {
   room: StoryRoom;
@@ -37,24 +58,29 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
 
   const rawVideoUrl =
     room.final_video_url ||
-    'https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4';
+    "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
   const videoSource = rawVideoUrl;
   const audioSource =
     room.final_song_url ||
-    'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3';
+    "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
 
   const referenceImages = room.reference_images || [];
 
   const handleSaveToDevice = () => {
-    const urlToSave = room.master_video_url || room.final_video_url || videoSource;
+    const urlToSave =
+      room.master_video_url || room.final_video_url || videoSource;
     if (!urlToSave) {
-      Alert.alert('Video Unavailable', 'The video is still rendering. Please try again in a moment.');
+      Alert.alert(
+        "Video Unavailable",
+        "The video is still rendering. Please try again in a moment.",
+      );
       return;
     }
 
     promptAndSaveVideo({
       videoUrl: urlToSave,
-      watermarkedUrl: room.master_watermarked_url || (room.is_watermarked ? urlToSave : null),
+      watermarkedUrl:
+        room.master_watermarked_url || (room.is_watermarked ? urlToSave : null),
       title: room.title || "DirectMemoir_Film",
       roomId: room.id,
       clipUrls: room.block_video_urls || [],
@@ -85,7 +111,10 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         <CreditBadge />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Media Synchronized Player */}
         <MediaSyncPlayer
           videoUrl={videoSource}
@@ -100,19 +129,40 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         <View style={styles.metaCard}>
           <Text style={styles.filmTitle}>"{room.title}"</Text>
           <View style={styles.genreRow}>
-            {room.project_type === 'friends_highlights' ? (
-              <View style={[styles.tag, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
+            {room.project_type === "friends_highlights" ? (
+              <View
+                style={[
+                  styles.tag,
+                  { backgroundColor: "rgba(245, 158, 11, 0.15)" },
+                ]}
+              >
                 <Sparkles size={12} color="#F59E0B" />
-                <Text style={[styles.tagText, { color: '#F59E0B' }]}>Friends Highlights</Text>
+                <Text style={[styles.tagText, { color: "#F59E0B" }]}>
+                  Friends Highlights
+                </Text>
               </View>
             ) : (
-              <View style={[styles.tag, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-                <Text style={[styles.tagText, { color: '#10B981' }]}>30s Micro-Scene</Text>
+              <View
+                style={[
+                  styles.tag,
+                  { backgroundColor: "rgba(16, 185, 129, 0.15)" },
+                ]}
+              >
+                <Text style={[styles.tagText, { color: "#10B981" }]}>
+                  23s Micro-Scene
+                </Text>
               </View>
             )}
-            <View style={[styles.tag, { backgroundColor: 'rgba(6, 182, 212, 0.15)' }]}>
+            <View
+              style={[
+                styles.tag,
+                { backgroundColor: "rgba(6, 182, 212, 0.15)" },
+              ]}
+            >
               <Film size={12} color="#06B6D4" />
-              <Text style={[styles.tagText, { color: '#06B6D4' }]}>FFmpeg Stitched MP4</Text>
+              <Text style={[styles.tagText, { color: "#06B6D4" }]}>
+                FFmpeg Stitched MP4
+              </Text>
             </View>
           </View>
         </View>
@@ -121,15 +171,23 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         <View style={styles.continuityCard}>
           <View style={styles.continuityHeader}>
             <Layers size={14} color="#EC4899" />
-            <Text style={styles.continuityTitle}>STORYBOARD & CHAINED FRAMES</Text>
+            <Text style={styles.continuityTitle}>
+              STORYBOARD & CHAINED FRAMES
+            </Text>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.framesRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.framesRow}
+          >
             {/* Uploaded Reference Art */}
             {referenceImages.map((uri, idx) => (
               <View key={`ref_${idx}`} style={styles.frameCard}>
                 <Image source={{ uri }} style={styles.frameImage} />
-                <View style={[styles.frameLabel, { backgroundColor: '#8B5CF6' }]}>
+                <View
+                  style={[styles.frameLabel, { backgroundColor: "#8B5CF6" }]}
+                >
                   <Text style={styles.frameLabelText}>Seed Art {idx + 1}</Text>
                 </View>
               </View>
@@ -137,12 +195,18 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
 
             {/* Extracted Last Frames for Each Scene */}
             {turns.map((turn, idx) => {
-              const frameUrl = turn.last_frame_url || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80';
+              const frameUrl =
+                turn.last_frame_url ||
+                "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80";
               return (
                 <View key={`turn_frame_${idx}`} style={styles.frameCard}>
                   <Image source={{ uri: frameUrl }} style={styles.frameImage} />
-                  <View style={[styles.frameLabel, { backgroundColor: '#10B981' }]}>
-                    <Text style={styles.frameLabelText}>Scene {idx + 1} Last Frame</Text>
+                  <View
+                    style={[styles.frameLabel, { backgroundColor: "#10B981" }]}
+                  >
+                    <Text style={styles.frameLabelText}>
+                      Scene {idx + 1} Last Frame
+                    </Text>
                   </View>
                 </View>
               );
@@ -184,7 +248,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.generalShareBtn,
-                { backgroundColor: savedSuccess ? '#059669' : '#10B981' }
+                { backgroundColor: savedSuccess ? "#059669" : "#10B981" },
               ]}
               activeOpacity={0.8}
               onPress={handleSaveToDevice}
@@ -198,66 +262,93 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                 <Download size={16} color="#FFF" />
               )}
               <Text style={styles.shareBtnText}>
-                {isSaving ? 'Saving...' : savedSuccess ? 'Saved to Photos' : 'Save to Photos'}
+                {isSaving
+                  ? "Saving..."
+                  : savedSuccess
+                    ? "Saved to Photos"
+                    : "Save to Photos"}
               </Text>
             </TouchableOpacity>
           </View>
 
           {/* Watermark & Credits Saving Option Tag */}
-          <View style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            marginTop: 8,
-            marginBottom: 10,
-            paddingVertical: 5,
-            paddingHorizontal: 12,
-            backgroundColor: 'rgba(255, 255, 255, 0.04)',
-            borderRadius: 20,
-            borderWidth: 1,
-            borderColor: 'rgba(255, 255, 255, 0.08)',
-          }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              marginTop: 8,
+              marginBottom: 10,
+              paddingVertical: 5,
+              paddingHorizontal: 12,
+              backgroundColor: "rgba(255, 255, 255, 0.04)",
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: "rgba(255, 255, 255, 0.08)",
+            }}
+          >
             <ShieldCheck size={13} color="#10B981" />
-            <Text style={{ fontSize: 11, color: '#9CA3AF' }}>
+            <Text style={{ fontSize: 11, color: "#9CA3AF" }}>
               Save Free (Watermarked) or 1 Credit (Clean Cut) •
             </Text>
-            <Text style={{ fontSize: 11, color: '#F59E0B', fontWeight: '700' }}>
+            <Text style={{ fontSize: 11, color: "#F59E0B", fontWeight: "700" }}>
               🪙 {useAuthStore.getState().user?.credits_balance ?? 0} Credits
             </Text>
           </View>
 
           {/* Cloud Storage Lifecycle Banner */}
           {(() => {
-            const isFriendsHighlights = room.project_type === 'friends_highlights';
+            const isFriendsHighlights =
+              room.project_type === "friends_highlights";
             let dynamicExpiryDays = 14;
             if (isFriendsHighlights && room.video_expires_at) {
-              const diffMs = new Date(room.video_expires_at).getTime() - Date.now();
-              dynamicExpiryDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+              const diffMs =
+                new Date(room.video_expires_at).getTime() - Date.now();
+              dynamicExpiryDays = Math.max(
+                1,
+                Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
+              );
             }
 
             return (
-              <View style={[
-                styles.storageNoticeCard,
-                isFriendsHighlights
-                  ? { borderColor: 'rgba(245, 158, 11, 0.3)', backgroundColor: 'rgba(245, 158, 11, 0.08)' }
-                  : { borderColor: 'rgba(16, 185, 129, 0.3)', backgroundColor: 'rgba(16, 185, 129, 0.08)' }
-              ]}>
-                <Cloud size={16} color={isFriendsHighlights ? "#F59E0B" : "#10B981"} />
+              <View
+                style={[
+                  styles.storageNoticeCard,
+                  isFriendsHighlights
+                    ? {
+                        borderColor: "rgba(245, 158, 11, 0.3)",
+                        backgroundColor: "rgba(245, 158, 11, 0.08)",
+                      }
+                    : {
+                        borderColor: "rgba(16, 185, 129, 0.3)",
+                        backgroundColor: "rgba(16, 185, 129, 0.08)",
+                      },
+                ]}
+              >
+                <Cloud
+                  size={16}
+                  color={isFriendsHighlights ? "#F59E0B" : "#10B981"}
+                />
                 <Text style={styles.storageNoticeText}>
                   {isFriendsHighlights ? (
                     <>
-                      <Text style={{ fontWeight: '700', color: '#F59E0B' }}>
-                        Cloud Storage (Expires in {dynamicExpiryDays} {dynamicExpiryDays === 1 ? 'day' : 'days'}):{' '}
+                      <Text style={{ fontWeight: "700", color: "#F59E0B" }}>
+                        Cloud Storage (Expires in {dynamicExpiryDays}{" "}
+                        {dynamicExpiryDays === 1 ? "day" : "days"}):{" "}
                       </Text>
-                      Friends Highlights cuts are preserved in cloud storage for {dynamicExpiryDays} {dynamicExpiryDays === 1 ? 'day' : 'days'}. Save to your camera roll above to keep it forever!
+                      Friends Highlights cuts are preserved in cloud storage for{" "}
+                      {dynamicExpiryDays}{" "}
+                      {dynamicExpiryDays === 1 ? "day" : "days"}. Save to your
+                      camera roll above to keep it forever!
                     </>
                   ) : (
                     <>
-                      <Text style={{ fontWeight: '700', color: '#10B981' }}>
-                        Permanent Master Cut:{' '}
+                      <Text style={{ fontWeight: "700", color: "#10B981" }}>
+                        Permanent Master Cut:{" "}
                       </Text>
-                      This master film is permanently preserved in the cloud. Save anytime to your device camera roll!
+                      This master film is permanently preserved in the cloud.
+                      Save anytime to your device camera roll!
                     </>
                   )}
                 </Text>
@@ -284,7 +375,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                     DIRECTOR • SCENE {index + 1}
                   </Text>
                   <Text style={styles.creditName}>
-                    @{turn.author_profile?.username || 'Crew Member'}
+                    @{turn.author_profile?.username || "Crew Member"}
                   </Text>
                   <Text style={styles.creditExcerpt} numberOfLines={2}>
                     "{turn.scene_text}"
@@ -308,7 +399,8 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           <View style={styles.aiAttributionBox}>
             <Sparkles size={14} color="#8B5CF6" />
             <Text style={styles.aiAttributionText}>
-              Chained Image-to-Video generation via Fal.ai MiniMax Video API. Soundtrack by Suno / MiniMax Music API.
+              Chained Image-to-Video generation via Fal.ai MiniMax Video API.
+              Soundtrack by Suno / MiniMax Music API.
             </Text>
           </View>
         </View>
@@ -333,9 +425,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingTop: 54,
     paddingBottom: 16,
@@ -351,14 +443,14 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
   },
   headerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   headerSub: {
     color: THEME.colors.primaryLight,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   scrollContent: {
     padding: 20,
@@ -373,18 +465,18 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   filmTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: "900",
     marginBottom: 10,
   },
   genreRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
   },
   tag: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceHighlight,
     paddingVertical: 4,
     paddingHorizontal: 8,
@@ -393,9 +485,9 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   tagText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
     marginLeft: 4,
   },
   continuityCard: {
@@ -404,39 +496,39 @@ const styles = StyleSheet.create({
     padding: 14,
     marginTop: 16,
     borderWidth: 1,
-    borderColor: 'rgba(236, 72, 153, 0.3)',
+    borderColor: "rgba(236, 72, 153, 0.3)",
   },
   continuityHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 10,
   },
   continuityTitle: {
-    color: '#EC4899',
+    color: "#EC4899",
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 1.5,
     marginLeft: 6,
   },
   framesRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   frameCard: {
     width: 110,
     height: 75,
     borderRadius: 6,
-    overflow: 'hidden',
-    position: 'relative',
+    overflow: "hidden",
+    position: "relative",
     marginRight: 10,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
   frameImage: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   frameLabel: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 3,
     left: 3,
     paddingHorizontal: 4,
@@ -444,9 +536,9 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   frameLabelText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 8,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   shareSection: {
     marginTop: 20,
@@ -454,37 +546,37 @@ const styles = StyleSheet.create({
   sectionHeading: {
     color: THEME.colors.textDim,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 1.5,
     marginBottom: 10,
   },
   shareButtonsRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   whatsAppShareBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#25D366',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#25D366",
     borderRadius: THEME.radius.md,
     paddingVertical: 12,
     marginRight: 8,
   },
   iMessageShareBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#007AFF',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#007AFF",
     borderRadius: THEME.radius.md,
     paddingVertical: 12,
     marginRight: 8,
   },
   generalShareBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.surfaceHighlight,
     borderRadius: THEME.radius.md,
     paddingVertical: 12,
@@ -493,20 +585,20 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.primary,
   },
   shareBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   storageNoticeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.1)",
     borderRadius: THEME.radius.md,
     padding: 10,
     marginTop: 10,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.25)',
+    borderColor: "rgba(245, 158, 11, 0.25)",
   },
   storageNoticeText: {
     color: THEME.colors.textMuted,
@@ -524,19 +616,19 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   creditsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 14,
   },
   creditsHeading: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: "800",
     letterSpacing: 1.5,
     marginLeft: 6,
   },
   creditItem: {
-    flexDirection: 'row',
+    flexDirection: "row",
     marginBottom: 14,
   },
   creditIndex: {
@@ -544,15 +636,15 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: 12,
     backgroundColor: THEME.colors.surfaceHighlight,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 10,
     marginTop: 2,
   },
   creditIndexText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   creditContent: {
     flex: 1,
@@ -560,25 +652,25 @@ const styles = StyleSheet.create({
   creditRole: {
     color: THEME.colors.textDim,
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 1,
   },
   creditName: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
     marginTop: 1,
   },
   creditExcerpt: {
     color: THEME.colors.textMuted,
     fontSize: 12,
     marginTop: 3,
-    fontStyle: 'italic',
+    fontStyle: "italic",
   },
   aiAttributionBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(139, 92, 246, 0.1)",
     padding: 10,
     borderRadius: 8,
     marginTop: 4,
@@ -590,17 +682,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   newFilmBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     paddingVertical: 16,
     marginTop: 20,
   },
   newFilmBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
 });

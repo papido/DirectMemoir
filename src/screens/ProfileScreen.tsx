@@ -113,7 +113,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   const handleOpenPrivacyPolicy = async () => {
-    const url = "https://recipeflow.top/privacy-policy/";
+    const url = "https://recipeflow.top";
     try {
       const supported = await Linking.canOpenURL(url);
       if (supported) {

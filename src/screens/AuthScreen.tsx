@@ -69,7 +69,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   };
 
   const handleOpenPrivacyPolicy = async () => {
-    const url = "https://recipeflow.top/privacy-policy/";
+    const url = "https://recipeflow.top";
     try {
       const supported = await Linking.canOpenURL(url);
       if (supported) {

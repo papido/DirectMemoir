@@ -529,7 +529,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       setShot1Dialogue(theme.dialogue(actorName));
       setShot1Sound(theme.sound);
     } else {
-      // 30s Micro-Scene: 2-Person Standoff (Leo & Mia)
+      // 23s Micro-Scene: 2-Person Standoff (Leo & Mia)
       if (currentTurnIndex === 1) {
         setShot1Subject(
           "Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.",
@@ -1483,7 +1483,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           <Text style={styles.headerSub}>
             {currentProjectType === "friends_highlights"
               ? `Scene ${currentTurnIndex} • Friends Highlights`
-              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 30s Micro-Scene`}
+              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 23s Micro-Scene`}
           </Text>
         </View>
         <CreditBadge />
@@ -1968,7 +1968,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   {isFriendsHighlights
                     ? `Render Scene ${currentTurnIndex} (1 Credit)`
                     : currentTurnIndex >= maxTurns
-                      ? "Render & Stitch 30s Film (1 Credit)"
+                      ? "Render & Stitch 23s Film (1 Credit)"
                       : `Render Scene ${currentTurnIndex} (1 Credit)`}
                 </Text>
               </>

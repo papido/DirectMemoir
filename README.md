@@ -101,7 +101,7 @@ CineRelay/
 │   │   ├── CreditBadge.tsx                    # Top bar credits badge & paywall opener
 │   │   ├── GenreCard.tsx                      # Musical genre card with BPM & Key preview
 │   │   ├── InviteModal.tsx                    # Direct WhatsApp & iMessage modal
-│   │   ├── MediaSyncPlayer.tsx                # Synchronized 30s video + music + lyrics player
+│   │   ├── MediaSyncPlayer.tsx                # Synchronized 23s video + music + lyrics player
 │   │   └── PaywallModal.tsx                   # RevenueCat credit store & checkout
 │   ├── constants/
 │   │   ├── music.ts                           # Genres, BPM presets, and musical keys
@@ -113,7 +113,7 @@ CineRelay/
 │   │   ├── LobbyScreen.tsx                    # Turn sequence board & invite triggers
 │   │   ├── StoryRoomScreen.tsx                # Turn-based writer's studio & script history
 │   │   ├── GenerationStudioScreen.tsx         # Realtime 4-stage AI production timeline
-│   │   └── FilmPremiereScreen.tsx             # 30s player, credits roll, and social export
+│   │   └── FilmPremiereScreen.tsx             # 23s player, credits roll, and social export
 │   ├── services/
 │   │   ├── supabase.ts                        # Supabase client with AsyncStorage session
 │   │   ├── revenuecat.ts                      # RevenueCat SDK & sandbox fallback

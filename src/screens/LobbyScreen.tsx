@@ -1,5 +1,5 @@
 // LobbyScreen: Pre-game room lobby with Turn Order & Direct WhatsApp/iMessage invites
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -7,16 +7,26 @@ import {
   StyleSheet,
   ScrollView,
   Image,
-} from 'react-native';
-import { ArrowLeft, Users, MessageCircle, MessageSquare, Play, Share2, Sparkles, CheckCircle2, UserCheck } from 'lucide-react-native';
-import { InviteModal } from '../components/InviteModal';
-import { JoinRoomAuthModal } from '../components/JoinRoomAuthModal';
-import { CreditBadge } from '../components/CreditBadge';
-import { inviteViaWhatsApp, inviteViaIMessage } from '../services/sharing';
-import { useAuthStore } from '../stores/authStore';
-import { useRoomStore } from '../stores/roomStore';
-import { StoryRoom } from '../types';
-import { THEME } from '../constants/theme';
+} from "react-native";
+import {
+  ArrowLeft,
+  Users,
+  MessageCircle,
+  MessageSquare,
+  Play,
+  Share2,
+  Sparkles,
+  CheckCircle2,
+  UserCheck,
+} from "lucide-react-native";
+import { InviteModal } from "../components/InviteModal";
+import { JoinRoomAuthModal } from "../components/JoinRoomAuthModal";
+import { CreditBadge } from "../components/CreditBadge";
+import { inviteViaWhatsApp, inviteViaIMessage } from "../services/sharing";
+import { useAuthStore } from "../stores/authStore";
+import { useRoomStore } from "../stores/roomStore";
+import { StoryRoom } from "../types";
+import { THEME } from "../constants/theme";
 
 interface LobbyScreenProps {
   room: StoryRoom;
@@ -34,25 +44,38 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const currentUser = useAuthStore((s) => s.user);
   const members = useRoomStore((s) => s.members);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  const isGuestUser = !currentUser || currentUser.id.startsWith('guest_');
+  const isGuestUser = !currentUser || currentUser.id.startsWith("guest_");
   const isMember = members.some((m) => m.user_id === currentUser?.id);
-  const [authModalOpen, setAuthModalOpen] = useState<boolean>(openCheckInOnLoad || (isGuestUser && !isMember));
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(
+    openCheckInOnLoad || (isGuestUser && !isMember),
+  );
 
   // Dynamic turn slots: If more than 2 friends joined (>3 total), expand slots for ensemble directing
   const isEnsemble = members.length > 3;
-  const totalSlotsCount = isEnsemble ? Math.min(12, Math.max(members.length, 4)) : 3;
+  const totalSlotsCount = isEnsemble
+    ? Math.min(12, Math.max(members.length, 4))
+    : 3;
 
   const turnSlots = Array.from({ length: totalSlotsCount }).map((_, i) => ({
     index: i + 1,
     title: `Scene ${i + 1} (${i * 10}s - ${(i + 1) * 10}s)`,
-    desc: i === 0 ? 'The Hook & Exposition' : i === totalSlotsCount - 1 ? 'The Climax & Resolution' : `Scene ${i + 1} Progression`,
+    desc:
+      i === 0
+        ? "The Hook & Exposition"
+        : i === totalSlotsCount - 1
+          ? "The Climax & Resolution"
+          : `Scene ${i + 1} Progression`,
   }));
 
   return (
     <View style={styles.container}>
       {/* Top Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
+        <TouchableOpacity
+          onPress={onBack}
+          style={styles.backBtn}
+          activeOpacity={0.7}
+        >
           <ArrowLeft size={20} color="#FFF" />
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>
@@ -61,20 +84,39 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <CreditBadge />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Movie Billboard Card */}
         <View style={styles.billboardCard}>
-          {room.project_type === 'friends_highlights' ? (
-            <View style={[styles.genreBadge, { backgroundColor: 'rgba(245, 158, 11, 0.15)', borderColor: 'rgba(245, 158, 11, 0.3)' }]}>
+          {room.project_type === "friends_highlights" ? (
+            <View
+              style={[
+                styles.genreBadge,
+                {
+                  backgroundColor: "rgba(245, 158, 11, 0.15)",
+                  borderColor: "rgba(245, 158, 11, 0.3)",
+                },
+              ]}
+            >
               <Sparkles size={12} color="#F59E0B" />
-              <Text style={[styles.genreBadgeText, { color: '#F59E0B' }]}>
+              <Text style={[styles.genreBadgeText, { color: "#F59E0B" }]}>
                 ⭐ Friends Highlights • Single/Multi-Character Cuts
               </Text>
             </View>
           ) : (
-            <View style={[styles.genreBadge, { backgroundColor: 'rgba(6, 182, 212, 0.15)', borderColor: 'rgba(6, 182, 212, 0.3)' }]}>
-              <Text style={[styles.genreBadgeText, { color: '#22D3EE' }]}>
-                🎬 30s Micro-Scene (3 Scenes • 10-seconds each)
+            <View
+              style={[
+                styles.genreBadge,
+                {
+                  backgroundColor: "rgba(6, 182, 212, 0.15)",
+                  borderColor: "rgba(6, 182, 212, 0.3)",
+                },
+              ]}
+            >
+              <Text style={[styles.genreBadgeText, { color: "#22D3EE" }]}>
+                🎬 23s Micro-Scene (3 Scenes • 10-seconds each)
               </Text>
             </View>
           )}
@@ -82,7 +124,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <Text style={styles.billboardSub}>
             {isEnsemble
               ? `Ensemble Directing Room (${members.length} Directors)`
-              : 'Turn-Based Writers Room (3 Scenes = 30s Micro-Scene)'}
+              : "Turn-Based Writers Room (3 Scenes = 23s Micro-Scene)"}
           </Text>
         </View>
 
@@ -90,7 +132,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <View style={styles.inviteCard}>
           <View style={styles.inviteHeader}>
             <Users size={16} color="#F59E0B" />
-            <Text style={styles.inviteHeaderText}>Invite Friends to Direct With You</Text>
+            <Text style={styles.inviteHeaderText}>
+              Invite Friends to Direct With You
+            </Text>
           </View>
           <Text style={styles.inviteDesc}>
             Send your room link so friends can take turn writing scenes:
@@ -153,7 +197,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         style={styles.memberAvatar}
                       />
                       <Text style={styles.memberName}>
-                        @{assignedMember.profile?.username || 'Writer'} {isMe && '(You)'}
+                        @{assignedMember.profile?.username || "Writer"}{" "}
+                        {isMe && "(You)"}
                       </Text>
                     </>
                   ) : (
@@ -181,7 +226,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <View style={{ marginLeft: 10, flex: 1 }}>
                 <Text style={styles.guestCheckInTitle}>Director Check-In</Text>
                 <Text style={styles.guestCheckInSub}>
-                  Playing as @{currentUser?.username || 'Guest'}. Tap to change name, sign in or sign up.
+                  Playing as @{currentUser?.username || "Guest"}. Tap to change
+                  name, sign in or sign up.
                 </Text>
               </View>
             </View>
@@ -223,9 +269,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingTop: 54,
     paddingBottom: 16,
@@ -237,9 +283,9 @@ const styles = StyleSheet.create({
     padding: 6,
   },
   headerTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
     flex: 1,
     marginHorizontal: 10,
   },
@@ -256,25 +302,25 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   genreBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "rgba(139, 92, 246, 0.15)",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 4,
     marginBottom: 8,
   },
   genreBadgeText: {
-    color: '#A78BFA',
+    color: "#A78BFA",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 5,
   },
   billboardTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: "800",
     marginBottom: 4,
   },
   billboardSub: {
@@ -282,21 +328,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   ensembleBadgeWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(245, 158, 11, 0.15)",
     borderRadius: THEME.radius.sm,
     paddingVertical: 4,
     paddingHorizontal: 8,
     marginTop: 8,
-    alignSelf: 'flex-start',
+    alignSelf: "flex-start",
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: "rgba(245, 158, 11, 0.3)",
   },
   ensembleBadgeText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 5,
   },
   inviteCard: {
@@ -304,18 +350,18 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.lg,
     padding: 16,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: "rgba(245, 158, 11, 0.3)",
     marginBottom: 20,
   },
   inviteHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 4,
   },
   inviteHeaderText: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   inviteDesc: {
@@ -324,33 +370,33 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   inviteActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   whatsAppBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#25D366',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#25D366",
     borderRadius: THEME.radius.md,
     paddingVertical: 10,
     marginRight: 8,
   },
   iMessageBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#007AFF',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#007AFF",
     borderRadius: THEME.radius.md,
     paddingVertical: 10,
     marginRight: 8,
   },
   inviteBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 6,
   },
   shareMoreBtn: {
@@ -358,20 +404,20 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: THEME.radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: "rgba(139, 92, 246, 0.3)",
   },
   sectionTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 12,
   },
   turnCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.md,
     padding: 14,
@@ -384,24 +430,24 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 16,
     backgroundColor: THEME.colors.surfaceHighlight,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 12,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
   turnIndexText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   turnInfo: {
     flex: 1,
   },
   turnSlotTitle: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 2,
   },
   turnSlotDesc: {
@@ -410,8 +456,8 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   memberTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   memberAvatar: {
     width: 18,
@@ -422,17 +468,17 @@ const styles = StyleSheet.create({
   memberName: {
     color: THEME.colors.accentCyan,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   waitingText: {
     color: THEME.colors.textDim,
     fontSize: 11,
-    fontStyle: 'italic',
+    fontStyle: "italic",
   },
   startBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.lg,
     paddingVertical: 16,
@@ -443,30 +489,30 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
   },
   startBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   guestCheckInBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(245, 158, 11, 0.1)",
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    borderColor: "rgba(245, 158, 11, 0.35)",
     borderRadius: THEME.radius.md,
     padding: 14,
     marginTop: 14,
   },
   guestCheckInLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     flex: 1,
   },
   guestCheckInTitle: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 2,
   },
   guestCheckInSub: {
@@ -475,9 +521,9 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   guestCheckInAction: {
-    color: '#F59E0B',
+    color: "#F59E0B",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     marginLeft: 8,
   },
 });
