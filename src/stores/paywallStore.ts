@@ -4,6 +4,7 @@ import {
   CREDIT_PACKAGES,
   purchaseCreditPackage,
   restorePurchases,
+  logInRevenueCat,
 } from "../services/revenuecat";
 import { useAuthStore } from "./authStore";
 import { supabase } from "../services/supabase";
@@ -38,35 +39,40 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
   selectPackage: (pkg) => set({ selectedPackage: pkg }),
 
   buyPackage: async (pkg) => {
+    if (get().isPurchasing) return false;
     try {
       set({ isPurchasing: true, error: null, successMessage: null });
+      const accountId = useAuthStore.getState().session?.user?.id;
+      if (!accountId || useAuthStore.getState().session?.user?.is_anonymous) throw new Error("Sign in before purchasing credits.");
+      if (!await logInRevenueCat(accountId)) {
+        throw new Error("Purchases are unavailable. Please try again later.");
+      }
       const result = await purchaseCreditPackage(pkg);
 
       if (result.success && result.credits > 0) {
-        // 1. Immediately update credits locally so UI updates instantly
-        useAuthStore.getState().updateCreditsLocally(result.credits);
-
-        // 2. Persist to Supabase profiles atomically via RPC if signed in
-        const currentUser = useAuthStore.getState().user;
-        if (currentUser?.id && !currentUser.id.startsWith("guest_")) {
+        // Only the verified webhook grants credits. Wait briefly for its ledger entry,
+        // since the store purchase can finish before webhook delivery.
+        let credited = false;
+        for (let attempt = 0; result.transactionId && attempt < 5; attempt++) {
+          if (useAuthStore.getState().session?.user?.id !== accountId) break;
           try {
-            await supabase.rpc("grant_purchased_credits", {
-              p_rc_customer_id: currentUser.id,
-              p_credits: result.credits,
-            });
-          } catch (rpcErr) {
-            console.warn(
-              "[PaywallStore] Direct credit grant sync warning:",
-              rpcErr,
-            );
+            const { data } = await supabase.from("revenuecat_credit_grants")
+              .select("event_id")
+              .eq("user_id", accountId)
+              .eq("transaction_id", result.transactionId)
+              .maybeSingle();
+            if (data) { credited = true; break; }
+          } catch {
+            // Payment succeeded; a verification timeout must not suggest buying again.
+            break;
           }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
         }
-
-        // 3. Refresh authenticated profile from Supabase
         await useAuthStore.getState().refreshProfile();
-
         set({
-          successMessage: `🎬 Successfully added +${result.credits} Film Generation Credits!`,
+          successMessage: credited
+            ? `Added +${result.credits} Film Generation Credits!`
+            : "Purchase received. Credits will appear after verification. Please check your balance shortly.",
           isPurchasing: false,
         });
 
@@ -76,7 +82,7 @@ export const usePaywallStore = create<PaywallState>((set, get) => ({
 
         return true;
       } else {
-        set({ isPurchasing: false });
+        set({ isPurchasing: false, error: result.error ?? null });
         return false;
       }
     } catch (err: any) {

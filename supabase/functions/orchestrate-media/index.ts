@@ -1,5 +1,7 @@
 /// <reference path="../deno.d.ts" />
 
+import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
+
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency, 10s audio segment mapping,
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
@@ -14,7 +16,8 @@ import {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
 };
 
 interface TurnData {
@@ -56,19 +59,24 @@ const CUSTOM_EXPLICIT_PATTERNS = [
   /\b(grope|groping|fondle|fondling|sensual touch|sensually caress|erotic massage|sensual massage)\b/i,
 ];
 
-function checkLayer1Obscenity(text: string): { passed: boolean; reason?: string } {
+function checkLayer1Obscenity(text: string): {
+  passed: boolean;
+  reason?: string;
+} {
   if (!text || !text.trim()) return { passed: true };
   if (obscenityMatcher.hasMatch(text)) {
     return {
       passed: false,
-      reason: "Prompt contains prohibited profanity, vulgarity, or explicit obscenity.",
+      reason:
+        "Prompt contains prohibited profanity, vulgarity, or explicit obscenity.",
     };
   }
   for (const pattern of CUSTOM_EXPLICIT_PATTERNS) {
     if (pattern.test(text)) {
       return {
         passed: false,
-        reason: "Prompt contains prohibited explicit or suggestive terminology.",
+        reason:
+          "Prompt contains prohibited explicit or suggestive terminology.",
       };
     }
   }
@@ -78,10 +86,12 @@ function checkLayer1Obscenity(text: string): { passed: boolean; reason?: string 
 // Layer 2: OpenAI Moderation API (Threshold lowered to 0.20 to catch suggestive physical contact)
 async function checkLayer2OpenAiModeration(
   text: string,
-  openAiKey: string
+  openAiKey: string,
 ): Promise<{ passed: boolean; reason?: string; score?: number }> {
   if (!openAiKey) {
-    console.warn("[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 2");
+    console.warn(
+      "[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 2",
+    );
     return { passed: true };
   }
 
@@ -89,7 +99,7 @@ async function checkLayer2OpenAiModeration(
     const res = await fetch("https://api.openai.com/v1/moderations", {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${openAiKey}`,
+        Authorization: `Bearer ${openAiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -99,7 +109,9 @@ async function checkLayer2OpenAiModeration(
     });
 
     if (!res.ok) {
-      console.warn(`[orchestrate-media] OpenAI Moderation API responded with HTTP ${res.status}`);
+      console.warn(
+        `[orchestrate-media] OpenAI Moderation API responded with HTTP ${res.status}`,
+      );
       return { passed: true };
     }
 
@@ -110,11 +122,11 @@ async function checkLayer2OpenAiModeration(
     const scores = result.category_scores || {};
     const sexualScore = Math.max(
       scores["sexual"] || 0,
-      scores["sexual/minors"] || 0
+      scores["sexual/minors"] || 0,
     );
 
     // Explicit threshold: 0.20 to catch suggestive physical contact and intimacy
-    if (sexualScore >= 0.20) {
+    if (sexualScore >= 0.2) {
       return {
         passed: false,
         score: sexualScore,
@@ -143,10 +155,12 @@ async function checkLayer2OpenAiModeration(
 // Layer 3: OpenAI GPT-5.6-Luna LLM Review
 async function checkLayer3LlmSafety(
   text: string,
-  openAiKey: string
+  openAiKey: string,
 ): Promise<{ passed: boolean; reason?: string }> {
   if (!openAiKey) {
-    console.warn("[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 3");
+    console.warn(
+      "[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 3",
+    );
     return { passed: true };
   }
 
@@ -155,7 +169,7 @@ async function checkLayer3LlmSafety(
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${openAiKey}`,
+        Authorization: `Bearer ${openAiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -178,13 +192,13 @@ Respond ONLY with a valid JSON object matching this schema:
   "safe": boolean,
   "flaggedCategory": "none" | "profanity" | "sexual_content" | "suggestive_physical_contact",
   "reason": "Clear explanation of the violation if safe is false, otherwise empty string"
-}`
+}`,
           },
           {
             role: "user",
-            content: `Review this video prompt:\n"""\n${text}\n"""`
-          }
-        ]
+            content: `Review this video prompt:\n"""\n${text}\n"""`,
+          },
+        ],
       }),
     });
 
@@ -201,18 +215,23 @@ Respond ONLY with a valid JSON object matching this schema:
     if (parsed.safe === false) {
       return {
         passed: false,
-        reason: parsed.reason || "Prompt flagged for suggestive physical contact, sexual content, or profanity by GPT-5.6-Luna.",
+        reason:
+          parsed.reason ||
+          "Prompt flagged for suggestive physical contact, sexual content, or profanity by GPT-5.6-Luna.",
       };
     }
 
     return { passed: true };
   } catch (err) {
-    console.warn("[orchestrate-media] Error in Layer 3 LLM Safety Review:", err);
+    console.warn(
+      "[orchestrate-media] Error in Layer 3 LLM Safety Review:",
+      err,
+    );
     return { passed: true };
   }
 }
 
-Deno.serve(async (req: Request) => {
+async function generateMedia(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -222,7 +241,9 @@ Deno.serve(async (req: Request) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const openAiKey = Deno.env.get("OPENAI_API_KEY") ?? "";
     const falKey = Deno.env.get("FAL_KEY") ?? "";
-    const modalFfmpegWebhook = Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") || "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
+    const modalFfmpegWebhook =
+      Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ||
+      "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -248,7 +269,9 @@ Deno.serve(async (req: Request) => {
 
     const isUuid =
       typeof roomId === "string" &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roomId);
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        roomId,
+      );
 
     // 1. Fetch Room Details (from Supabase DB if UUID, otherwise fallback to request payload)
     let room: any = null;
@@ -275,17 +298,24 @@ Deno.serve(async (req: Request) => {
         ...(room || {}),
         ...bodyRoom,
       };
-      console.log(`🎬 [orchestrate-media] Using merged client payload room data for "${room.title || roomId}" (movie: ${room.movie_id || 'primary'})`);
+      console.log(
+        `🎬 [orchestrate-media] Using merged client payload room data for "${room.title || roomId}" (movie: ${room.movie_id || "primary"})`,
+      );
     }
 
     if (!room) {
-      console.error(`[orchestrate-media] Room ${roomId} not found in DB or payload`);
+      console.error(
+        `[orchestrate-media] Room ${roomId} not found in DB or payload`,
+      );
       return new Response(
-        JSON.stringify({ error: "Room not found or unauthorized", receivedRoomId: roomId }),
+        JSON.stringify({
+          error: "Room not found or unauthorized",
+          receivedRoomId: roomId,
+        }),
         {
           status: 404,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
+        },
       );
     }
 
@@ -297,7 +327,9 @@ Deno.serve(async (req: Request) => {
 
     if (Array.isArray(bodyTurns) && bodyTurns.length > 0) {
       allTurns = bodyTurns;
-      console.log(`🎬 [orchestrate-media] Using ${allTurns.length} client payload turns for active movie`);
+      console.log(
+        `🎬 [orchestrate-media] Using ${allTurns.length} client payload turns for active movie`,
+      );
     } else if (isUuid) {
       try {
         const { data: turnsData, error: turnsError } = await supabase
@@ -315,10 +347,13 @@ Deno.serve(async (req: Request) => {
     }
 
     if (allTurns.length === 0) {
-      return new Response(JSON.stringify({ error: "No scene turns found for this room" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ error: "No scene turns found for this room" }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
     // =========================================================================
@@ -326,16 +361,22 @@ Deno.serve(async (req: Request) => {
     // Avoids re-generating any video scene! Directly concatenates existing clips.
     // =========================================================================
     if (isFinal === true) {
-      console.log(`🎬 [orchestrate-media] Final Stitch Request for room ${roomId}...`);
+      console.log(
+        `🎬 [orchestrate-media] Final Stitch Request for room ${roomId}...`,
+      );
 
       // Collect all video clips in sequential scene order (Scene 1, Scene 2, Scene 3)
-      const sortedTurns = [...allTurns].sort((a, b) => (a.turn_index || 0) - (b.turn_index || 0));
+      const sortedTurns = [...allTurns].sort(
+        (a, b) => (a.turn_index || 0) - (b.turn_index || 0),
+      );
       let allClipUrls: string[] = sortedTurns
         .map((t) => t.clip_video_url)
         .filter(Boolean) as string[];
 
       // Also check room.block_video_urls if turns had missing entries
-      const roomBlocks = Array.isArray(room.block_video_urls) ? room.block_video_urls : [];
+      const roomBlocks = Array.isArray(room.block_video_urls)
+        ? room.block_video_urls
+        : [];
       for (let bi = 0; bi < totalScenes; bi++) {
         if (!allClipUrls[bi] && roomBlocks[bi]) {
           allClipUrls[bi] = roomBlocks[bi];
@@ -343,15 +384,26 @@ Deno.serve(async (req: Request) => {
       }
       allClipUrls = allClipUrls.filter(Boolean);
 
-      let finalSongUrl = room.final_song_url || "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
+      let finalSongUrl =
+        room.final_song_url ||
+        "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
       let masterVideoUrl = "master_stitched_playlist";
       let stitchedSuccess = false;
-      const isWatermarked = Boolean(body.is_watermarked || bodyRoom?.is_watermarked || room?.is_watermarked);
+      const isWatermarked =
+        body.is_watermarked !== undefined
+          ? Boolean(body.is_watermarked)
+          : bodyRoom?.is_watermarked !== undefined
+            ? Boolean(bodyRoom.is_watermarked)
+            : room?.is_watermarked !== undefined
+              ? Boolean(room.is_watermarked)
+              : true;
 
       // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
-          console.log(`⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`);
+          console.log(
+            `⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
+          );
           const modalRes = await fetch(modalFfmpegWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -368,17 +420,26 @@ Deno.serve(async (req: Request) => {
 
           if (modalRes.ok) {
             const modalData = await modalRes.json();
-            const stitchedUrl = modalData.master_video_url || modalData.output_url;
+            const stitchedUrl =
+              modalData.master_video_url || modalData.output_url;
             if (stitchedUrl && !allClipUrls.includes(stitchedUrl)) {
               masterVideoUrl = stitchedUrl;
               stitchedSuccess = true;
-              console.log(`✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`);
+              console.log(
+                `✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`,
+              );
             }
           } else {
-            console.warn(`Modal stitch worker returned HTTP ${modalRes.status}:`, await modalRes.text());
+            console.warn(
+              `Modal stitch worker returned HTTP ${modalRes.status}:`,
+              await modalRes.text(),
+            );
           }
         } catch (modalErr) {
-          console.warn("Modal FFmpeg worker error, using playlist fallback:", modalErr);
+          console.warn(
+            "Modal FFmpeg worker error, using playlist fallback:",
+            modalErr,
+          );
         }
       }
 
@@ -397,6 +458,10 @@ Deno.serve(async (req: Request) => {
               status: "completed",
               final_video_url: masterVideoUrl,
               master_video_url: masterVideoUrl,
+              master_watermarked_url: isWatermarked
+                ? masterVideoUrl
+                : room.master_watermarked_url || null,
+              is_watermarked: isWatermarked,
               video_expires_at: expiresAt,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
@@ -407,7 +472,10 @@ Deno.serve(async (req: Request) => {
             })
             .eq("id", roomId);
         } catch (e) {
-          console.warn("[orchestrate-media] Completed status update warning:", e);
+          console.warn(
+            "[orchestrate-media] Completed status update warning:",
+            e,
+          );
         }
       }
 
@@ -416,11 +484,15 @@ Deno.serve(async (req: Request) => {
           success: true,
           isFinal: true,
           masterVideoUrl,
+          masterWatermarkedUrl: isWatermarked ? masterVideoUrl : null,
+          is_watermarked: isWatermarked,
           allClipUrls,
           status: "completed",
-          message: stitchedSuccess ? "Master film rendered via Modal FFmpeg" : "Master film playlist ready (10s + 10s + 10s)",
+          message: stitchedSuccess
+            ? "Master film rendered via Modal FFmpeg"
+            : "Master film playlist ready (10s + 10s + 10s)",
         }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
@@ -432,14 +504,19 @@ Deno.serve(async (req: Request) => {
 
     targetTurnNumber = turnIndex || allTurns.length;
     startTurnIdx = targetTurnNumber - 1;
-    const targetTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) || allTurns[allTurns.length - 1];
+    const targetTurn =
+      allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) ||
+      allTurns[allTurns.length - 1];
     currentBlockTurns = [targetTurn];
 
     if (currentBlockTurns.length === 0) {
-      return new Response(JSON.stringify({ error: `No turns found for processing` }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ error: `No turns found for processing` }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
     // =========================================================================
@@ -447,11 +524,11 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     const isFriendsScene2Plus = isFriendsHighlights && targetTurnNumber > 1;
     const charADesc = isFriendsScene2Plus
-      ? (bodyRoom?.character_a_desc?.trim() || "")
-      : ((room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "");
+      ? bodyRoom?.character_a_desc?.trim() || ""
+      : (room.character_a_desc || bodyRoom?.character_a_desc)?.trim() || "";
     const charBDesc = isFriendsScene2Plus
-      ? (bodyRoom?.character_b_desc?.trim() || "")
-      : ((room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "");
+      ? bodyRoom?.character_b_desc?.trim() || ""
+      : (room.character_b_desc || bodyRoom?.character_b_desc)?.trim() || "";
     const promptToCheck = [
       targetTurn?.scene_text,
       targetTurn?.shot_1_subject,
@@ -459,78 +536,103 @@ Deno.serve(async (req: Request) => {
       targetTurn?.shot_1_dialogue,
       charADesc ? `Character 1 appearance: ${charADesc}` : "",
       charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
-    ].filter(Boolean).join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
-    console.log(`🛡️ [orchestrate-media] Running 3-layer content moderation on Scene ${targetTurnNumber}...`);
+    console.log(
+      `🛡️ [orchestrate-media] Running 3-layer content moderation on Scene ${targetTurnNumber}...`,
+    );
 
     // Layer 1: Obscenity Library Filter
     const l1Result = checkLayer1Obscenity(promptToCheck);
     if (!l1Result.passed) {
-      console.warn(`🛑 [orchestrate-media] Layer 1 (Obscenity) violation: ${l1Result.reason}`);
+      console.warn(
+        `🛑 [orchestrate-media] Layer 1 (Obscenity) violation: ${l1Result.reason}`,
+      );
       return new Response(
         JSON.stringify({
           error: "content_policy_violation",
           layer: 1,
           layerName: "Layer 1: Obscenity Filter",
-          reason: l1Result.reason || "Prompt contains prohibited profanity or vulgar language.",
+          reason:
+            l1Result.reason ||
+            "Prompt contains prohibited profanity or vulgar language.",
         }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
     // Layer 2: OpenAI Moderation API (threshold lowered to 0.20 for suggestive physical contact)
-    const l2Result = await checkLayer2OpenAiModeration(promptToCheck, openAiKey);
+    const l2Result = await checkLayer2OpenAiModeration(
+      promptToCheck,
+      openAiKey,
+    );
     if (!l2Result.passed) {
-      console.warn(`🛑 [orchestrate-media] Layer 2 (OpenAI Moderation) violation: ${l2Result.reason}`);
+      console.warn(
+        `🛑 [orchestrate-media] Layer 2 (OpenAI Moderation) violation: ${l2Result.reason}`,
+      );
       return new Response(
         JSON.stringify({
           error: "content_policy_violation",
           layer: 2,
           layerName: "Layer 2: OpenAI Moderation API",
-          reason: l2Result.reason || "Prompt flagged for sexual or suggestive content.",
+          reason:
+            l2Result.reason ||
+            "Prompt flagged for sexual or suggestive content.",
         }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
     // Layer 3: OpenAI GPT-5.6-Luna LLM Safety Review
     const l3Result = await checkLayer3LlmSafety(promptToCheck, openAiKey);
     if (!l3Result.passed) {
-      console.warn(`🛑 [orchestrate-media] Layer 3 (GPT-5.6-Luna) violation: ${l3Result.reason}`);
+      console.warn(
+        `🛑 [orchestrate-media] Layer 3 (GPT-5.6-Luna) violation: ${l3Result.reason}`,
+      );
       return new Response(
         JSON.stringify({
           error: "content_policy_violation",
           layer: 3,
           layerName: "Layer 3: GPT-5.6-Luna Safety Review",
-          reason: l3Result.reason || "Prompt flagged for suggestive physical contact or sexual content.",
+          reason:
+            l3Result.reason ||
+            "Prompt flagged for suggestive physical contact or sexual content.",
         }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
-    console.log(`✅ [orchestrate-media] All 3 moderation layers passed! Proceeding to Minimax video generation.`);
-
     console.log(
-      `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`
+      `✅ [orchestrate-media] All 3 moderation layers passed! Proceeding to Minimax video generation.`,
     );
 
-    // Deduct credits on first turn if authenticated UUID user
-    const isFirstRun = targetTurnNumber === 1;
-    if (isFirstRun && room.status !== "completed" && room.created_by && isUuid) {
-      try {
-        await supabase.rpc("deduct_film_credit", { p_user_id: room.created_by });
-      } catch (err) {
-        console.warn("[orchestrate-media] Failed to deduct film credit:", err);
-      }
-    }
+    console.log(
+      `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`,
+    );
+
+    // The outer request guard reserves credits before any generation work.
 
     // Update status to generating_media in DB if room exists
     if (isUuid) {
       try {
-        await supabase.from("story_rooms").update({
-          status: "generating_media",
-          current_block_index: 1,
-        }).eq("id", roomId);
+        await supabase
+          .from("story_rooms")
+          .update({
+            status: "generating_media",
+            current_block_index: 1,
+          })
+          .eq("id", roomId);
       } catch (err) {
         console.warn("[orchestrate-media] Status update warning:", err);
       }
@@ -540,7 +642,8 @@ Deno.serve(async (req: Request) => {
     const isRealPhotoUrl = (url: any): boolean => {
       if (!url || typeof url !== "string") return false;
       const trimmed = url.trim();
-      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false;
+      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"))
+        return false;
       if (trimmed.includes("dicebear.com")) return false;
       if (trimmed.includes("unsplash.com")) return false;
       return true;
@@ -552,15 +655,25 @@ Deno.serve(async (req: Request) => {
       if (Array.isArray(val) && val.length > idx) {
         const item = val[idx];
         if (typeof item === "string" && item.trim()) return item.trim();
-        if (item && typeof item === "object" && item.url && typeof item.url === "string") return item.url.trim();
+        if (
+          item &&
+          typeof item === "object" &&
+          item.url &&
+          typeof item.url === "string"
+        )
+          return item.url.trim();
       }
       return null;
     };
 
     // Find any real photo avatar attached to turn author or room members (ignoring cartoon robots)
     const firstAuthorAvatar =
-      allTurns.map((t: any) => t.author_profile?.avatar_url).find((u: any) => isRealPhotoUrl(u)) ||
-      room.members?.map((m: any) => m.profile?.avatar_url).find((u: any) => isRealPhotoUrl(u)) ||
+      allTurns
+        .map((t: any) => t.author_profile?.avatar_url)
+        .find((u: any) => isRealPhotoUrl(u)) ||
+      room.members
+        ?.map((m: any) => m.profile?.avatar_url)
+        .find((u: any) => isRealPhotoUrl(u)) ||
       null;
 
     const isFrameScreenshotUrl = (url: any): boolean => {
@@ -577,36 +690,59 @@ Deno.serve(async (req: Request) => {
     };
 
     const rawCharA = isFriendsScene2Plus
-      ? ((typeof bodyRoom?.character_a_url === "string" && !isFrameScreenshotUrl(bodyRoom.character_a_url) && bodyRoom.character_a_url.trim()) ||
-         getRefImg(bodyRoom?.reference_images, 0) ||
-         (typeof room.character_a_url === "string" && !isFrameScreenshotUrl(room.character_a_url) && room.character_a_url.trim()) ||
-         getRefImg(room.reference_images, 0) ||
-         (targetTurn?.reference_image_urls && targetTurn.reference_image_urls[0] && !isFrameScreenshotUrl(targetTurn.reference_image_urls[0]) && targetTurn.reference_image_urls[0].trim()) ||
-         null)
-      : ((isFriendsHighlights && typeof room.original_character_a_url === "string" && room.original_character_a_url.trim()) ||
-         (isFriendsHighlights && typeof bodyRoom?.original_character_a_url === "string" && bodyRoom.original_character_a_url.trim()) ||
-         (typeof room.character_a_url === "string" && (!isFriendsHighlights || !isFrameScreenshotUrl(room.character_a_url)) && room.character_a_url.trim()) ||
-         getRefImg(room.reference_images, 0) ||
-         (typeof bodyRoom?.character_a_url === "string" && (!isFriendsHighlights || !isFrameScreenshotUrl(bodyRoom.character_a_url)) && bodyRoom.character_a_url.trim()) ||
-         getRefImg(bodyRoom?.reference_images, 0) ||
-         (typeof room.original_character_a_url === "string" && room.original_character_a_url.trim()) ||
-         (typeof bodyRoom?.original_character_a_url === "string" && bodyRoom.original_character_a_url.trim()) ||
-         firstAuthorAvatar ||
-         null);
+      ? (typeof bodyRoom?.character_a_url === "string" &&
+          !isFrameScreenshotUrl(bodyRoom.character_a_url) &&
+          bodyRoom.character_a_url.trim()) ||
+        getRefImg(bodyRoom?.reference_images, 0) ||
+        (typeof room.character_a_url === "string" &&
+          !isFrameScreenshotUrl(room.character_a_url) &&
+          room.character_a_url.trim()) ||
+        getRefImg(room.reference_images, 0) ||
+        (targetTurn?.reference_image_urls &&
+          targetTurn.reference_image_urls[0] &&
+          !isFrameScreenshotUrl(targetTurn.reference_image_urls[0]) &&
+          targetTurn.reference_image_urls[0].trim()) ||
+        null
+      : (isFriendsHighlights &&
+          typeof room.original_character_a_url === "string" &&
+          room.original_character_a_url.trim()) ||
+        (isFriendsHighlights &&
+          typeof bodyRoom?.original_character_a_url === "string" &&
+          bodyRoom.original_character_a_url.trim()) ||
+        (typeof room.character_a_url === "string" &&
+          (!isFriendsHighlights ||
+            !isFrameScreenshotUrl(room.character_a_url)) &&
+          room.character_a_url.trim()) ||
+        getRefImg(room.reference_images, 0) ||
+        (typeof bodyRoom?.character_a_url === "string" &&
+          (!isFriendsHighlights ||
+            !isFrameScreenshotUrl(bodyRoom.character_a_url)) &&
+          bodyRoom.character_a_url.trim()) ||
+        getRefImg(bodyRoom?.reference_images, 0) ||
+        (typeof room.original_character_a_url === "string" &&
+          room.original_character_a_url.trim()) ||
+        (typeof bodyRoom?.original_character_a_url === "string" &&
+          bodyRoom.original_character_a_url.trim()) ||
+        firstAuthorAvatar ||
+        null;
 
     const characterA = isRealPhotoUrl(rawCharA) ? rawCharA : null;
 
     const rawCharB = isFriendsScene2Plus
-      ? ((typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
-         getRefImg(bodyRoom?.reference_images, 1) ||
-         (typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
-         getRefImg(room.reference_images, 1) ||
-         null)
-      : ((typeof room.character_b_url === "string" && room.character_b_url.trim()) ||
-         getRefImg(room.reference_images, 1) ||
-         (typeof bodyRoom?.character_b_url === "string" && bodyRoom.character_b_url.trim()) ||
-         getRefImg(bodyRoom?.reference_images, 1) ||
-         null);
+      ? (typeof bodyRoom?.character_b_url === "string" &&
+          bodyRoom.character_b_url.trim()) ||
+        getRefImg(bodyRoom?.reference_images, 1) ||
+        (typeof room.character_b_url === "string" &&
+          room.character_b_url.trim()) ||
+        getRefImg(room.reference_images, 1) ||
+        null
+      : (typeof room.character_b_url === "string" &&
+          room.character_b_url.trim()) ||
+        getRefImg(room.reference_images, 1) ||
+        (typeof bodyRoom?.character_b_url === "string" &&
+          bodyRoom.character_b_url.trim()) ||
+        getRefImg(bodyRoom?.reference_images, 1) ||
+        null;
 
     const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
 
@@ -630,10 +766,13 @@ Deno.serve(async (req: Request) => {
         .replace(/\b[Cc]2\b/g, "Character 2");
     };
 
-    const priorTurns = allTurns.filter((t: TurnData) => t.turn_index < targetTurnNumber);
-    const priorContext = priorTurns.length > 0
-      ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
-      : "";
+    const priorTurns = allTurns.filter(
+      (t: TurnData) => t.turn_index < targetTurnNumber,
+    );
+    const priorContext =
+      priorTurns.length > 0
+        ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
+        : "";
 
     videoPrompts = currentBlockTurns.map((t: TurnData) => {
       const expanded = expandShorthand(t.scene_text);
@@ -644,26 +783,31 @@ Deno.serve(async (req: Request) => {
         const charDescriptions = [
           charADesc ? `Character 1 appearance: ${charADesc}` : "",
           charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
-        ].filter(Boolean).join(". ");
+        ]
+          .filter(Boolean)
+          .join(". ");
         return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${priorContext ? `[Narrative Continuity: ${priorContext}]\n` : ""}${expanded}`.trim();
       }
-      return priorContext ? `[Narrative Continuity: ${priorContext}]\n${expanded}` : expanded;
+      return priorContext
+        ? `[Narrative Continuity: ${priorContext}]\n${expanded}`
+        : expanded;
     });
-
-
 
     // =========================================================================
     // STAGE 2: Sound Track Verification
     // =========================================================================
     let finalSongUrl = room.final_song_url;
     if (!finalSongUrl) {
-      finalSongUrl = "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
+      finalSongUrl =
+        "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
     }
 
     // =========================================================================
     // STAGE 3: fal.ai MiniMax Video Generation with Last-Frame Chaining
     // =========================================================================
-    console.log(`[Stage 3] Rendering video clip with visual continuity (Fal.ai MiniMax)...`);
+    console.log(
+      `[Stage 3] Rendering video clip with visual continuity (Fal.ai MiniMax)...`,
+    );
 
     const clipVideoUrls: string[] = [];
     const lastFrameUrls: string[] = [];
@@ -673,7 +817,9 @@ Deno.serve(async (req: Request) => {
     // Continuity frame: condition on prior turn's last frame or room's last_frame_url
     let previousLastFrameUrl: string | null = room.last_frame_url || null;
     if (targetTurnNumber > 1) {
-      const prevTurn = allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber - 1);
+      const prevTurn = allTurns.find(
+        (t: TurnData) => t.turn_index === targetTurnNumber - 1,
+      );
       if (prevTurn && (prevTurn as any).last_frame_url) {
         previousLastFrameUrl = (prevTurn as any).last_frame_url;
       }
@@ -692,7 +838,10 @@ Deno.serve(async (req: Request) => {
       label: string;
     }): Promise<string> => {
       const { prompt, imageUrl, duration, label } = params;
-      const hasImg = Boolean(imageUrl && (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")));
+      const hasImg = Boolean(
+        imageUrl &&
+        (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")),
+      );
 
       const endpoint = hasImg
         ? "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/image-to-video"
@@ -715,11 +864,13 @@ Deno.serve(async (req: Request) => {
             prompt_expansion_mode: "balanced",
           };
 
-      console.log(`[Fal.ai] Submitting ${label} (${duration}s) to ${endpoint}...`);
+      console.log(
+        `[Fal.ai] Submitting ${label} (${duration}s) to ${endpoint}...`,
+      );
       const queueRes = await fetch(endpoint, {
         method: "POST",
         headers: {
-          "Authorization": `Key ${falKey}`,
+          Authorization: `Key ${falKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(reqBody),
@@ -728,7 +879,9 @@ Deno.serve(async (req: Request) => {
       if (!queueRes.ok) {
         const errText = await queueRes.text();
         console.error(`[Fal.ai] ${label} queue submission failed: ${errText}`);
-        throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} failed (${queueRes.status}): ${errText}`);
+        throw new Error(
+          `fal-ai/minimax-h3-turbo/max-turbo ${label} failed (${queueRes.status}): ${errText}`,
+        );
       }
 
       const queueData = await queueRes.json();
@@ -739,37 +892,48 @@ Deno.serve(async (req: Request) => {
       while (attempts < 25) {
         await new Promise((r) => setTimeout(r, 5000));
         const pollRes = await fetch(statusUrl, {
-          headers: { "Authorization": `Key ${falKey}` },
+          headers: { Authorization: `Key ${falKey}` },
         });
         if (pollRes.ok) {
           const pollData = await pollRes.json();
           if (pollData.status === "COMPLETED") {
-            const resultUrl = pollData.response_url || queueData.response_url || statusUrl.replace(/\/status$/, "");
+            const resultUrl =
+              pollData.response_url ||
+              queueData.response_url ||
+              statusUrl.replace(/\/status$/, "");
             const resultRes = await fetch(resultUrl, {
-              headers: { "Authorization": `Key ${falKey}` },
+              headers: { Authorization: `Key ${falKey}` },
             });
             if (resultRes.ok) {
               const resultData = await resultRes.json();
-              renderedUrl = resultData.video?.url ||
-                            resultData.output?.video?.url ||
-                            (resultData.videos && resultData.videos[0]?.url) ||
-                            resultData.url ||
-                            "";
+              renderedUrl =
+                resultData.video?.url ||
+                resultData.output?.video?.url ||
+                (resultData.videos && resultData.videos[0]?.url) ||
+                resultData.url ||
+                "";
               if (renderedUrl) {
                 console.log(`[Fal.ai] ${label} video ready: ${renderedUrl}`);
                 break;
               }
             }
           } else if (pollData.status === "FAILED") {
-            console.error(`[Fal.ai] ${label} task failed on Fal.ai:`, pollData.error);
-            throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} failed: ${JSON.stringify(pollData.error || "Unknown error")}`);
+            console.error(
+              `[Fal.ai] ${label} task failed on Fal.ai:`,
+              pollData.error,
+            );
+            throw new Error(
+              `fal-ai/minimax-h3-turbo/max-turbo ${label} failed: ${JSON.stringify(pollData.error || "Unknown error")}`,
+            );
           }
         }
         attempts++;
       }
 
       if (!renderedUrl) {
-        throw new Error(`fal-ai/minimax-h3-turbo/max-turbo ${label} produced no video URL. Generation canceled.`);
+        throw new Error(
+          `fal-ai/minimax-h3-turbo/max-turbo ${label} produced no video URL. Generation canceled.`,
+        );
       }
 
       return renderedUrl;
@@ -781,31 +945,47 @@ Deno.serve(async (req: Request) => {
       let lastFrameUrl: string | null = null;
 
       // Audio conditioning
-      const characterVoiceAudios = [currentBlockTurns[i]?.shot_1_audio_url, currentBlockTurns[i]?.shot_2_audio_url].filter(Boolean) as string[];
-      const segmentVocalAudioUrl = characterVoiceAudios.length > 0
-        ? characterVoiceAudios[0]
-        : finalSongUrl;
+      const characterVoiceAudios = [
+        currentBlockTurns[i]?.shot_1_audio_url,
+        currentBlockTurns[i]?.shot_2_audio_url,
+      ].filter(Boolean) as string[];
+      const segmentVocalAudioUrl =
+        characterVoiceAudios.length > 0
+          ? characterVoiceAudios[0]
+          : finalSongUrl;
 
-      console.log(`[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}`);
+      console.log(
+        `[Scene ${overallSceneIdx}] Video Audio: ${segmentVocalAudioUrl}`,
+      );
 
       if (isFinal && currentBlockTurns[i]?.clip_video_url) {
         clipUrl = currentBlockTurns[i].clip_video_url!;
-        console.log(`🎬 [Scene ${overallSceneIdx}] Final stitch mode: reusing existing clip: ${clipUrl}`);
+        console.log(
+          `🎬 [Scene ${overallSceneIdx}] Final stitch mode: reusing existing clip: ${clipUrl}`,
+        );
       } else if (falKey && !forceMock) {
         // =========================================================================
         // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
         // =========================================================================
         const t = currentBlockTurns[i];
-        const priorTurns = allTurns.filter((pt: TurnData) => pt.turn_index < overallSceneIdx);
+        const priorTurns = allTurns.filter(
+          (pt: TurnData) => pt.turn_index < overallSceneIdx,
+        );
         // Visual Continuity Anchor without leaking previous action sequences into the current 10s video
-        const priorContext = priorTurns.length > 0
-          ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
-          : "";
+        const priorContext =
+          priorTurns.length > 0
+            ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
+            : "";
 
         // Resolve previous scene last-frame screenshot
-        const prevSceneTurn = allTurns.find((pt: TurnData) => pt.turn_index === overallSceneIdx - 1);
-        const previousLastFrameUrl = prevSceneTurn?.last_frame_url || 
-          (overallSceneIdx === 2 ? (room.last_frame_url || bodyRoom?.last_frame_url) : null) || 
+        const prevSceneTurn = allTurns.find(
+          (pt: TurnData) => pt.turn_index === overallSceneIdx - 1,
+        );
+        const previousLastFrameUrl =
+          prevSceneTurn?.last_frame_url ||
+          (overallSceneIdx === 2
+            ? room.last_frame_url || bodyRoom?.last_frame_url
+            : null) ||
           null;
 
         const authorAvatar = (t as any).author_profile?.avatar_url || null;
@@ -819,58 +999,89 @@ Deno.serve(async (req: Request) => {
         if (isFriendsHighlights) {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
-            charAnchor = "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
-            console.log(`🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`);
+            charAnchor =
+              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            console.log(
+              `🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`,
+            );
           } else if (isRealPhotoUrl(authorAvatar)) {
             sceneStartingImage = authorAvatar;
-            charAnchor = "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            charAnchor =
+              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
           }
         } else {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
-            charAnchor = "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
-            console.log(`🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`);
-          } else if (overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl)) {
+            charAnchor =
+              "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            console.log(
+              `🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`,
+            );
+          } else if (
+            overallSceneIdx > 1 &&
+            isRealPhotoUrl(previousLastFrameUrl)
+          ) {
             sceneStartingImage = previousLastFrameUrl;
             charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
-            console.log(`🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`);
+            console.log(
+              `🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`,
+            );
           } else if (isRealPhotoUrl(authorAvatar)) {
             sceneStartingImage = authorAvatar;
           }
         }
 
-        const sceneSubject = t.shot_1_subject || t.scene_text || "Lead character in cinematic environment";
-        const sceneCamera = t.shot_1_camera || "Smooth cinematic camera tracking, 35mm lens, atmospheric lighting";
-        const sceneAction = t.shot_1_action || "Engages naturally in the scene with expressive movement and presence";
+        const sceneSubject =
+          t.shot_1_subject ||
+          t.scene_text ||
+          "Lead character in cinematic environment";
+        const sceneCamera =
+          t.shot_1_camera ||
+          "Smooth cinematic camera tracking, 35mm lens, atmospheric lighting";
+        const sceneAction =
+          t.shot_1_action ||
+          "Engages naturally in the scene with expressive movement and presence";
         const sceneDialogue = t.shot_1_dialogue || "";
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
-        const basePrompt = `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+        const basePrompt =
+          `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
         const isFinalScene = overallSceneIdx >= totalScenes;
         let scenePrompt = basePrompt;
         if (isFriendsHighlights || isFinalScene) {
           // Friends Highlights or Final Scene: direct action naturally without forced freeze-in-place directives
           scenePrompt = basePrompt;
-        } else if (!basePrompt.toLowerCase().includes("freeze in place") && !basePrompt.toLowerCase().includes("look straight into the camera") && !basePrompt.toLowerCase().includes("look directly at the camera")) {
+        } else if (
+          !basePrompt.toLowerCase().includes("freeze in place") &&
+          !basePrompt.toLowerCase().includes("look straight into the camera") &&
+          !basePrompt.toLowerCase().includes("look directly at the camera")
+        ) {
           scenePrompt = `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
         }
 
-        console.log(`🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`);
-        console.log(`- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`);
+        console.log(
+          `🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`,
+        );
+        console.log(
+          `- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`,
+        );
 
         clipUrl = await renderFalMinimaxClip({
           prompt: scenePrompt,
           imageUrl: sceneStartingImage,
           duration: 10,
-          label: `Scene ${overallSceneIdx} (10s Lead Cut)`
+          label: `Scene ${overallSceneIdx} (10s Lead Cut)`,
         });
       }
 
       // If no video clip was produced, cancel generation immediately (no fallback)
       if (!clipUrl) {
-        const failureReason = "No video clip URL returned by fal-ai/minimax-h3-turbo/max-turbo";
-        console.error(`[orchestrate-media] Canceling video generation: ${failureReason}`);
+        const failureReason =
+          "No video clip URL returned by fal-ai/minimax-h3-turbo/max-turbo";
+        console.error(
+          `[orchestrate-media] Canceling video generation: ${failureReason}`,
+        );
         throw new Error(`Video generation canceled: ${failureReason}`);
       }
 
@@ -904,7 +1115,8 @@ Deno.serve(async (req: Request) => {
             await supabase
               .from("story_turns")
               .update(updatePayload)
-              .eq("id", turnId);
+              .eq("id", turnId)
+              .eq("room_id", roomId);
           } else {
             await supabase
               .from("story_turns")
@@ -921,11 +1133,16 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     // STAGE 4: Store Milestone / Scene Video and Check Final Completion
     // =========================================================================
-    const newlyRenderedUrl = clipVideoUrls[0] || "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
+    const newlyRenderedUrl =
+      clipVideoUrls[0] ||
+      "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
     let storedVideoUrl = newlyRenderedUrl;
 
     // Upload to Cloudflare R2 (or fallback to Supabase storage) if we generated a real new AI video
-    const isRealAiVideo = newlyRenderedUrl.includes("fal.media") || newlyRenderedUrl.includes("fal.run") || newlyRenderedUrl.includes("bytedance");
+    const isRealAiVideo =
+      newlyRenderedUrl.includes("fal.media") ||
+      newlyRenderedUrl.includes("fal.run") ||
+      newlyRenderedUrl.includes("bytedance");
     if (isRealAiVideo) {
       try {
         const videoRes = await fetch(newlyRenderedUrl);
@@ -948,8 +1165,12 @@ Deno.serve(async (req: Request) => {
     }
 
     // Update room's block_video_urls array, preserving existing clips from DB, bodyRoom, and allTurns
-    const rawRoomBlocks = Array.isArray(room.block_video_urls) ? [...room.block_video_urls] : [];
-    const rawBodyBlocks = Array.isArray(bodyRoom?.block_video_urls) ? [...bodyRoom.block_video_urls] : [];
+    const rawRoomBlocks = Array.isArray(room.block_video_urls)
+      ? [...room.block_video_urls]
+      : [];
+    const rawBodyBlocks = Array.isArray(bodyRoom?.block_video_urls)
+      ? [...bodyRoom.block_video_urls]
+      : [];
     const existingBlockUrls: string[] = [];
     const maxLen = Math.max(rawRoomBlocks.length, rawBodyBlocks.length, 3);
 
@@ -959,7 +1180,8 @@ Deno.serve(async (req: Request) => {
       // Discard corrupted duplicate entries where slot > 0 copies slot 0
       const isRoomDup = bIdx > 0 && bFromRoom && bFromRoom === rawRoomBlocks[0];
       const isBodyDup = bIdx > 0 && bFromBody && bFromBody === rawBodyBlocks[0];
-      existingBlockUrls[bIdx] = (!isRoomDup && bFromRoom) || (!isBodyDup && bFromBody) || "";
+      existingBlockUrls[bIdx] =
+        (!isRoomDup && bFromRoom) || (!isBodyDup && bFromBody) || "";
     }
 
     allTurns.forEach((t: any) => {
@@ -971,7 +1193,8 @@ Deno.serve(async (req: Request) => {
     const updatedBlockUrls = [...existingBlockUrls];
     updatedBlockUrls[targetTurnNumber - 1] = storedVideoUrl;
 
-    const finalLastFrameUrl = lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
+    const finalLastFrameUrl =
+      lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
     const isFinalCompletion = isFinal === true;
 
     let masterVideoUrl = storedVideoUrl;
@@ -1001,8 +1224,12 @@ Deno.serve(async (req: Request) => {
       }
 
       if (Array.isArray(bodyTurns) && bodyTurns.length > 0) {
-        const sortedTurns = [...bodyTurns].sort((a: any, b: any) => (a.turn_index || 0) - (b.turn_index || 0));
-        const bodyClips = sortedTurns.map((t: any) => t.clip_video_url).filter(Boolean);
+        const sortedTurns = [...bodyTurns].sort(
+          (a: any, b: any) => (a.turn_index || 0) - (b.turn_index || 0),
+        );
+        const bodyClips = sortedTurns
+          .map((t: any) => t.clip_video_url)
+          .filter(Boolean);
         if (bodyClips.length >= allClipUrls.length) {
           allClipUrls = bodyClips;
         }
@@ -1013,15 +1240,29 @@ Deno.serve(async (req: Request) => {
         allClipUrls.push(storedVideoUrl);
       }
 
-      console.log(`🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher:`, allClipUrls);
+      console.log(
+        `🎬 Passing ${allClipUrls.length} clips to Modal FFmpeg Stitcher:`,
+        allClipUrls,
+      );
 
       // 2. Delegate to Modal FFmpeg Worker if configured
       let stitchedSuccess = false;
-      const targetMovieId = bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
+      const targetMovieId =
+        bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
+      const isWatermarked =
+        body.is_watermarked !== undefined
+          ? Boolean(body.is_watermarked)
+          : bodyRoom?.is_watermarked !== undefined
+            ? Boolean(bodyRoom.is_watermarked)
+            : room?.is_watermarked !== undefined
+              ? Boolean(room.is_watermarked)
+              : true;
 
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
-          console.log(`⚡ Calling Modal FFmpeg worker for movie ${targetMovieId} in room ${roomId} at: ${modalFfmpegWebhook}`);
+          console.log(
+            `⚡ Calling Modal FFmpeg worker for movie ${targetMovieId} in room ${roomId} at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
+          );
           const modalRes = await fetch(modalFfmpegWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1032,19 +1273,26 @@ Deno.serve(async (req: Request) => {
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
+              is_watermarked: isWatermarked,
             }),
           });
 
           if (modalRes.ok) {
             const modalData = await modalRes.json();
-            const stitchedUrl = modalData.master_video_url || modalData.output_url;
+            const stitchedUrl =
+              modalData.master_video_url || modalData.output_url;
             if (stitchedUrl) {
               masterVideoUrl = stitchedUrl;
               stitchedSuccess = true;
-              console.log(`✅ Modal FFmpeg stitched successfully for movie ${targetMovieId}: ${masterVideoUrl}`);
+              console.log(
+                `✅ Modal FFmpeg stitched successfully for movie ${targetMovieId}: ${masterVideoUrl}`,
+              );
             }
           } else {
-            console.warn(`Modal stitch worker returned HTTP ${modalRes.status}:`, await modalRes.text());
+            console.warn(
+              `Modal stitch worker returned HTTP ${modalRes.status}:`,
+              await modalRes.text(),
+            );
           }
         } catch (modalErr) {
           console.warn("Modal FFmpeg worker error, using fallback:", modalErr);
@@ -1073,6 +1321,10 @@ Deno.serve(async (req: Request) => {
               block_video_urls: updatedBlockUrls,
               final_video_url: masterVideoUrl,
               master_video_url: masterVideoUrl,
+              master_watermarked_url: isWatermarked
+                ? masterVideoUrl
+                : room.master_watermarked_url || null,
+              is_watermarked: isWatermarked,
               final_song_url: finalSongUrl,
               last_frame_url: finalLastFrameUrl,
               video_expires_at: expiresAt,
@@ -1085,18 +1337,28 @@ Deno.serve(async (req: Request) => {
             })
             .eq("id", roomId);
         } catch (e) {
-          console.warn("[orchestrate-media] Completed status update warning:", e);
+          console.warn(
+            "[orchestrate-media] Completed status update warning:",
+            e,
+          );
         }
       }
 
       // Clean up temporary 10s audio segments
       if (room.audio_track_id) {
         try {
-          await supabase.from("audio_segments").delete().eq("track_id", room.audio_track_id);
+          await supabase
+            .from("audio_segments")
+            .delete()
+            .eq("track_id", room.audio_track_id);
           const segmentFolder = `tracks/${room.audio_track_id}/segments`;
-          const { data: fileList } = await supabase.storage.from("story-media").list(segmentFolder);
+          const { data: fileList } = await supabase.storage
+            .from("story-media")
+            .list(segmentFolder);
           if (fileList && fileList.length > 0) {
-            const filesToRemove = fileList.map((f: any) => `${segmentFolder}/${f.name}`);
+            const filesToRemove = fileList.map(
+              (f: any) => `${segmentFolder}/${f.name}`,
+            );
             await supabase.storage.from("story-media").remove(filesToRemove);
           }
         } catch (cleanupErr) {
@@ -1104,7 +1366,9 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      console.log(`🏆 Film Relay "${room.title}" completely finished with master: ${masterVideoUrl}`);
+      console.log(
+        `🏆 Film Relay "${room.title}" completely finished with master: ${masterVideoUrl}`,
+      );
     } else {
       // Intermediate scene: keep room open for next turn, update last_scene_rendered_at, and release claim
       const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
@@ -1125,11 +1389,16 @@ Deno.serve(async (req: Request) => {
             })
             .eq("id", roomId);
         } catch (e) {
-          console.warn("[orchestrate-media] In-progress status update warning:", e);
+          console.warn(
+            "[orchestrate-media] In-progress status update warning:",
+            e,
+          );
         }
       }
 
-      console.log(`✅ [Scene ${targetTurnNumber} Done] 10s video saved. Ready for next scene.`);
+      console.log(
+        `✅ [Scene ${targetTurnNumber} Done] 10s video saved. Ready for next scene.`,
+      );
     }
 
     return new Response(
@@ -1144,6 +1413,9 @@ Deno.serve(async (req: Request) => {
         shot1VideoUrl: shot1RenderedUrl || undefined,
         shot2VideoUrl: shot2RenderedUrl || undefined,
         masterVideoUrl: isFinalCompletion ? masterVideoUrl : undefined,
+        masterWatermarkedUrl:
+          isFinalCompletion && isWatermarked ? masterVideoUrl : undefined,
+        is_watermarked: isFinalCompletion ? isWatermarked : undefined,
         movieId: targetMovieId,
         allBlockUrls: updatedBlockUrls,
         lastFrameUrl: finalLastFrameUrl,
@@ -1152,17 +1424,29 @@ Deno.serve(async (req: Request) => {
       {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-
+      },
     );
   } catch (err) {
     console.error("orchestrate-media error:", err);
     return new Response(
-      JSON.stringify({ error: (err as Error).message || "Internal server error" }),
+      JSON.stringify({
+        error: (err as Error).message || "Internal server error",
+      }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      },
     );
   }
-});
+}
+
+Deno.serve((req: Request) =>
+  handleMeteredGeneration(
+    req,
+    createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    ),
+    generateMedia,
+  ),
+);

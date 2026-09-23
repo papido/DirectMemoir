@@ -197,6 +197,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewTitle, setPreviewTitle] = useState("");
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [previewWatermarked, setPreviewWatermarked] = useState(false);
+  const [previewWatermarkedUrl, setPreviewWatermarkedUrl] = useState<
+    string | null
+  >(null);
+  const [previewIsMasterCut, setPreviewIsMasterCut] = useState(false);
   const [downloadingClipMap, setDownloadingClipMap] = useState<
     Record<string, boolean>
   >({});
@@ -1433,8 +1437,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     route?.params?.initialMode,
   ]);
 
-  // Manual Final Stitch trigger: Supports 1-credit deduction, watermark fallback on 0 credits, and refund on failure
-  const handleTriggerManualStitch = async (forceWatermark = false) => {
+  // Manual Final Stitch trigger: Defaults to free watermarked cut for preview, deducts 0 credits unless explicitly requesting clean cut
+  const handleTriggerManualStitch = async (forceWatermark = true) => {
     if (!selectedRoom || isStitching) return;
 
     const clipsToStitch = activeTurns
@@ -1477,9 +1481,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
 
     // Deduct 1 credit if eligible
-    if (shouldDeductCredit) {
-      useAuthStore.getState().updateCreditsLocally(-1);
-    }
+    // The server charges clean stitches and settles failures.
 
     try {
       setIsStitching(true);
@@ -1524,6 +1526,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              master_watermarked_url: isWatermarkedCut
+                ? stitchedUrl
+                : stateActiveRoom.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               status: "completed" as const,
             };
@@ -1582,6 +1587,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               block_video_urls: clipsToStitch,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
+              master_watermarked_url: isWatermarkedCut
+                ? stitchedUrl
+                : selectedRoom?.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               status: "completed",
             });
@@ -1593,7 +1601,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         Alert.alert(
           "🎬 Master Cut Ready",
           isWatermarkedCut
-            ? "Your 23-second stitched cut is ready to watch (Watermarked Edition)."
+            ? "Your 23-second stitched cut is ready with DirectMemoir watermark. You can watch the preview and save it to your gallery for free!"
             : "Your final 23-second stitched master cut (Scene 1 + Scene 2 + Scene 3) is ready to watch!",
         );
       } else {
@@ -1607,13 +1615,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     } catch (err: any) {
       console.warn("Manual stitch error:", err);
       // Immediately refund the deducted credit if stitch failed
-      if (shouldDeductCredit) {
-        useAuthStore.getState().updateCreditsLocally(1);
-      }
+      await useAuthStore.getState().refreshProfile();
       Alert.alert(
         "Stitch Error",
         (err?.message || "Could not complete master stitch.") +
-          (shouldDeductCredit ? " (1 Credit Refunded)" : ""),
+          "",
       );
     } finally {
       setIsStitching(false);
@@ -1622,35 +1628,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   const handleConfirmRestitch = () => {
     if (!selectedRoom || isStitching) return;
-    const credits = useAuthStore.getState().user?.credits_balance ?? 0;
-    const costNotice =
-      credits >= 1
-        ? "Re-stitch Scene 1, 2, and 3 (including retakes) into a new 30s master film? (Costs 1 Credit)"
-        : "You have 0 credits. You can re-stitch with a DirectMemoir watermark for free, or get credits for a clean cut.";
-
-    Alert.alert("Re-stitch Master Cut", costNotice, [
-      { text: "Cancel", style: "cancel" },
-      credits < 1
-        ? {
-            text: "Watch with Watermark (Free)",
-            style: "default",
-            onPress: () => handleTriggerManualStitch(true),
-          }
-        : {
-            text: "Re-stitch (1 Credit)",
-            style: "default",
-            onPress: () => handleTriggerManualStitch(false),
-          },
-      ...(credits < 1
-        ? [
-            {
-              text: "Get Credits",
-              style: "default" as const,
-              onPress: () => usePaywallStore.getState().openPaywall(),
-            },
-          ]
-        : []),
-    ]);
+    Alert.alert(
+      "Re-stitch Master Cut",
+      "Re-stitch Scene 1, 2, and 3 into a new 23-second watermarked master film for free preview?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Re-stitch (Free)",
+          style: "default",
+          onPress: () => handleTriggerManualStitch(true),
+        },
+      ],
+    );
   };
 
   // Direct video clip download handler for individual 10s scene clips and master stitch
@@ -2533,6 +2522,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           `${moviePrefix}Scene ${sceneNum} (10s Cut)`,
                         );
                         setPreviewPrompt(turn?.scene_text || null);
+                        setPreviewWatermarked(false);
+                        setPreviewWatermarkedUrl(null);
+                        setPreviewIsMasterCut(false);
                       };
 
                       const handleDirectThisScene = async (
@@ -3321,25 +3313,35 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             .map((t) => t.clip_video_url)
                             .filter(Boolean) as string[];
 
-                          // If activeFinalVideo is an actual remote single unified stitched mp4 (not equal to any individual scene clip and not old 10s fallback copy), play it directly.
+                          const watermarkedVideo =
+                            currentMovie.master_watermarked_url ||
+                            (isPrimaryOnlyMovie
+                              ? selectedRoom?.master_watermarked_url
+                              : null) ||
+                            (activeFinalVideo.includes("_watermarked")
+                              ? activeFinalVideo
+                              : null);
+
+                          const candidateVideo =
+                            watermarkedVideo || activeFinalVideo;
+
+                          // If candidateVideo is an actual remote single unified stitched mp4 (not equal to any individual scene clip and not old 10s fallback copy), play it directly.
                           // Otherwise, play all 3 scene clips sequentially (10s + 10s + 10s = 30s) seamlessly in order!
                           const isMasterSingleFile = Boolean(
-                            activeFinalVideo &&
-                            activeFinalVideo !== "master_stitched_playlist" &&
-                            !activeFinalVideo.includes(
+                            candidateVideo &&
+                            candidateVideo !== "master_stitched_playlist" &&
+                            !candidateVideo.includes(
                               "master_film_stitched.mp4",
                             ) &&
-                            !sceneClips.includes(activeFinalVideo) &&
-                            (activeFinalVideo.startsWith("http://") ||
-                              activeFinalVideo.startsWith("https://")),
+                            !sceneClips.includes(candidateVideo) &&
+                            (candidateVideo.startsWith("http://") ||
+                              candidateVideo.startsWith("https://")),
                           );
                           if (isMasterSingleFile) {
-                            setPreviewVideoUrl(activeFinalVideo);
+                            setPreviewVideoUrl(candidateVideo);
                             setPreviewPlaylistUrls(undefined);
                           } else {
-                            setPreviewVideoUrl(
-                              sceneClips[0] || activeFinalVideo,
-                            );
+                            setPreviewVideoUrl(sceneClips[0] || candidateVideo);
                             setPreviewPlaylistUrls(
                               sceneClips.length > 0 ? sceneClips : undefined,
                             );
@@ -3350,12 +3352,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             `${currentMovie.title} (Final 23s Master Cut)`,
                           );
                           setPreviewPrompt(null);
-                          setPreviewWatermarked(
-                            Boolean(
-                              currentMovie.is_watermarked ||
-                              (selectedRoom as any).is_watermarked,
-                            ),
+                          setPreviewWatermarked(true);
+                          setPreviewWatermarkedUrl(
+                            watermarkedVideo ||
+                              (isMasterSingleFile ? candidateVideo : null),
                           );
+                          setPreviewIsMasterCut(true);
                         };
 
                         return (
@@ -3536,7 +3538,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={styles.startStitchBtn}
                                   activeOpacity={0.85}
                                   onPress={() =>
-                                    handleTriggerManualStitch(false)
+                                    handleTriggerManualStitch(true)
                                   }
                                 >
                                   <Sparkles size={14} color="#FFF" />
@@ -4074,6 +4076,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         <ScenePreviewModal
           key={`${previewVideoUrl}_${previewPlaylistUrls?.length || 1}`}
           videoUrl={previewVideoUrl}
+          watermarkedUrl={previewWatermarkedUrl}
           playlistUrls={previewPlaylistUrls}
           shot1VideoUrl={previewShot1Url}
           shot2VideoUrl={previewShot2Url}
@@ -4081,6 +4084,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           title={previewTitle}
           prompt={previewPrompt}
           watermarked={previewWatermarked}
+          canSave={previewIsMasterCut}
+          roomId={selectedRoom?.id}
+          movieId={currentMovie?.id}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewPlaylistUrls(undefined);
@@ -4089,6 +4095,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewAudioUrl(null);
             setPreviewPrompt(null);
             setPreviewWatermarked(false);
+            setPreviewWatermarkedUrl(null);
+            setPreviewIsMasterCut(false);
           }}
         />
       )}

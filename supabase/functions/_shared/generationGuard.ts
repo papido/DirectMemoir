@@ -1,0 +1,67 @@
+const headers = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" };
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
+const uuid = (value: unknown): value is string => typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+// db is a service-role client. Identity always comes from getUser, never the body.
+export async function handleMeteredGeneration(req: Request, db: any,
+  generate: (req: Request) => Promise<Response>): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: {
+    ...headers, "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  } });
+  if (req.method !== "POST") return reply(405, { error: "Method not allowed" });
+  try {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") return reply(400, { error: "Invalid request body" });
+    if (!uuid(body.requestId)) return reply(426, { error: "Update DirectMemoir to continue generating." });
+    if (!uuid(body.roomId)) return reply(400, { error: "Valid roomId required" });
+    const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return reply(401, { error: "A guest or signed-in session is required" });
+    const { data: auth, error: authError } = await db.auth.getUser(token);
+    if (authError || !auth?.user) return reply(401, { error: "Session expired. Please sign in again." });
+    const { data: room, error: roomError } = await db.from("story_rooms").select("*").eq("id", body.roomId).maybeSingle();
+    if (roomError) throw roomError;
+    if (!room) return reply(404, { error: "Save the project before generating" });
+    if (room.created_by !== auth.user.id) {
+      const { data: member, error } = await db.from("room_members").select("user_id")
+        .eq("room_id", body.roomId).eq("user_id", auth.user.id).maybeSingle();
+      if (error) throw error;
+      if (!member) return reply(403, { error: "You are not a member of this project" });
+    }
+    // Normalize flags once; charging and rendering use exactly the same values.
+    body.isFinal = body.isFinal === true;
+    body.is_watermarked = body.is_watermarked !== false;
+    body.forceMock = false;
+    body.room = { ...body.room, id: room.id, created_by: room.created_by };
+    const cost = body.isFinal && body.is_watermarked ? 0 : 1;
+    const { data: reservation, error } = await db.rpc("reserve_generation", {
+      p_request_id: body.requestId, p_user_id: auth.user.id, p_room_id: room.id, p_cost: cost,
+    });
+    if (error) throw error;
+    if (!reservation?.accepted) {
+      if (reservation?.status === "succeeded") return reply(200, reservation.response);
+      if (reservation?.status === "refunded") return reply(409, { error: "This request failed and was refunded. Start a new attempt." });
+      if (reservation?.status === "insufficient_credits") return reply(402, { error: "Not enough credits" });
+      return reply(429, { error: "Generation limit reached or a job is still running. Please try later." });
+    }
+    let result: Response;
+    try {
+      result = await generate(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(body) }));
+    } catch {
+      result = reply(500, { error: "Generation failed" });
+    }
+    const response = await result.clone().json().catch(() => ({ error: "Invalid generation response" }));
+    const { error: settlementError } = await db.rpc("settle_generation", {
+      p_request_id: body.requestId, p_success: result.ok && response.success === true, p_response: response,
+    });
+    if (settlementError) {
+      console.error("Generation settlement requires reconciliation", body.requestId, settlementError);
+      // Keep the reservation; never issue a speculative refund after a successful render.
+      return reply(503, { error: "Generation is awaiting confirmation. Do not retry yet.", requestId: body.requestId });
+    }
+    return result;
+  } catch (error) {
+    console.error("Generation admission failed", error);
+    return reply(500, { error: "Unable to authorize generation" });
+  }
+}

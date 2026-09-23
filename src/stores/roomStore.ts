@@ -398,8 +398,15 @@ export const useRoomStore = create<RoomState>((set, get) => {
           });
 
           if (data?.error === "crew_limit_reached" || data?.success === false) {
-            set({ isLoading: false, error: data?.message || "Room is full (Max 6 members)" });
-            Alert.alert("Crew Full", data?.message || "This room has reached the maximum limit of 6 crew members.");
+            set({
+              isLoading: false,
+              error: data?.message || "Room is full (Max 6 members)",
+            });
+            Alert.alert(
+              "Crew Full",
+              data?.message ||
+                "This room has reached the maximum limit of 6 crew members.",
+            );
             return false;
           }
 
@@ -470,13 +477,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         // Step 4: Ensure user profile and membership record exist in DB
         let isFirstTimeJoining = false;
         try {
-          await supabase.from("profiles").upsert({
-            id: user.id,
-            username: user.username || `Director_${user.id.slice(0, 6)}`,
-            avatar_url:
-              user.avatar_url ||
-              `https://api.dicebear.com/7.x/bottts/png?seed=${user.id}`,
-          });
+          // Auth creates the profile; clients cannot insert balances.
 
           // Check if user was already a member to prevent duplicate referral rewards
           const { data: existingMember } = await supabase
@@ -494,10 +495,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
               .eq("room_id", targetRoom.id);
 
             if ((memberCount || 0) >= 6) {
-              set({ isLoading: false, error: "This room has reached the maximum limit of 6 crew members." });
+              set({
+                isLoading: false,
+                error:
+                  "This room has reached the maximum limit of 6 crew members.",
+              });
               Alert.alert(
                 "Crew Limit Reached",
-                "This room has reached the maximum limit of 6 crew members."
+                "This room has reached the maximum limit of 6 crew members.",
               );
               return false;
             }
@@ -547,31 +552,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
                   );
                 }
               } else if (claimErr) {
-                // Fallback: Check referral_rewards table directly if RPC is not yet deployed
-                const { data: existingReward } = await supabase
-                  .from("referral_rewards")
-                  .select("id")
-                  .eq("room_id", targetRoom.id)
-                  .eq("invitee_id", user.id)
-                  .maybeSingle();
-
-                if (!existingReward && isFirstTimeJoining) {
-                  await supabase.from("referral_rewards").insert({
-                    host_id: targetRoom.created_by,
-                    invitee_id: user.id,
-                    room_id: targetRoom.id,
-                    credits_awarded: 1,
-                  });
-
-                  await supabase.rpc("grant_purchased_credits", {
-                    p_rc_customer_id: targetRoom.created_by,
-                    p_credits: 1,
-                  });
-
-                  console.log(
-                    `🎁 [Fallback] Awarded +1 viral referral credit to room creator ${targetRoom.created_by} for new friend ${user.id}`,
-                  );
-                }
+                console.warn("Referral verification failed:", claimErr);
               }
             } catch (referralErr) {
               console.warn(
@@ -919,14 +900,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
               );
               if (exists) return state;
 
-              // If current user is the host and a new friend joined, give live +1 credit reward
+              // The join RPC already awards the host; reload its authoritative balance.
               const currentUserId = useAuthStore.getState().user?.id;
               if (
                 currentUserId &&
                 state.activeRoom?.created_by === currentUserId &&
                 newMember.user_id !== currentUserId
               ) {
-                useAuthStore.getState().updateCreditsLocally(1);
+                void useAuthStore.getState().refreshProfile();
               }
 
               return { members: [...state.members, newMember] };
@@ -1332,8 +1313,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       });
 
       // Deduct 1 credit for every 10-second scene render or retake
-      useAuthStore.getState().updateCreditsLocally(-1);
-      const creditDeducted = true;
+      // The generation endpoint atomically reserves and settles this credit.
 
       // Edge Function call in parallel
       try {
@@ -1511,6 +1491,17 @@ export const useRoomStore = create<RoomState>((set, get) => {
           master_video_url: isMovieComplete
             ? edgeData?.masterVideoUrl || currentClipVideo
             : targetRoom?.master_video_url || null,
+          master_watermarked_url: isMovieComplete
+            ? edgeData?.masterWatermarkedUrl ||
+              (edgeData?.is_watermarked ? edgeData?.masterVideoUrl : null) ||
+              targetRoom?.master_watermarked_url ||
+              null
+            : targetRoom?.master_watermarked_url || null,
+          is_watermarked: isMovieComplete
+            ? edgeData?.is_watermarked !== undefined
+              ? edgeData.is_watermarked
+              : true
+            : targetRoom?.is_watermarked,
           block_video_urls: updatedBlocks,
           current_block_index: sceneNum,
           last_frame_url:
@@ -1608,6 +1599,19 @@ export const useRoomStore = create<RoomState>((set, get) => {
               master_video_url: isMovieComplete
                 ? edgeData?.masterVideoUrl || currentClipVideo
                 : movies[idx].master_video_url || null,
+              master_watermarked_url: isMovieComplete
+                ? edgeData?.masterWatermarkedUrl ||
+                  (edgeData?.is_watermarked
+                    ? edgeData?.masterVideoUrl
+                    : null) ||
+                  movies[idx].master_watermarked_url ||
+                  null
+                : movies[idx].master_watermarked_url || null,
+              is_watermarked: isMovieComplete
+                ? edgeData?.is_watermarked !== undefined
+                  ? edgeData.is_watermarked
+                  : true
+                : movies[idx].is_watermarked,
               turns: fullyMergedTurns,
               last_frame_url:
                 extractedLastFrame || movies[idx].last_frame_url || null,
@@ -1627,10 +1631,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
           generationProgress: "",
         });
 
-        // Immediately refund 1 credit if deducted when generation fails
-        if (creditDeducted) {
-          useAuthStore.getState().updateCreditsLocally(1);
-        }
+        // Reload the server reservation/refund result.
+        await useAuthStore.getState().refreshProfile();
 
         if (err?.isContentViolation || err?.contentViolation) {
           const info = err.contentViolation || {};
@@ -1889,7 +1891,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 active_claim_scene_index: sceneIndex,
                 active_claim_user_id: user.id,
                 active_claim_username: username || user.username || "Director",
-                active_claim_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+                active_claim_expires_at: new Date(
+                  Date.now() + 15 * 60 * 1000,
+                ).toISOString(),
               },
             });
           }
@@ -1905,7 +1909,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 active_claim_scene_index: sceneIndex,
                 active_claim_user_id: user.id,
                 active_claim_username: username || user.username || "Director",
-                active_claim_expires_at: data.expires_at || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+                active_claim_expires_at:
+                  data.expires_at ||
+                  new Date(Date.now() + 15 * 60 * 1000).toISOString(),
               },
             });
           }
@@ -1918,7 +1924,10 @@ export const useRoomStore = create<RoomState>((set, get) => {
           };
         }
       } catch (err: any) {
-        return { success: false, error: err?.message || "Failed to claim scene" };
+        return {
+          success: false,
+          error: err?.message || "Failed to claim scene",
+        };
       }
     },
 

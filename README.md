@@ -116,7 +116,7 @@ CineRelay/
 │   │   └── FilmPremiereScreen.tsx             # 23s player, credits roll, and social export
 │   ├── services/
 │   │   ├── supabase.ts                        # Supabase client with AsyncStorage session
-│   │   ├── revenuecat.ts                      # RevenueCat SDK & sandbox fallback
+│   │   ├── revenuecat.ts                      # RevenueCat SDK & purchase handling
 │   │   └── sharing.ts                         # WhatsApp, iMessage, SMS & deep link URLs
 │   ├── stores/
 │   │   ├── authStore.ts                       # User session, credits, guest access
@@ -159,6 +159,8 @@ SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 # RevenueCat
 EXPO_PUBLIC_REVENUECAT_APPLE_KEY=appl_your_apple_key
 EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY=goog_your_google_key
+# Optional if the Turnstile page moves
+EXPO_PUBLIC_TURNSTILE_PAGE_URL=https://recipeflow.top/turnstile/
 REVENUECAT_WEBHOOK_SECRET=your_webhook_secret
 
 # AI Production Engines
@@ -201,6 +203,9 @@ npm run web
 ```
 
 ---
+
+For the guest-account and generation-credit release sequence, see
+[the coordinated rollout runbook](docs/rollout.md).
 
 ## 💳 RevenueCat Webhook Setup
 

@@ -175,6 +175,10 @@ GRANT EXECUTE ON FUNCTION public.join_room_v2(text, uuid, text, text) TO authent
 -- - Micro-Scene final stitch cut: PERMANENT (never deleted)
 -- - Friends Highlights master cut: DELETED AFTER 14 DAYS
 -- - Scenes 1, 2, 3: DELETED 7 DAYS after final stitch generated OR 3 DAYS after abandonment
+-- The previous function returned two columns. PostgreSQL requires recreation
+-- to add purge_reason to its result. No CASCADE: unexpected dependencies abort.
+DROP FUNCTION IF EXISTS public.cleanup_expired_videos();
+
 CREATE OR REPLACE FUNCTION public.cleanup_expired_videos()
 RETURNS TABLE (
   purged_room_id uuid,
@@ -306,4 +310,5 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.cleanup_expired_videos() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cleanup_expired_videos() TO service_role, postgres;

@@ -1986,6 +1986,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           audioUrl={previewAudioUrl}
           title={previewSceneTitle}
           prompt={previewPrompt}
+          canSave={false}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewShot1Url(null);

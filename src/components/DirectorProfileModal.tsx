@@ -208,6 +208,10 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   };
 
   const handleSignOut = async () => {
+    if (session?.user?.is_anonymous) {
+      animateDismiss(() => onSwitchAccount?.());
+      return;
+    }
     Alert.alert(
       "Sign Out",
       "Are you sure you want to sign out or switch accounts?",
@@ -286,11 +290,16 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
               </Text>
               <View style={styles.badgeWrap}>
                 <Text style={styles.accountTypeBadge}>
-                  {session ? "AUTHENTICATED DIRECTOR" : "GUEST DIRECTOR"}
+                  {session?.user && !session.user.is_anonymous ? "AUTHENTICATED DIRECTOR" : "GUEST DIRECTOR"}
                 </Text>
               </View>
             </View>
 
+            {session?.user?.is_anonymous && (
+              <TouchableOpacity onPress={() => animateDismiss(() => onSwitchAccount?.())}>
+                <Text style={styles.accountTypeBadge}>Save guest account — link email, Apple or Google</Text>
+              </TouchableOpacity>
+            )}
             {/* Centered Input Card */}
             <View style={styles.sectionCard}>
               <Text style={styles.sectionLabel}>DIRECTOR HANDLE</Text>

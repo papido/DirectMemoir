@@ -8,7 +8,15 @@ import {
   ScrollView,
   StyleSheet,
 } from "react-native";
-import { Play, X, FileText, Download, CheckCircle2, ShieldCheck, Cloud } from "lucide-react-native";
+import {
+  Play,
+  X,
+  FileText,
+  Download,
+  CheckCircle2,
+  ShieldCheck,
+  Cloud,
+} from "lucide-react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
@@ -20,6 +28,7 @@ import { ActivityIndicator, Alert } from "react-native";
 
 interface ScenePreviewModalProps {
   videoUrl: string;
+  watermarkedUrl?: string | null;
   playlistUrls?: string[];
   shot1VideoUrl?: string | null;
   shot2VideoUrl?: string | null;
@@ -27,11 +36,15 @@ interface ScenePreviewModalProps {
   title: string;
   prompt?: string | null;
   watermarked?: boolean;
+  canSave?: boolean;
+  roomId?: string;
+  movieId?: string;
   onClose: () => void;
 }
 
 export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   videoUrl,
+  watermarkedUrl,
   playlistUrls,
   shot1VideoUrl,
   shot2VideoUrl,
@@ -39,6 +52,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   title,
   prompt,
   watermarked = false,
+  canSave = false,
+  roomId,
+  movieId,
   onClose,
 }) => {
   const [isSaving, setIsSaving] = useState(false);
@@ -190,7 +206,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     const targetUrl = activeVideoUrl;
     if (
       !targetUrl ||
-      (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))
+      (!targetUrl.startsWith("http://") &&
+        !targetUrl.startsWith("https://") &&
+        targetUrl !== "master_stitched_playlist")
     ) {
       Alert.alert(
         "Download Unavailable",
@@ -199,10 +217,19 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       return;
     }
 
+    const resolvedWatermarkedUrl =
+      watermarkedUrl ||
+      (watermarked ? targetUrl : null) ||
+      (targetUrl.includes("_watermarked") ? targetUrl : null);
+
     promptAndSaveVideo({
       videoUrl: targetUrl,
-      title: title || "DirectMemoir_Scene",
-      clipUrls: [targetUrl],
+      watermarkedUrl: resolvedWatermarkedUrl,
+      title: title || "DirectMemoir_MasterCut",
+      roomId,
+      movieId,
+      clipUrls: playlist && playlist.length > 0 ? playlist : [targetUrl],
+      audioUrl,
       isWatermarked: watermarked,
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
@@ -262,33 +289,35 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               </View>
 
               <View style={previewStyles.headerRightActions}>
-                {/* Download Button */}
-                <TouchableOpacity
-                  onPress={handleDownloadVideo}
-                  style={[
-                    previewStyles.downloadBtn,
-                    savedSuccess && previewStyles.downloadBtnSuccess,
-                  ]}
-                  activeOpacity={0.8}
-                  disabled={isSaving}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  {isSaving ? (
-                    <ActivityIndicator size="small" color="#FFF" />
-                  ) : savedSuccess ? (
-                    <CheckCircle2 size={15} color="#10B981" />
-                  ) : (
-                    <Download size={15} color="#FFF" />
-                  )}
-                  <Text
+                {/* Download Button (Only visible on Master Cut, removed from Scene 1, 2, 3) */}
+                {canSave && (
+                  <TouchableOpacity
+                    onPress={handleDownloadVideo}
                     style={[
-                      previewStyles.downloadBtnText,
-                      savedSuccess && { color: "#10B981" },
+                      previewStyles.downloadBtn,
+                      savedSuccess && previewStyles.downloadBtnSuccess,
                     ]}
+                    activeOpacity={0.8}
+                    disabled={isSaving}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   >
-                    {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
-                  </Text>
-                </TouchableOpacity>
+                    {isSaving ? (
+                      <ActivityIndicator size="small" color="#FFF" />
+                    ) : savedSuccess ? (
+                      <CheckCircle2 size={15} color="#10B981" />
+                    ) : (
+                      <Download size={15} color="#FFF" />
+                    )}
+                    <Text
+                      style={[
+                        previewStyles.downloadBtnText,
+                        savedSuccess && { color: "#10B981" },
+                      ]}
+                    >
+                      {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
                   onPress={handleClose}
@@ -314,25 +343,35 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               <WatermarkOverlay watermarked={watermarked} />
             </View>
 
-            {/* Watermark Option Info Banner */}
-            <View style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(255, 255, 255, 0.04)',
-              borderRadius: 10,
-              paddingVertical: 8,
-              paddingHorizontal: 12,
-              marginTop: 10,
-              borderWidth: 1,
-              borderColor: 'rgba(255, 255, 255, 0.08)',
-              gap: 6,
-            }}>
-              <ShieldCheck size={14} color="#10B981" />
-              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
-                Save: <Text style={{ color: '#FFF', fontWeight: '600' }}>Free</Text> (Watermarked) or <Text style={{ color: '#F59E0B', fontWeight: '600' }}>1 Credit</Text> (Clean)
-              </Text>
-            </View>
+            {/* Watermark Option Info Banner (Only when saving is available on Master Cut) */}
+            {canSave && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: "rgba(255, 255, 255, 0.04)",
+                  borderRadius: 10,
+                  paddingVertical: 8,
+                  paddingHorizontal: 12,
+                  marginTop: 10,
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.08)",
+                  gap: 6,
+                }}
+              >
+                <ShieldCheck size={14} color="#10B981" />
+                <Text style={{ fontSize: 11, color: "#CBD5E1" }}>
+                  Save:{" "}
+                  <Text style={{ color: "#FFF", fontWeight: "600" }}>Free</Text>{" "}
+                  (Watermarked) or{" "}
+                  <Text style={{ color: "#F59E0B", fontWeight: "600" }}>
+                    1 Credit
+                  </Text>{" "}
+                  (Clean)
+                </Text>
+              </View>
+            )}
 
             {/* Interactive Scene Navigation Strip for Multi-Scene Master Cut */}
             {hasPlaylist && (

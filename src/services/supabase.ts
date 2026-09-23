@@ -1,13 +1,15 @@
 // Supabase Client Configuration with AsyncStorage & Storage Upload Helpers
-import 'react-native-url-polyfill/auto';
-import 'expo-blob';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient } from '@supabase/supabase-js';
-import * as FileSystem from 'expo-file-system/legacy';
+import "react-native-url-polyfill/auto";
+import "expo-blob";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createClient } from "@supabase/supabase-js";
+import * as FileSystem from "expo-file-system/legacy";
 
 // Environment variables or fallback defaults for zero-friction setup
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://xglkynabkhbusmgsnnga.supabase.co';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+const SUPABASE_URL =
+  process.env.EXPO_PUBLIC_SUPABASE_URL ||
+  "https://xglkynabkhbusmgsnnga.supabase.co";
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
@@ -26,9 +28,10 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 /**
  * Pure JS Base64 to Uint8Array decoder for reliable native React Native & iOS binary uploads
  */
-const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+const B64_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
 function decodeBase64ToUint8Array(input: string): Uint8Array {
-  const str = input.replace(/=+$/, '');
+  const str = input.replace(/=+$/, "");
   const bytes = new Uint8Array((str.length * 3) >> 2);
   let byteIndex = 0;
   for (let i = 0; i < str.length; i += 4) {
@@ -58,46 +61,57 @@ function decodeBase64ToUint8Array(input: string): Uint8Array {
 export async function uploadReferenceImage(
   roomId: string,
   imageUri: string,
-  index: number
+  index: number,
 ): Promise<string> {
   // If already a remote URL, no upload required
-  if (imageUri.startsWith('http://') || imageUri.startsWith('https://')) {
+  if (imageUri.startsWith("http://") || imageUri.startsWith("https://")) {
     return imageUri;
   }
 
   try {
     const filename = `reference_${index + 1}_${Date.now()}.jpg`;
     const filePath = `reference-images/${roomId}/${filename}`;
-    const cleanUrl = SUPABASE_URL.replace(/\/$/, '');
+    const cleanUrl = SUPABASE_URL.replace(/\/$/, "");
 
     // Strategy 1 (Preferred for iOS & Android): Native FileSystem upload directly to Supabase Storage API.
     // This bypasses the React Native JS bridge serialization / fetch timeout (Promise.swift:56).
-    if (imageUri.startsWith('file://') || imageUri.startsWith('ph://') || imageUri.startsWith('content://')) {
+    if (
+      imageUri.startsWith("file://") ||
+      imageUri.startsWith("ph://") ||
+      imageUri.startsWith("content://")
+    ) {
       try {
         const uploadEndpoint = `${cleanUrl}/storage/v1/object/story-media/${filePath}`;
-        const uploadResponse = await FileSystem.uploadAsync(uploadEndpoint, imageUri, {
-          httpMethod: 'POST',
-          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-          headers: {
-            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-            apikey: SUPABASE_ANON_KEY,
-            'Content-Type': 'image/jpeg',
-            'x-upsert': 'true',
+        const uploadResponse = await FileSystem.uploadAsync(
+          uploadEndpoint,
+          imageUri,
+          {
+            httpMethod: "POST",
+            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+            headers: {
+              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+              apikey: SUPABASE_ANON_KEY,
+              "Content-Type": "image/jpeg",
+              "x-upsert": "true",
+            },
           },
-        });
+        );
 
         if (uploadResponse.status >= 200 && uploadResponse.status < 300) {
-          const { data: { publicUrl } } = supabase.storage
-            .from('story-media')
-            .getPublicUrl(filePath);
+          const {
+            data: { publicUrl },
+          } = supabase.storage.from("story-media").getPublicUrl(filePath);
           return publicUrl || imageUri;
         } else {
           console.warn(
-            `Native upload returned status ${uploadResponse.status}: ${uploadResponse.body}. Falling back to standard upload.`
+            `Native upload returned status ${uploadResponse.status}: ${uploadResponse.body}. Falling back to standard upload.`,
           );
         }
       } catch (nativeUploadErr) {
-        console.warn('Native FileSystem.uploadAsync encountered error, trying fallback:', nativeUploadErr);
+        console.warn(
+          "Native FileSystem.uploadAsync encountered error, trying fallback:",
+          nativeUploadErr,
+        );
       }
     }
 
@@ -114,28 +128,30 @@ export async function uploadReferenceImage(
     }
 
     const { error: uploadError } = await supabase.storage
-      .from('story-media')
+      .from("story-media")
       .upload(filePath, fileBody, {
-        contentType: 'image/jpeg',
+        contentType: "image/jpeg",
         upsert: true,
       });
 
     if (uploadError) {
-      console.warn('Supabase storage upload warning (using local URI fallback):', uploadError);
+      console.warn(
+        "Supabase storage upload warning (using local URI fallback):",
+        uploadError,
+      );
       return imageUri;
     }
 
-    const { data: { publicUrl } } = supabase.storage
-      .from('story-media')
-      .getPublicUrl(filePath);
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from("story-media").getPublicUrl(filePath);
 
     return publicUrl || imageUri;
   } catch (err) {
-    console.warn('Error uploading reference image, using image URI:', err);
+    console.warn("Error uploading reference image, using image URI:", err);
     return imageUri;
   }
 }
-
 
 /**
  * Invoke the orchestrate-media Supabase Edge Function
@@ -148,31 +164,61 @@ export async function invokeOrchestrateMedia(
   room?: any,
   turns?: any[],
   isFinal = false,
-  movieId?: string
+  movieId?: string,
 ) {
   try {
-    const targetMovieId = movieId || room?.movie_id;
-    const { data, error } = await supabase.functions.invoke('orchestrate-media', {
-      body: { roomId, movieId: targetMovieId, blockIndex, forceMock, turnIndex, room, turns, isFinal, is_watermarked: room?.is_watermarked },
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error("Start a guest session or sign in before generating.");
+    const requestId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      return (c === "x" ? r : (r & 3) | 8).toString(16);
     });
+    const targetMovieId = movieId || room?.movie_id;
+    const { data, error } = await supabase.functions.invoke(
+      "orchestrate-media",
+      {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body: {
+          requestId,
+          roomId,
+          movieId: targetMovieId,
+          blockIndex,
+          forceMock,
+          turnIndex,
+          room,
+          turns,
+          isFinal,
+          is_watermarked:
+            room?.is_watermarked !== undefined ? room.is_watermarked : true,
+        },
+      },
+    );
 
     if (error) {
       // In @supabase/supabase-js, FunctionsHttpError contains the response context
       if ((error as any).context) {
         try {
           const errorContext = (error as any).context;
-          if (typeof errorContext.json === 'function') {
+          if (typeof errorContext.json === "function") {
             const jsonBody = await errorContext.json();
-            console.error('🔴 [orchestrate-media] Edge function error response body:', jsonBody);
-            if (jsonBody?.error === 'content_policy_violation') {
-              const violationErr = new Error(jsonBody.reason || 'Prompt violated content safety policy.');
+            console.error(
+              "🔴 [orchestrate-media] Edge function error response body:",
+              jsonBody,
+            );
+            if (jsonBody?.error === "content_policy_violation") {
+              const violationErr = new Error(
+                jsonBody.reason || "Prompt violated content safety policy.",
+              );
               (violationErr as any).isContentViolation = true;
               (violationErr as any).contentViolation = jsonBody;
               throw violationErr;
             }
-          } else if (typeof errorContext.text === 'function') {
+          } else if (typeof errorContext.text === "function") {
             const textBody = await errorContext.text();
-            console.error('🔴 [orchestrate-media] Edge function error response text:', textBody);
+            console.error(
+              "🔴 [orchestrate-media] Edge function error response text:",
+              textBody,
+            );
           }
         } catch (parseErr: any) {
           if (parseErr?.isContentViolation) throw parseErr;
@@ -180,9 +226,11 @@ export async function invokeOrchestrateMedia(
       }
       throw error;
     }
+    const { useAuthStore } = await import("../stores/authStore");
+    await useAuthStore.getState().refreshProfile();
     return data;
   } catch (err: any) {
-    console.error('🔴 [orchestrate-media] Edge function invoke error:', err);
+    console.error("🔴 [orchestrate-media] Edge function invoke error:", err);
     throw err;
   }
 }
@@ -193,45 +241,56 @@ export async function invokeOrchestrateMedia(
 export async function uploadVoiceAudio(
   roomId: string,
   audioUri: string,
-  shotNumber: number
+  shotNumber: number,
 ): Promise<string> {
   // If already a remote URL, no upload required
-  if (audioUri.startsWith('http://') || audioUri.startsWith('https://')) {
+  if (audioUri.startsWith("http://") || audioUri.startsWith("https://")) {
     return audioUri;
   }
 
   try {
     const filename = `voice_shot_${shotNumber}_${Date.now()}.m4a`;
     const filePath = `voice-audio/${roomId}/${filename}`;
-    const cleanUrl = SUPABASE_URL.replace(/\/$/, '');
+    const cleanUrl = SUPABASE_URL.replace(/\/$/, "");
 
     // Strategy 1: Native FileSystem upload directly to Supabase Storage API
-    if (audioUri.startsWith('file://') || audioUri.startsWith('ph://') || audioUri.startsWith('content://')) {
+    if (
+      audioUri.startsWith("file://") ||
+      audioUri.startsWith("ph://") ||
+      audioUri.startsWith("content://")
+    ) {
       try {
         const uploadEndpoint = `${cleanUrl}/storage/v1/object/story-media/${filePath}`;
-        const uploadResponse = await FileSystem.uploadAsync(uploadEndpoint, audioUri, {
-          httpMethod: 'POST',
-          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-          headers: {
-            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-            apikey: SUPABASE_ANON_KEY,
-            'Content-Type': 'audio/m4a',
-            'x-upsert': 'true',
+        const uploadResponse = await FileSystem.uploadAsync(
+          uploadEndpoint,
+          audioUri,
+          {
+            httpMethod: "POST",
+            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+            headers: {
+              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+              apikey: SUPABASE_ANON_KEY,
+              "Content-Type": "audio/m4a",
+              "x-upsert": "true",
+            },
           },
-        });
+        );
 
         if (uploadResponse.status >= 200 && uploadResponse.status < 300) {
-          const { data: { publicUrl } } = supabase.storage
-            .from('story-media')
-            .getPublicUrl(filePath);
+          const {
+            data: { publicUrl },
+          } = supabase.storage.from("story-media").getPublicUrl(filePath);
           return publicUrl || audioUri;
         } else {
           console.warn(
-            `Native audio upload returned status ${uploadResponse.status}: ${uploadResponse.body}. Falling back to standard upload.`
+            `Native audio upload returned status ${uploadResponse.status}: ${uploadResponse.body}. Falling back to standard upload.`,
           );
         }
       } catch (nativeUploadErr) {
-        console.warn('Native FileSystem.uploadAsync encountered error for audio, trying fallback:', nativeUploadErr);
+        console.warn(
+          "Native FileSystem.uploadAsync encountered error for audio, trying fallback:",
+          nativeUploadErr,
+        );
       }
     }
 
@@ -248,50 +307,54 @@ export async function uploadVoiceAudio(
     }
 
     const { error: uploadError } = await supabase.storage
-      .from('story-media')
+      .from("story-media")
       .upload(filePath, fileBody, {
-        contentType: 'audio/m4a',
+        contentType: "audio/m4a",
         upsert: true,
       });
 
     if (uploadError) {
-      console.warn('Voice audio upload warning (using local URI fallback):', uploadError);
+      console.warn(
+        "Voice audio upload warning (using local URI fallback):",
+        uploadError,
+      );
       return audioUri;
     }
 
-    const { data: { publicUrl } } = supabase.storage
-      .from('story-media')
-      .getPublicUrl(filePath);
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from("story-media").getPublicUrl(filePath);
 
     return publicUrl || audioUri;
   } catch (err) {
-    console.warn('Error uploading voice audio, using local audio URI:', err);
+    console.warn("Error uploading voice audio, using local audio URI:", err);
     return audioUri;
   }
 }
-
 
 /**
  * Transcribe recorded voice audio to text using the transcribe-audio edge function (Whisper API)
  */
 export async function transcribeVoiceAudio(
   audioUrl: string,
-  promptHint?: string
+  promptHint?: string,
 ): Promise<string> {
   try {
-    const { data, error } = await supabase.functions.invoke('transcribe-audio', {
-      body: { audioUrl, promptHint },
-    });
+    const { data, error } = await supabase.functions.invoke(
+      "transcribe-audio",
+      {
+        body: { audioUrl, promptHint },
+      },
+    );
 
     if (error) {
-      console.warn('transcribe-audio edge function error:', error);
-      return '';
+      console.warn("transcribe-audio edge function error:", error);
+      return "";
     }
 
-    return (data?.text || '').trim();
+    return (data?.text || "").trim();
   } catch (err) {
-    console.warn('Voice transcription failed:', err);
-    return '';
+    console.warn("Voice transcription failed:", err);
+    return "";
   }
 }
-

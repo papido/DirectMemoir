@@ -642,18 +642,8 @@ export function promptAndSaveVideo({
       return;
     }
 
-    // Deduct 1 credit locally and in DB
+    // Deduct 1 credit locally and on server (updateCreditsLocally syncs to Supabase)
     useAuthStore.getState().updateCreditsLocally(-1);
-    if (user?.id) {
-      try {
-        await supabase.rpc("deduct_film_credit", { p_user_id: user.id });
-      } catch (deductErr) {
-        console.warn(
-          "Failed to deduct film credit for watermark removal:",
-          deductErr,
-        );
-      }
-    }
 
     await executeSave(false);
   };

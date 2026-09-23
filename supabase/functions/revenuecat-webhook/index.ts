@@ -1,133 +1,57 @@
 /// <reference path="../deno.d.ts" />
-
-// Supabase Deno Edge Function: revenuecat-webhook
-// Securely receives and validates RevenueCat in-app purchase events
-// and credits the user's balance in public.profiles.
-
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-};
-
-// Credit mapping for RevenueCat in-app purchase product IDs
-const PRODUCT_CREDIT_MAP: Record<string, number> = {
-  // New DirectMemoir consumable products
-  directmemoir_4_credits: 4,
-  directmemoir_7_credits: 7,
-  directmemoir_16_credits: 16,
-  // Legacy mappings & fallbacks
-  cinerelay_1_film: 4,
-  cinerelay_5_films: 16,
-  cinerelay_15_films: 50,
-  default_pack: 4,
-};
+const products = new Set([
+  "4cred", "7cred", "16cred",
+  "directmemoir_4_credits", "directmemoir_7_credits", "directmemoir_16_credits",
+  "cinerelay_1_film", "cinerelay_5_films", "cinerelay_15_films",
+]);
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), {
+  status, headers: { "Content-Type": "application/json" },
+});
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return reply(405, { error: "Method not allowed" });
+  const secret = Deno.env.get("REVENUECAT_WEBHOOK_SECRET");
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const environment = Deno.env.get("REVENUECAT_PURCHASE_ENVIRONMENT") || "PRODUCTION";
+  // Fail closed: an absent secret must never turn this into an unauthenticated grant endpoint.
+  if (!secret || !url || !key || !["PRODUCTION", "SANDBOX"].includes(environment)) {
+    return reply(503, { error: "Webhook is not configured" });
+  }
+  if (req.headers.get("Authorization") !== `Bearer ${secret}`) {
+    return reply(401, { error: "Unauthorized" });
+  }
+
+  let payload;
+  try { payload = await req.json(); }
+  catch { return reply(400, { error: "Invalid JSON" }); }
+  const event = payload?.event;
+  if (!event || typeof event.type !== "string") return reply(400, { error: "Missing event" });
+  // Credit packs are consumables. Subscription, dashboard TEST, and refund events do not grant packs.
+  if (event.type !== "NON_RENEWING_PURCHASE") return reply(200, { ignored: "event_type" });
+  if (event.environment !== environment) return reply(200, { ignored: "environment" });
+  if (!["APP_STORE", "PLAY_STORE"].includes(event.store)) return reply(200, { ignored: "store" });
+  if (!products.has(event.product_id)) return reply(200, { ignored: "product" });
+  if (![event.id, event.app_id, event.transaction_id, event.app_user_id]
+    .every((value) => typeof value === "string" && value.trim().length > 0)) {
+    return reply(400, { error: "Missing purchase identifiers" });
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const webhookSecret = Deno.env.get("REVENUECAT_WEBHOOK_SECRET") ?? "";
-
-    // 1. Validate Webhook Secret if configured
-    const authHeader = req.headers.get("Authorization");
-    if (webhookSecret && authHeader !== `Bearer ${webhookSecret}`) {
-      console.warn("Unauthorized RevenueCat webhook attempt");
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const payload = await req.json().catch(() => ({}));
-    console.log(
-      "Received RevenueCat webhook payload:",
-      JSON.stringify(payload),
-    );
-
-    const event = payload.event || payload;
-    const eventType = event.type; // e.g. "INITIAL_PURCHASE", "NON_RENEWING_PURCHASE", "RENEWAL"
-    const appUserId = event.app_user_id; // Supabase user ID or RC customer ID
-    const productId = event.product_id || "";
-
-    if (!appUserId) {
-      return new Response(JSON.stringify({ error: "Missing app_user_id" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    // Determine credits to award
-    const creditsToGrant = PRODUCT_CREDIT_MAP[productId] || 1;
-
-    // Only process relevant purchase events
-    const qualifyingEvents = [
-      "INITIAL_PURCHASE",
-      "NON_RENEWING_PURCHASE",
-      "RENEWAL",
-      "TEST",
-    ];
-
-    if (eventType && !qualifyingEvents.includes(eventType)) {
-      console.log(`Ignoring event type: ${eventType}`);
-      return new Response(
-        JSON.stringify({ message: `Ignored event ${eventType}` }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    // Call PostgreSQL RPC to update user balance atomically
-    const { data: newBalance, error } = await supabase.rpc(
-      "grant_purchased_credits",
-      {
-        p_rc_customer_id: appUserId,
-        p_credits: creditsToGrant,
-      },
-    );
-
-    if (error) {
-      console.error("Failed to grant credits via RPC:", error);
-      return new Response(JSON.stringify({ error: error.message }), {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    console.log(
-      `Granted ${creditsToGrant} credits to user ${appUserId}. New balance: ${newBalance}`,
-    );
-
-    return new Response(
-      JSON.stringify({
-        success: true,
-        appUserId,
-        creditsGranted: creditsToGrant,
-        newBalance,
-      }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
-    );
+    const supabase = createClient(url, key);
+    const { data, error } = await supabase.rpc("grant_revenuecat_purchase", {
+      p_event_id: event.id, p_app_id: event.app_id, p_store: event.store,
+      p_environment: event.environment, p_transaction_id: event.transaction_id,
+      p_customer_id: event.app_user_id, p_product_id: event.product_id,
+    });
+    if (error) throw error;
+    return reply(200, data);
   } catch (error) {
-    console.error("revenuecat-webhook error:", error);
-    return new Response(
-      JSON.stringify({ error: (error as Error).message || "Internal error" }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
-    );
+    console.error("RevenueCat credit grant failed", error);
+    // A non-2xx response allows RevenueCat to retry. The ledger and balance update
+    // share a transaction, so a failed grant cannot leave a processed event behind.
+    return reply(500, { error: "Credit grant failed; retry required" });
   }
 });

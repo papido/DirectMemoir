@@ -1,6 +1,6 @@
 // CineRelay: Main Application Entry & Native Stack Navigation
 import React, { useEffect } from "react";
-import { StyleSheet, View, ActivityIndicator } from "react-native";
+import { StyleSheet, View, ActivityIndicator, Modal } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Linking from "expo-linking";
@@ -82,6 +82,7 @@ function extractRoomIdFromUrl(url: string): string | null {
 export default function App() {
   const { user, isLoading: authLoading, initialize: initAuth } = useAuthStore();
   const { joinRoomById, resetActiveRoom } = useRoomStore();
+  const [isGuestLinkOpen, setIsGuestLinkOpen] = React.useState(false);
   const [isProfileOpen, setIsProfileOpen] = React.useState(false);
   const navigationRef =
     React.useRef<NavigationContainerRef<RootStackParamList>>(null);
@@ -301,11 +302,21 @@ export default function App() {
 
         {/* Global React Native Modals */}
         <PaywallModal />
+        <Modal visible={isGuestLinkOpen} onRequestClose={() => setIsGuestLinkOpen(false)}>
+          <AuthScreen
+            mode="linkGuest"
+            onAuthenticated={() => setIsGuestLinkOpen(false)}
+            onCancel={() => setIsGuestLinkOpen(false)}
+          />
+        </Modal>
 
         <DirectorProfileModal
           visible={isProfileOpen}
           onClose={() => setIsProfileOpen(false)}
-          onSwitchAccount={() => setIsProfileOpen(false)}
+          onSwitchAccount={() => {
+            setIsProfileOpen(false);
+            if (useAuthStore.getState().session?.user?.is_anonymous) setIsGuestLinkOpen(true);
+          }}
         />
       </View>
     </SafeAreaProvider>

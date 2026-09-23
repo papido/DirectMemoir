@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import {
   View,
+  Alert,
   Text,
   TextInput,
   TouchableOpacity,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   ChevronRight,
   Zap,
+  X,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { THEME } from "../constants/theme";
@@ -29,11 +31,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface AuthScreenProps {
   onAuthenticated: () => void;
+  mode?: "default" | "linkGuest";
+  onCancel?: () => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = "default", onCancel }) => {
   const insets = useSafeAreaInsets();
-  const [isSignUp, setIsSignUp] = useState(false);
+  const linkingGuest = mode === "linkGuest";
+  const [isSignUp, setIsSignUp] = useState(linkingGuest || !!useAuthStore.getState().session?.user?.is_anonymous);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
@@ -48,14 +53,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   } = useAuthStore();
 
   const handleEmailAuth = async () => {
-    if (!email || !password) return;
+    if (!email || (!password && !linkingGuest)) return;
     let ok = false;
-    if (isSignUp) {
+    if (linkingGuest || isSignUp) {
       ok = await signUpWithEmail(email, password, username || "Director");
     } else {
       ok = await signInWithEmail(email, password);
     }
-    if (ok) onAuthenticated();
+    if (ok) {
+      if (linkingGuest) Alert.alert("Check your email", "Open the verification link to save this guest account. Then set a password from Profile. Your projects and credits stay with this account.");
+      onAuthenticated();
+    }
   };
 
   const handleGoogle = async () => {
@@ -98,6 +106,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
         alwaysBounceVertical={true}
         showsVerticalScrollIndicator={true}
       >
+        {linkingGuest && onCancel && (
+          <TouchableOpacity style={styles.linkClose} onPress={onCancel} accessibilityLabel="Close account linking">
+            <X size={22} color={THEME.colors.textMuted} />
+          </TouchableOpacity>
+        )}
         {/* Cinema Brand Header */}
         <View style={styles.brandHeader}>
           <View style={styles.logoBadge}>
@@ -107,16 +120,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               resizeMode="cover"
             />
           </View>
-          <Text style={styles.brandTitle}>DIRECTMEMOIR</Text>
+          <Text style={[styles.brandTitle, linkingGuest && styles.linkTitle]}>{linkingGuest ? "SAVE YOUR ACCOUNT" : "DIRECTMEMOIR"}</Text>
           <Text style={styles.brandSubtitle}>
-            Collaborative AI Short Films With Friends
+            {linkingGuest
+              ? "Link a sign-in method to keep your guest projects and credits when you change devices."
+              : "Collaborative AI Short Films With Friends"}
           </Text>
-          <View style={styles.creditGiftBadge}>
+          {!linkingGuest && <View style={styles.creditGiftBadge}>
             <Zap size={14} color="#F59E0B" fill="#F59E0B" />
             <Text style={styles.creditGiftText}>
               2 Free Scenes (1x per device)
             </Text>
-          </View>
+          </View>}
         </View>
 
         {/* Error notification */}
@@ -128,7 +143,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 
         {/* Form Container */}
         <View style={styles.formContainer}>
-          {isSignUp && (
+          {isSignUp && !linkingGuest && (
             <View style={styles.inputWrap}>
               <User
                 size={18}
@@ -163,24 +178,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             />
           </View>
 
-          <View style={styles.inputWrap}>
-            <Lock
-              size={18}
-              color={THEME.colors.textMuted}
-              style={styles.inputIcon}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor={THEME.colors.textDim}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
-          </View>
+          {!linkingGuest && !(isSignUp && useAuthStore.getState().session?.user?.is_anonymous) && (
+            <View style={styles.inputWrap}>
+              <Lock
+                size={18}
+                color={THEME.colors.textMuted}
+                style={styles.inputIcon}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Password"
+                placeholderTextColor={THEME.colors.textDim}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+              />
+            </View>
+          )}
 
           {/* Privacy Policy Link above Create Director Profile */}
-          {isSignUp && (
+          {isSignUp && !linkingGuest && (
             <TouchableOpacity
               style={styles.privacyRow}
               onPress={handleOpenPrivacyPolicy}
@@ -204,13 +221,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               <ActivityIndicator color="#FFF" />
             ) : (
               <Text style={styles.primaryBtnText}>
-                {isSignUp ? "Create Director Profile" : "Enter Writers Room"}
+                {linkingGuest ? "Send verification email" : isSignUp ? "Create Director Profile" : "Enter Writers Room"}
               </Text>
             )}
           </TouchableOpacity>
 
           {/* Switch Mode */}
-          <TouchableOpacity
+          {!linkingGuest && <TouchableOpacity
             style={styles.switchRow}
             onPress={() => setIsSignUp(!isSignUp)}
           >
@@ -222,13 +239,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                 {isSignUp ? "Sign In" : "Create One"}
               </Text>
             </Text>
-          </TouchableOpacity>
+          </TouchableOpacity>}
         </View>
 
         {/* Divider */}
         <View style={styles.dividerRow}>
           <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>OR CONTINUE WITH</Text>
+          <Text style={styles.dividerText}>{linkingGuest ? "OR LINK WITH" : "OR CONTINUE WITH"}</Text>
           <View style={styles.dividerLine} />
         </View>
 
@@ -251,20 +268,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
         </View>
 
         {/* Continue as Guest Button */}
-        <TouchableOpacity
-          style={styles.guestBtn}
-          onPress={async () => {
-            await useAuthStore.getState().signInAsGuest();
-            onAuthenticated();
-          }}
-          activeOpacity={0.8}
-        >
-          <View style={styles.guestContent}>
-            <Sparkles size={16} color="#F59E0B" />
-            <Text style={styles.guestBtnText}>Continue as Guest Director</Text>
-          </View>
-          <ChevronRight size={16} color={THEME.colors.textMuted} />
-        </TouchableOpacity>
+        {!linkingGuest && !useAuthStore.getState().session?.user?.is_anonymous && (
+          <TouchableOpacity
+            style={styles.guestBtn}
+            disabled={isLoading}
+            onPress={async () => {
+              await useAuthStore.getState().signInAsGuest();
+              if (useAuthStore.getState().session?.user) onAuthenticated();
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={styles.guestContent}>
+              <Sparkles size={16} color="#F59E0B" />
+              <Text style={styles.guestBtnText}>Continue as Guest Director</Text>
+            </View>
+            <ChevronRight size={16} color={THEME.colors.textMuted} />
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -283,6 +303,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: Platform.OS === "ios" ? 76 : 52,
     paddingBottom: 48,
+  },
+  linkClose: {
+    alignSelf: "flex-end",
+    padding: 8,
+  },
+  linkTitle: {
+    fontSize: 22,
+    letterSpacing: 1,
+    textAlign: "center",
   },
   brandHeader: {
     alignItems: "center",

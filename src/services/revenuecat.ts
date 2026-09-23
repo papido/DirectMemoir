@@ -27,18 +27,16 @@ export const PRODUCT_IDS = {
   MONTHLY: "monthly",
 } as const;
 
-// Provided RevenueCat API Key (or fall back to environment variable)
-const rawKey =
-  Platform.select({
-    ios: process.env.EXPO_PUBLIC_REVENUECAT_APPLE_KEY,
-    android: process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY,
-    default: "test_LhclzeMCrogBMLJpvSenfkAOfVw",
-  }) || "test_LhclzeMCrogBMLJpvSenfkAOfVw";
+// Never substitute a Test Store key when platform configuration is missing.
+const REVENUECAT_API_KEY = Platform.select({
+  ios: process.env.EXPO_PUBLIC_REVENUECAT_APPLE_KEY,
+  android: process.env.EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY,
+})?.trim();
 
-const REVENUECAT_API_KEY =
-  rawKey && !rawKey.includes("your_revenuecat")
-    ? rawKey
-    : "test_LhclzeMCrogBMLJpvSenfkAOfVw";
+function hasValidPurchaseKey(): boolean {
+  const prefix = Platform.OS === "ios" ? "appl_" : "goog_";
+  return !!REVENUECAT_API_KEY?.startsWith(prefix);
+}
 
 let isConfigured = false;
 
@@ -46,7 +44,7 @@ let isConfigured = false;
 export const CREDIT_PACKAGES: CreditPackage[] = [
   {
     id: "pack_pocket",
-    identifier: "directmemoir_4_credits",
+    identifier: "4cred",
     title: "Pocket Pack (4 Credits)",
     subtitle: "1 Full Clean Film OR 4 Friends Highlights",
     credits: 4,
@@ -55,7 +53,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   },
   {
     id: "pack_creator",
-    identifier: "directmemoir_7_credits",
+    identifier: "7cred",
     title: "Creator Pack (7 Credits)",
     subtitle: "1 Clean Film + 3 Highlights (or retakes)",
     credits: 7,
@@ -64,7 +62,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   },
   {
     id: "pack_director",
-    identifier: "directmemoir_16_credits",
+    identifier: "16cred",
     title: "Director Pass (16 Credits)",
     subtitle: "4 Full Clean Films OR 16 Highlights",
     credits: 16,
@@ -83,12 +81,16 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
 export async function setupRevenueCat(appUserID?: string): Promise<void> {
   if (Platform.OS === "web" || isExpoGo) {
     console.log(
-      "[RevenueCat] Simulated mode (Web / Expo Go) - Native RevenueCat purchases are bypassed.",
+      "[RevenueCat] Purchases are unavailable in Web / Expo Go.",
     );
     return;
   }
 
   if (isConfigured) return;
+  if (!hasValidPurchaseKey()) {
+    console.error("[RevenueCat] Missing or invalid platform API key; purchases disabled.");
+    return;
+  }
 
   try {
     if (__DEV__) {
@@ -96,7 +98,7 @@ export async function setupRevenueCat(appUserID?: string): Promise<void> {
     }
 
     await Purchases.configure({
-      apiKey: REVENUECAT_API_KEY,
+      apiKey: REVENUECAT_API_KEY!,
       appUserID: appUserID || null,
     });
 
@@ -262,32 +264,30 @@ export async function purchasePackage(
 }
 
 /**
- * Purchase consumable credit pack (simulation & native)
+ * Purchase a consumable credit pack through the native store.
  */
 export async function purchaseCreditPackage(
   pkg: CreditPackage,
-): Promise<{ success: boolean; credits: number }> {
-  if (Platform.OS === "web" || !isConfigured) {
-    return { success: true, credits: pkg.credits };
+): Promise<{ success: boolean; credits: number; transactionId?: string; error?: string }> {
+  if (Platform.OS === "web" || isExpoGo || !isConfigured) {
+    return { success: false, credits: 0, error: "Purchases are unavailable. Please try again later." };
   }
 
   try {
     const offerings = await Purchases.getOfferings();
-    if (offerings.current && offerings.current.availablePackages.length > 0) {
-      const targetPkg = offerings.current.availablePackages.find(
-        (p: PurchasesPackage) => p.product.identifier === pkg.identifier,
-      );
-      if (targetPkg) {
-        await Purchases.purchasePackage(targetPkg);
-        return { success: true, credits: pkg.credits };
-      }
+    const targetPkg = offerings.current?.availablePackages.find(
+      (p: PurchasesPackage) => p.product.identifier === pkg.identifier,
+    );
+    if (!targetPkg) {
+      return { success: false, credits: 0, error: "This credit pack is currently unavailable." };
     }
-    return { success: true, credits: pkg.credits };
+    const { transaction } = await Purchases.purchasePackage(targetPkg);
+    return { success: true, credits: pkg.credits, transactionId: transaction.transactionIdentifier };
   } catch (err: any) {
-    if (err.userCancelled) {
+    if (err.userCancelled || err.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) {
       return { success: false, credits: 0 };
     }
-    return { success: true, credits: pkg.credits };
+    return { success: false, credits: 0, error: "Purchase could not be completed. Please try again." };
   }
 }
 

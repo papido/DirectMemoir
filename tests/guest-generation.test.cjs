@@ -1,0 +1,134 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const { PGlite } = require('@electric-sql/pglite');
+const user = '10000000-0000-4000-8000-000000000001';
+const other = '20000000-0000-4000-8000-000000000002';
+const legacy = '50000000-0000-4000-8000-000000000005';
+const room = '30000000-0000-4000-8000-000000000003';
+const job = '40000000-0000-4000-8000-000000000004';
+
+test('guest trial, reservations, refunds, limits and permissions are enforced in PostgreSQL', async () => {
+ const db = new PGlite();
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+   create schema auth;
+   create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+   create table auth.users(id uuid primary key,is_anonymous boolean default true,raw_user_meta_data jsonb default '{}');
+   create table public.profiles(id uuid primary key,username text unique,avatar_url text,credits_balance int default 2,device_id text);
+   create table public.device_welcome_claims(device_id text primary key,user_id uuid,credits_remaining int);
+   create table public.story_rooms(id uuid primary key,created_by uuid,status text default 'lobby');
+   create table public.room_members(room_id uuid,user_id uuid);
+   create table public.story_turns(id uuid primary key,room_id uuid,user_id uuid);
+   create table public.referral_rewards(id uuid default gen_random_uuid(),host_id uuid,invitee_id uuid,room_id uuid,credits_awarded int,unique(invitee_id,room_id));
+   create function public.grant_purchased_credits(text,int) returns int language sql as $$select 0$$;
+   create function public.create_room_v2(text,text,int,text,uuid,text,text,text[],text,text,text,text,text) returns jsonb language sql as $$select '{}'::jsonb$$;
+   create function public.join_room_v2(text,uuid,text,text) returns jsonb language sql as $$select '{}'::jsonb$$;
+   grant all on profiles to authenticated;
+   grant usage on schema auth to authenticated;
+   grant execute on function auth.uid() to authenticated;
+   alter table public.story_rooms enable row level security;
+   alter table public.room_members enable row level security;
+   create policy "legacy rooms visible" on public.story_rooms for select using(true);
+   create policy "legacy room inserts" on public.story_rooms for insert with check(true);
+   create policy "legacy room updates" on public.story_rooms for update using(true);
+   create policy "legacy member inserts" on public.room_members for insert with check(true);
+  `);
+  await db.exec(fs.readFileSync('supabase/migrations/20260923085107_secure_guest_generation.sql','utf8'));
+  await db.exec('create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user()');
+  await db.query(`insert into auth.users(id,raw_user_meta_data) values($1,'{"device_id":"device-a"}'),($2,'{"device_id":"device-a"}')`, [user,other]);
+  let balances = (await db.query('select credits_balance from profiles order by id')).rows.map(x=>x.credits_balance);
+  assert.deepEqual(balances,[2,0]);
+  await db.query(`insert into auth.users(id,raw_user_meta_data) values($1,'{"device_id":"old-device","legacy_guest":true}')`,[legacy]);
+  assert.equal((await db.query('select credits_balance from profiles where id=$1',[legacy])).rows[0].credits_balance,0);
+  await db.query('insert into story_rooms(id,created_by) values($1,$2)',[room,user]);
+  await assert.rejects(
+    db.query('update story_rooms set created_by=$1 where id=$2',[other,room]),
+    /Room creator cannot be changed/
+  );
+  await db.exec('set role authenticated');
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[user]);
+  await assert.rejects(db.query('insert into room_members(room_id,user_id) values($1,$2)',[room,other]));
+  await db.query('insert into room_members(room_id,user_id) values($1,$2)',[room,user]);
+  await assert.rejects(db.query('insert into story_rooms(id,created_by) values($1,$2)',[job,other]));
+  await db.exec('reset role');
+  await db.query('update auth.users set is_anonymous=false where id=$1',[user]);
+  assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,2);
+  const reserve = (id=job,cost=1) => db.query('select reserve_generation($1,$2,$3,$4) as result',[id,user,room,cost]);
+  const settle = success => db.query(`select settle_generation($1,$2,'{"success":true}')`,[job,success]);
+  assert.equal((await reserve()).rows[0].result.accepted,true);
+  assert.equal((await reserve()).rows[0].result.status,'reserved');
+  assert.equal((await reserve(other)).rows[0].result.status,'rate_limited');
+  await settle(false); await settle(false);
+  assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,2);
+  assert.equal((await reserve()).rows[0].result.status,'refunded');
+  await db.query('update profiles set credits_balance=0 where id=$1',[user]);
+  assert.equal((await reserve(other)).rows[0].result.status,'insufficient_credits');
+  assert.equal((await reserve(other,0)).rows[0].result.accepted,true);
+  await db.query(`select settle_generation($1,true,'{}')`,[other]);
+  await db.query('update generation_limits set daily_requests=2');
+  assert.equal((await reserve(room,0)).rows[0].result.status,'rate_limited');
+
+  await db.query('update generation_limits set daily_requests=10');
+  await db.query("update generation_jobs set status='reserved', cost=1, created_at=now()-interval '3 hours' where id=$1",[other]);
+  await db.query('update profiles set credits_balance=0 where id=$1',[user]);
+  assert.equal((await reserve(room,1)).rows[0].result.accepted,true);
+  assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,0);
+  const perms=(await db.query(`select
+    has_function_privilege('authenticated','reserve_generation(uuid,uuid,uuid,int)','EXECUTE') as reserve,
+    has_function_privilege('authenticated','settle_generation(uuid,boolean,jsonb)','EXECUTE') as refund,
+    has_function_privilege('authenticated','grant_purchased_credits(text,int)','EXECUTE') as legacy_grant,
+    has_column_privilege('authenticated','profiles','credits_balance','UPDATE') as edit_balance,
+    has_column_privilege('authenticated','profiles','username','UPDATE') as edit_name,
+    has_function_privilege('anon','create_room_v2(text,text,int,text,uuid,text,text,text[],text,text,text,text,text)','EXECUTE') as anon_create_room,
+    has_function_privilege('anon','join_room_v2(text,uuid,text,text)','EXECUTE') as anon_join_room,
+    has_table_privilege('anon','room_members','INSERT') as anon_join_directly,
+    has_table_privilege('authenticated','room_members','INSERT') as guest_join_allowed`)).rows[0];
+  assert.deepEqual(perms,{reserve:false,refund:false,legacy_grant:false,edit_balance:false,edit_name:true,anon_create_room:false,anon_join_room:false,anon_join_directly:false,guest_join_allowed:true});
+ } finally { await db.close(); }
+});
+
+const exportsObject = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_shared/generationGuard.ts','utf8'),{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+}).outputText,{exports:exportsObject,Request,Response,console:{error(){}}});
+const guard=exportsObject.handleMeteredGeneration;
+function fixture({valid=true,owner=user,member=false,reservation={accepted:true},success=true}={}) {
+ const calls=[]; let generated=0;
+ const db={auth:{getUser:async()=>({data:{user:valid?{id:user}:null}})},
+  from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:table==='story_rooms'?{id:room,created_by:owner}:member?{user_id:user}:null})};return chain;},
+  rpc:async(name,args)=>{calls.push([name,args]);return{data:name==='reserve_generation'?reservation:null};}};
+ const generate=async req=>{generated++; const body=await req.json(); assert.equal(body.room.created_by,owner);
+  return new Response(JSON.stringify({success}),{status:success?200:500});};
+ return {calls,generated:()=>generated,send:(body={},token=true)=>guard(new Request('https://example.invalid',{
+  method:'POST',headers:token?{Authorization:'Bearer token'}:{},body:JSON.stringify({requestId:job,roomId:room,...body})
+ }),db,generate)};
+}
+test('unverified users and non-members cannot reach generation',async()=>{
+ for(const config of [{valid:false},{owner:other}]){const f=fixture(config);assert.ok((await f.send()).status>=400);assert.equal(f.generated(),0);assert.equal(f.calls.length,0);}
+ const f=fixture();assert.equal((await f.send({},false)).status,401);
+});
+test('older builds receive an explicit update response without reserving credits',async()=>{
+ const f=fixture();
+ const response=await f.send({requestId:undefined});
+ assert.equal(response.status,426);
+ assert.match((await response.json()).error,/Update DirectMemoir/);
+ assert.equal(f.generated(),0);
+ assert.equal(f.calls.length,0);
+});
+test('metering cannot be bypassed by spoofed owner, depleted credits or request replay',async()=>{
+ const denied=fixture({reservation:{accepted:false,status:'insufficient_credits'}});
+ assert.equal((await denied.send()).status,402);assert.equal(denied.generated(),0);
+ const duplicate=fixture({reservation:{accepted:false,status:'succeeded',response:{success:true}}});
+ assert.equal((await duplicate.send()).status,200);assert.equal(duplicate.generated(),0);
+ const f=fixture();assert.equal((await f.send({room:{created_by:other}})).status,200);
+ assert.equal(f.calls[0][1].p_user_id,user);assert.equal(f.calls[0][1].p_cost,1);
+ assert.equal(f.calls[1][1].p_success,true);
+});
+test('only watermarked stitches are free; failures settle a refund server-side',async()=>{
+ const free=fixture();await free.send({isFinal:true,is_watermarked:true});assert.equal(free.calls[0][1].p_cost,0);
+ const paid=fixture({success:false});await paid.send({isFinal:true,is_watermarked:false});
+ assert.equal(paid.calls[0][1].p_cost,1);assert.equal(paid.calls[1][1].p_success,false);
+});

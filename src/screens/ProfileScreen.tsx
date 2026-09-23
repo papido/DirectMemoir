@@ -31,6 +31,7 @@ import {
   Lock,
   X,
 } from "lucide-react-native";
+import { AuthScreen } from "./AuthScreen";
 import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useRoomStore } from "../stores/roomStore";
@@ -73,6 +74,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [selectedAvatar, setSelectedAvatar] = useState(
     user?.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
   );
+  const [isLinkingGuest, setIsLinkingGuest] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -127,7 +129,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   const getAuthProvider = (): "google" | "apple" | "email" | "guest" => {
-    if (!session?.user) return "guest";
+    if (!session?.user || session.user.is_anonymous) return "guest";
     const appMetaProvider = session.user.app_metadata?.provider;
     if (appMetaProvider === "google" || appMetaProvider === "apple") {
       return appMetaProvider;
@@ -143,7 +145,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const authProvider = getAuthProvider();
 
   const handleOpenChangePassword = () => {
-    if (!session?.user) {
+    if (!session?.user || session.user.is_anonymous) {
       Alert.alert(
         "Guest Account",
         "Guest accounts do not use a password. Please sign up or link an email account to protect your profile and set a password.",
@@ -152,9 +154,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           {
             text: "Sign In / Sign Up",
             onPress: () => {
-              if (onSwitchAccount) {
-                onSwitchAccount();
-              }
+              setIsLinkingGuest(true);
             },
           },
         ],
@@ -263,6 +263,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   return (
     <View style={styles.container}>
+      <Modal
+        visible={isLinkingGuest}
+        onRequestClose={() => setIsLinkingGuest(false)}
+      >
+        <AuthScreen
+          mode="linkGuest"
+          onAuthenticated={() => setIsLinkingGuest(false)}
+          onCancel={() => setIsLinkingGuest(false)}
+        />
+      </Modal>
       {/* Top Header */}
       <View
         style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
@@ -303,7 +313,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               style={{ marginRight: 4 }}
             />
             <Text style={styles.statusBadgeText}>
-              {session ? "VERIFIED DIRECTOR" : "GUEST DIRECTOR"}
+              {session?.user && !session.user.is_anonymous
+                ? "VERIFIED DIRECTOR"
+                : "GUEST DIRECTOR"}
             </Text>
           </View>
 
@@ -347,7 +359,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 Get Production Credits
               </Text>
               <Text style={styles.creditsBannerSub}>
-                Unlock AI video renders & Demucs stems
+                Unlock AI video renders
               </Text>
             </View>
           </View>
@@ -441,7 +453,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <View>
                 <Text style={styles.settingsItemTitle}>Change Password</Text>
                 <Text style={styles.settingsItemSub}>
-                  {!session
+                  {!session || session.user?.is_anonymous
                     ? "Sign in to set password"
                     : authProvider === "apple"
                       ? "Managed via Apple ID"
@@ -540,6 +552,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {session?.user?.is_anonymous && (
+        <View
+          style={[
+            styles.saveGuestDock,
+            { paddingBottom: Math.max(insets.bottom > 0 ? 8 : 0, 8) },
+          ]}
+        >
+          <TouchableOpacity
+            style={styles.saveGuestButton}
+            onPress={() => setIsLinkingGuest(true)}
+            activeOpacity={0.85}
+          >
+            <ShieldCheck size={17} color="#FFF" />
+            <View>
+              <Text style={styles.saveGuestButtonText}>Save guest account</Text>
+              <Text style={styles.saveGuestHint}>
+                Link email, Apple or Google
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Change Password Modal */}
       <Modal
@@ -697,7 +732,39 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 12,
-    paddingBottom: 32,
+    paddingBottom: 112,
+  },
+  saveGuestDock: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: THEME.colors.background,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.border,
+  },
+  saveGuestButton: {
+    minHeight: 54,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.primary,
+  },
+  saveGuestButtonText: {
+    color: "#FFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  saveGuestHint: {
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 10,
+    marginTop: 2,
   },
   heroProfileCard: {
     backgroundColor: THEME.colors.surface,
