@@ -68,15 +68,25 @@ export async function getOrCreateDeviceId(): Promise<string> {
 }
 
 /**
- * Get device-bound remaining free welcome credits (max 1 trial credit once per device)
+ * Get device-bound remaining free welcome credits (max 2 trial credits once per device)
  */
 export async function getDeviceRemainingCredits(): Promise<number> {
   const claimed = await AsyncStorage.getItem(DEVICE_CLAIMED_KEY);
   if (!claimed) {
-    // First time on this device -> Grant 1 free scene trial credit and mark claimed
+    // First time on this device -> Grant 2 free scene trial credits and mark claimed
     await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, "true");
-    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "1");
-    return 1;
+    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "2");
+    return 2;
+  }
+  // If device had the legacy 1-credit initial grant before creating/spending credits, migrate to 2
+  const upgraded = await AsyncStorage.getItem("@cinerelay_welcome_v2_upgraded");
+  if (!upgraded) {
+    await AsyncStorage.setItem("@cinerelay_welcome_v2_upgraded", "true");
+    const current = await AsyncStorage.getItem(DEVICE_CREDITS_KEY);
+    if (current === "1") {
+      await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "2");
+      return 2;
+    }
   }
   const stored = await AsyncStorage.getItem(DEVICE_CREDITS_KEY);
   return stored !== null ? Math.max(0, parseInt(stored, 10)) : 0;
