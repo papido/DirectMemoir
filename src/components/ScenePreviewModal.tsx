@@ -1,5 +1,5 @@
 // ScenePreviewModal Component: Plays 10-second scene cut video with optional synchronized audio & prompt script
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Modal,
   View,
@@ -20,7 +20,6 @@ import {
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
-import { WatermarkOverlay } from "./WatermarkOverlay";
 import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useAuthStore } from "../stores/authStore";
@@ -29,7 +28,6 @@ import { ActivityIndicator, Alert } from "react-native";
 interface ScenePreviewModalProps {
   videoUrl: string;
   watermarkedUrl?: string | null;
-  playlistUrls?: string[];
   shot1VideoUrl?: string | null;
   shot2VideoUrl?: string | null;
   audioUrl?: string | null;
@@ -45,7 +43,6 @@ interface ScenePreviewModalProps {
 export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   videoUrl,
   watermarkedUrl,
-  playlistUrls,
   shot1VideoUrl,
   shot2VideoUrl,
   audioUrl,
@@ -60,70 +57,13 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
-  const [currentPlaylistIdx, setCurrentPlaylistIdx] = useState(0);
-  const isTransitioningRef = useRef(false);
-
-  const playlist =
-    Array.isArray(playlistUrls) && playlistUrls.length > 0 ? playlistUrls : [];
-  const hasPlaylist = playlist.length > 1;
-
-  // Always reset playlist index to 0 when modal mounts or playlist changes
-  useEffect(() => {
-    setCurrentPlaylistIdx(0);
-    isTransitioningRef.current = false;
-  }, [videoUrl, playlistUrls]);
-
-  useEffect(() => {
-    isTransitioningRef.current = false;
-  }, [currentPlaylistIdx]);
-
-  const activeVideoUrl = hasPlaylist
-    ? playlist[currentPlaylistIdx] || playlist[0] || ""
-    : videoUrl || shot1VideoUrl || shot2VideoUrl || "";
+  const activeVideoUrl = videoUrl || shot1VideoUrl || shot2VideoUrl || "";
 
   const player = useVideoPlayer(activeVideoUrl, (p) => {
-    p.loop = !hasPlaylist;
+    p.loop = true;
     p.muted = false;
     p.play();
   });
-
-  // Track playback status to automatically advance through scenes in the playlist
-  useEffect(() => {
-    if (!player || !hasPlaylist) return;
-
-    let checkInterval: any = setInterval(() => {
-      try {
-        const duration = (player as any).duration || 0;
-        const currentTime = (player as any).currentTime || 0;
-        const isPlaying = (player as any).playing;
-
-        // Match exact stitch trim windows: Scene 1 cuts at 9.0s, Scene 2 cuts at 8.0s, Scene 3 cuts at 10.0s
-        const maxSceneCut =
-          currentPlaylistIdx === 0
-            ? 9.0
-            : currentPlaylistIdx === 1
-              ? 8.0
-              : 10.0;
-        const cutTime =
-          duration > 0 ? Math.min(maxSceneCut, duration - 0.2) : maxSceneCut;
-        if (currentTime >= cutTime && !isTransitioningRef.current) {
-          isTransitioningRef.current = true;
-          setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
-        } else if (
-          !isPlaying &&
-          currentTime > 0 &&
-          duration > 0 &&
-          currentTime >= duration - 0.5 &&
-          !isTransitioningRef.current
-        ) {
-          isTransitioningRef.current = true;
-          setCurrentPlaylistIdx((prev) => (prev + 1) % playlist.length);
-        }
-      } catch {}
-    }, 100);
-
-    return () => clearInterval(checkInterval);
-  }, [player, hasPlaylist, playlist.length]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -134,13 +74,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             await (player as any).replaceAsync(activeVideoUrl);
           } else if (typeof (player as any).replace === "function") {
             (player as any).replace(activeVideoUrl);
-          }
-          // Scene 1: 0 - 9.0s, Scene 2: 1.8s - 8.0s, Scene 3: 1.8s - 10s
-          const seekStart = currentPlaylistIdx >= 1 ? 1.8 : 0;
-          if (seekStart > 0) {
-            try {
-              (player as any).currentTime = seekStart;
-            } catch {}
           }
           if (!isCancelled) {
             player.play();
@@ -207,8 +140,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     if (
       !targetUrl ||
       (!targetUrl.startsWith("http://") &&
-        !targetUrl.startsWith("https://") &&
-        targetUrl !== "master_stitched_playlist")
+        !targetUrl.startsWith("https://"))
     ) {
       Alert.alert(
         "Download Unavailable",
@@ -228,7 +160,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       title: title || "DirectMemoir_MasterCut",
       roomId,
       movieId,
-      clipUrls: playlist && playlist.length > 0 ? playlist : [targetUrl],
+      clipUrls: [targetUrl],
       audioUrl,
       isWatermarked: watermarked,
       onStartSaving: () => setIsSaving(true),
@@ -263,29 +195,30 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             bounces={false}
           >
             <View style={previewStyles.modalHeader}>
-              <View
-                style={[
-                  previewStyles.badgePill,
-                  hasPlaylist && {
-                    backgroundColor: "rgba(16, 185, 129, 0.15)",
-                  },
-                ]}
-              >
-                <Play
-                  size={12}
-                  color={hasPlaylist ? "#10B981" : "#8B5CF6"}
-                  fill={hasPlaylist ? "#10B981" : "#8B5CF6"}
-                />
-                <Text
+              <View style={previewStyles.headerBrandGroup}>
+                <View
                   style={[
-                    previewStyles.badgeText,
-                    hasPlaylist && { color: "#10B981" },
+                    previewStyles.badgePill,
+                    canSave && {
+                      backgroundColor: "rgba(16, 185, 129, 0.15)",
+                    },
                   ]}
                 >
-                  {hasPlaylist
-                    ? `MASTER CUT • PLAYING SCENE ${currentPlaylistIdx + 1}/${playlist.length}`
-                    : "10-SECOND SCENE CUT"}
-                </Text>
+                  <Play
+                    size={12}
+                    color={canSave ? "#10B981" : "#8B5CF6"}
+                    fill={canSave ? "#10B981" : "#8B5CF6"}
+                  />
+                  <Text
+                    style={[
+                      previewStyles.badgeText,
+                      canSave && { color: "#10B981" },
+                    ]}
+                  >
+                    {canSave ? "MASTER CUT" : "10-SECOND SCENE CUT"}
+                  </Text>
+                </View>
+                <Text style={previewStyles.brandCredit}>By DirectMemoir</Text>
               </View>
 
               <View style={previewStyles.headerRightActions}>
@@ -339,8 +272,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 contentFit="cover"
                 nativeControls={true}
               />
-              {/* Watermark Overlay for free/unpaid preview renders */}
-              <WatermarkOverlay watermarked={watermarked} />
             </View>
 
             {/* Watermark Option Info Banner (Only when saving is available on Master Cut) */}
@@ -370,38 +301,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                   </Text>{" "}
                   (Clean)
                 </Text>
-              </View>
-            )}
-
-            {/* Interactive Scene Navigation Strip for Multi-Scene Master Cut */}
-            {hasPlaylist && (
-              <View style={previewStyles.playlistBar}>
-                {playlist.map((_, pIdx) => {
-                  const isActive = pIdx === currentPlaylistIdx;
-                  return (
-                    <TouchableOpacity
-                      key={pIdx}
-                      style={[
-                        previewStyles.playlistSceneBtn,
-                        isActive && previewStyles.playlistSceneBtnActive,
-                      ]}
-                      onPress={() => {
-                        isTransitioningRef.current = false;
-                        setCurrentPlaylistIdx(pIdx);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          previewStyles.playlistSceneBtnText,
-                          isActive && previewStyles.playlistSceneBtnTextActive,
-                        ]}
-                      >
-                        {`Scene ${pIdx + 1} (${pIdx * 10}s-${(pIdx + 1) * 10}s)`}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
               </View>
             )}
 
@@ -453,6 +352,12 @@ const previewStyles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 8,
   },
+  headerBrandGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+  },
   badgePill: {
     flexDirection: "row",
     alignItems: "center",
@@ -468,6 +373,11 @@ const previewStyles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.5,
   },
+  brandCredit: {
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    fontWeight: "600",
+  },
   headerRightActions: {
     flexDirection: "row",
     alignItems: "center",
@@ -481,7 +391,7 @@ const previewStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(16, 185, 129, 0.4)",
     paddingVertical: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 4,
     borderRadius: 6,
   },
   downloadBtnSuccess: {
@@ -493,9 +403,7 @@ const previewStyles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
-  closeBtn: {
-    padding: 4,
-  },
+  closeBtn: {},
   modalTitle: {
     color: "#FFF",
     fontSize: 15,
@@ -537,35 +445,5 @@ const previewStyles = StyleSheet.create({
     color: THEME.colors.text,
     fontSize: 12.5,
     lineHeight: 18.5,
-  },
-  playlistBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 6,
-    marginBottom: 12,
-  },
-  playlistSceneBtn: {
-    flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    borderRadius: THEME.radius.sm,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    alignItems: "center",
-  },
-  playlistSceneBtnActive: {
-    backgroundColor: "rgba(16, 185, 129, 0.2)",
-    borderColor: "#10B981",
-  },
-  playlistSceneBtnText: {
-    color: "#9CA3AF",
-    fontSize: 10,
-    fontWeight: "600",
-  },
-  playlistSceneBtnTextActive: {
-    color: "#10B981",
-    fontWeight: "800",
   },
 });

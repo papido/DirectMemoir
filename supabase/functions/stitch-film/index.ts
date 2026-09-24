@@ -2,10 +2,10 @@
 
 // Supabase Deno Edge Function: stitch-film
 // Asynchronously concatenates 10-second video clips, muxes the master soundtrack,
-// and produces the final broadcast-quality stitched MP4 in Supabase Storage.
+// and produces the final stitched MP4 in Cloudflare R2.
 
 import { createClient } from "@supabase/supabase-js";
-import { uploadToR2OrSupabase } from "../_shared/r2Storage.ts";
+import { getStitchDownloadUrl, deletePrefixFromR2AndSupabase, isR2PublicUrl } from "../_shared/r2Storage.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,51 +56,32 @@ Deno.serve(async (req: Request) => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             room_id: roomId,
-            video_clip_urls: videoClipUrls,
+            video_clip_urls: await Promise.all(videoClipUrls.map(getStitchDownloadUrl)),
             master_audio_url: masterAudioUrl,
             supabase_url: supabaseUrl,
             service_role_key: supabaseServiceKey,
+            access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
           }),
         });
 
         if (modalRes.ok) {
           const modalData = await modalRes.json();
-          finalMasterMp4Url =
-            modalData.master_video_url || modalData.output_url || "";
+          if (modalData.success === true) {
+            const candidate = modalData.master_video_url || modalData.output_url || "";
+            if (isR2PublicUrl(candidate)) finalMasterMp4Url = candidate;
+          }
         }
       } catch (err) {
         console.warn(
-          "Modal FFmpeg worker error, falling back to storage pipeline:",
+          "Modal FFmpeg worker error:",
           err,
         );
       }
     }
 
-    // 2. Ingest master stitched video reference into Cloudflare R2 (or fallback to Supabase Storage)
+    // A failed stitch must not publish the first scene as a completed master.
     if (!finalMasterMp4Url) {
-      // Use primary high-resolution video stream as master cut
-      const primaryVideoUrl =
-        videoClipUrls[0] ||
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
-      console.log(
-        `📥 Downloading and storing master video reference from ${primaryVideoUrl}...`,
-      );
-
-      try {
-        const videoRes = await fetch(primaryVideoUrl);
-        const videoBuffer = await videoRes.arrayBuffer();
-
-        const masterStoragePath = `rooms/${roomId}/master_film_stitched.mp4`;
-        finalMasterMp4Url = await uploadToR2OrSupabase({
-          key: masterStoragePath,
-          data: videoBuffer,
-          contentType: "video/mp4",
-          supabase,
-        });
-      } catch (err) {
-        console.warn("Storage upload warning:", err);
-        finalMasterMp4Url = primaryVideoUrl;
-      }
+      throw new Error("The video stitch failed. Please try again.");
     }
 
     // 3. Fetch room metadata to determine lifecycle policy
@@ -151,18 +132,7 @@ Deno.serve(async (req: Request) => {
         await supabase.from("audio_segments").delete().eq("track_id", trackId);
 
         const segmentFolder = `tracks/${trackId}/segments`;
-        const { data: fileList } = await supabase.storage
-          .from("story-media")
-          .list(segmentFolder);
-        if (fileList && fileList.length > 0) {
-          const filesToRemove = fileList.map(
-            (f: any) => `${segmentFolder}/${f.name}`,
-          );
-          await supabase.storage.from("story-media").remove(filesToRemove);
-          console.log(
-            `✅ [stitch-film Cleanup] Removed ${filesToRemove.length} temporary segment files.`,
-          );
-        }
+        await deletePrefixFromR2AndSupabase({ prefix: segmentFolder, supabase });
       }
     } catch (cleanupErr) {
       console.warn("Audio segment cleanup warning in stitch-film:", cleanupErr);

@@ -1,107 +1,15 @@
 // Video Frame Extractor & Storage Uploader
 import * as VideoThumbnails from 'expo-video-thumbnails';
-import * as FileSystem from 'expo-file-system/legacy';
+import { uploadLocalMediaToR2 } from './r2Upload';
 import { supabase } from './supabase';
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://xglkynabkhbusmgsnnga.supabase.co';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
-
-const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
-function decodeBase64ToUint8Array(input: string): Uint8Array {
-  const str = input.replace(/=+$/, '');
-  const bytes = new Uint8Array((str.length * 3) >> 2);
-  let byteIndex = 0;
-  for (let i = 0; i < str.length; i += 4) {
-    const encoded1 = B64_CHARS.indexOf(str.charAt(i));
-    const encoded2 = B64_CHARS.indexOf(str.charAt(i + 1));
-    const encoded3 = B64_CHARS.indexOf(str.charAt(i + 2));
-    const encoded4 = B64_CHARS.indexOf(str.charAt(i + 3));
-
-    const byte1 = (encoded1 << 2) | (encoded2 >> 4);
-    bytes[byteIndex++] = byte1;
-
-    if (encoded3 !== -1) {
-      const byte2 = ((encoded2 & 15) << 4) | (encoded3 >> 2);
-      bytes[byteIndex++] = byte2;
-    }
-    if (encoded4 !== -1) {
-      const byte3 = ((encoded3 & 3) << 6) | encoded4;
-      bytes[byteIndex++] = byte3;
-    }
-  }
-  return bytes.subarray(0, byteIndex);
-}
-
-/**
- * Upload an extracted video frame to Supabase Storage bucket 'story-media'
- */
+/** Upload an extracted scene frame to R2. */
 export async function uploadFrameImage(
   roomId: string,
   imageUri: string,
-  sceneIndex: number = 1
+  _sceneIndex: number = 1,
 ): Promise<string> {
-  if (imageUri.startsWith('http://') || imageUri.startsWith('https://')) {
-    return imageUri;
-  }
-
-  try {
-    const filename = `scene_${sceneIndex}_last_frame_${Date.now()}.jpg`;
-    const filePath = `frames/${roomId}/${filename}`;
-    const cleanUrl = SUPABASE_URL.replace(/\/$/, '');
-
-    if (imageUri.startsWith('file://') || imageUri.startsWith('ph://') || imageUri.startsWith('content://')) {
-      try {
-        const uploadEndpoint = `${cleanUrl}/storage/v1/object/story-media/${filePath}`;
-        const uploadResponse = await FileSystem.uploadAsync(uploadEndpoint, imageUri, {
-          httpMethod: 'POST',
-          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-          headers: {
-            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-            apikey: SUPABASE_ANON_KEY,
-            'Content-Type': 'image/jpeg',
-            'x-upsert': 'true',
-          },
-        });
-
-        if (uploadResponse.status >= 200 && uploadResponse.status < 300) {
-          const { data: { publicUrl } } = supabase.storage
-            .from('story-media')
-            .getPublicUrl(filePath);
-          return publicUrl || imageUri;
-        }
-      } catch (nativeUploadErr) {
-        console.warn('Native FileSystem.uploadAsync frame error:', nativeUploadErr);
-      }
-    }
-
-    // Fallback: Pure JS Base64 upload
-    try {
-      const base64 = await FileSystem.readAsStringAsync(imageUri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const binary = decodeBase64ToUint8Array(base64);
-
-      const { error: uploadError } = await supabase.storage
-        .from('story-media')
-        .upload(filePath, binary, {
-          contentType: 'image/jpeg',
-          upsert: true,
-        });
-
-      if (!uploadError) {
-        const { data: { publicUrl } } = supabase.storage
-          .from('story-media')
-          .getPublicUrl(filePath);
-        return publicUrl || imageUri;
-      }
-    } catch (base64Err) {
-      console.warn('Base64 upload error for frame:', base64Err);
-    }
-  } catch (err) {
-    console.warn('uploadFrameImage error:', err);
-  }
-
-  return imageUri;
+  return uploadLocalMediaToR2(supabase, roomId, imageUri, 'frame');
 }
 
 /**
@@ -123,7 +31,7 @@ export function isFrameScreenshot(url: string | null | undefined): boolean {
 
 /**
  * Extracts screenshot of the last second (~9.5s timestamp) of a 10s video clip
- * and uploads it to Supabase storage to replace lead character photo input
+ * and uploads it to R2 to replace lead character photo input
  * for visual reference continuity into subsequent scenes.
  */
 export async function extractLastFrameFromVideo(

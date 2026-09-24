@@ -198,7 +198,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <Text style={styles.headerTitle}>
             {projectType === "friends_highlights"
               ? "New Friends Highlights"
-              : "New Micro-Scene (23s)"}
+              : "New Micro-Scene (24s)"}
           </Text>
         </View>
       </View>
@@ -539,7 +539,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             <Text style={styles.submitBtnText}>
               {projectType === "friends_highlights"
                 ? "Create Friends Highlights"
-                : "Create Micro-Scene (23s)"}
+                : "Create Micro-Scene (24s)"}
             </Text>
           )}
         </TouchableOpacity>

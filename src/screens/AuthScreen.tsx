@@ -35,10 +35,16 @@ interface AuthScreenProps {
   onCancel?: () => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = "default", onCancel }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  onAuthenticated,
+  mode = "default",
+  onCancel,
+}) => {
   const insets = useSafeAreaInsets();
   const linkingGuest = mode === "linkGuest";
-  const [isSignUp, setIsSignUp] = useState(linkingGuest || !!useAuthStore.getState().session?.user?.is_anonymous);
+  const [isSignUp, setIsSignUp] = useState(
+    linkingGuest || !!useAuthStore.getState().session?.user?.is_anonymous,
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
@@ -61,7 +67,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
       ok = await signInWithEmail(email, password);
     }
     if (ok) {
-      if (linkingGuest) Alert.alert("Check your email", "Open the verification link to save this guest account. Then set a password from Profile. Your projects and credits stay with this account.");
+      if (linkingGuest)
+        Alert.alert(
+          "Check your email",
+          "Open the verification link to save this guest account. Then set a password from Profile. Your projects and credits stay with this account.",
+        );
       onAuthenticated();
     }
   };
@@ -107,7 +117,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
         showsVerticalScrollIndicator={true}
       >
         {linkingGuest && onCancel && (
-          <TouchableOpacity style={styles.linkClose} onPress={onCancel} accessibilityLabel="Close account linking">
+          <TouchableOpacity
+            style={styles.linkClose}
+            onPress={onCancel}
+            accessibilityLabel="Close account linking"
+          >
             <X size={22} color={THEME.colors.textMuted} />
           </TouchableOpacity>
         )}
@@ -120,18 +134,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
               resizeMode="cover"
             />
           </View>
-          <Text style={[styles.brandTitle, linkingGuest && styles.linkTitle]}>{linkingGuest ? "SAVE YOUR ACCOUNT" : "DIRECTMEMOIR"}</Text>
+          <Text style={[styles.brandTitle, linkingGuest && styles.linkTitle]}>
+            {linkingGuest ? "SAVE YOUR ACCOUNT" : "DIRECTMEMOIR"}
+          </Text>
           <Text style={styles.brandSubtitle}>
             {linkingGuest
               ? "Link a sign-in method to keep your guest projects and credits when you change devices."
               : "Collaborative AI Short Films With Friends"}
           </Text>
-          {!linkingGuest && <View style={styles.creditGiftBadge}>
-            <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-            <Text style={styles.creditGiftText}>
-              2 Free Scenes (1x per device)
-            </Text>
-          </View>}
+          {!linkingGuest && (
+            <View style={styles.creditGiftBadge}>
+              <Zap size={14} color="#F59E0B" fill="#F59E0B" />
+              <Text style={styles.creditGiftText}>
+                2 Free Scenes (1x per device)
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Error notification */}
@@ -178,23 +196,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
             />
           </View>
 
-          {!linkingGuest && !(isSignUp && useAuthStore.getState().session?.user?.is_anonymous) && (
-            <View style={styles.inputWrap}>
-              <Lock
-                size={18}
-                color={THEME.colors.textMuted}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Password"
-                placeholderTextColor={THEME.colors.textDim}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-              />
-            </View>
-          )}
+          {!linkingGuest &&
+            !(
+              isSignUp && useAuthStore.getState().session?.user?.is_anonymous
+            ) && (
+              <View style={styles.inputWrap}>
+                <Lock
+                  size={18}
+                  color={THEME.colors.textMuted}
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Password"
+                  placeholderTextColor={THEME.colors.textDim}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                />
+              </View>
+            )}
 
           {/* Privacy Policy Link above Create Director Profile */}
           {isSignUp && !linkingGuest && (
@@ -221,31 +242,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
               <ActivityIndicator color="#FFF" />
             ) : (
               <Text style={styles.primaryBtnText}>
-                {linkingGuest ? "Send verification email" : isSignUp ? "Create Director Profile" : "Enter Writers Room"}
+                {linkingGuest
+                  ? "Send verification email"
+                  : isSignUp
+                    ? "Create Director Profile"
+                    : "Enter Writers Room"}
               </Text>
             )}
           </TouchableOpacity>
 
           {/* Switch Mode */}
-          {!linkingGuest && <TouchableOpacity
-            style={styles.switchRow}
-            onPress={() => setIsSignUp(!isSignUp)}
-          >
-            <Text style={styles.switchText}>
-              {isSignUp
-                ? "Already have an account? "
-                : "Don't have an account? "}
-              <Text style={styles.switchHighlight}>
-                {isSignUp ? "Sign In" : "Create One"}
+          {!linkingGuest && (
+            <TouchableOpacity
+              style={styles.switchRow}
+              onPress={() => setIsSignUp(!isSignUp)}
+            >
+              <Text style={styles.switchText}>
+                {isSignUp
+                  ? "Already have an account? "
+                  : "Don't have an account? "}
+                <Text style={styles.switchHighlight}>
+                  {isSignUp ? "Sign In" : "Create One"}
+                </Text>
               </Text>
-            </Text>
-          </TouchableOpacity>}
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Divider */}
         <View style={styles.dividerRow}>
           <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>{linkingGuest ? "OR LINK WITH" : "OR CONTINUE WITH"}</Text>
+          <Text style={styles.dividerText}>
+            {linkingGuest ? "OR LINK WITH" : "OR CONTINUE WITH"}
+          </Text>
           <View style={styles.dividerLine} />
         </View>
 
@@ -268,23 +297,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, mode = 
         </View>
 
         {/* Continue as Guest Button */}
-        {!linkingGuest && !useAuthStore.getState().session?.user?.is_anonymous && (
-          <TouchableOpacity
-            style={styles.guestBtn}
-            disabled={isLoading}
-            onPress={async () => {
-              await useAuthStore.getState().signInAsGuest();
-              if (useAuthStore.getState().session?.user) onAuthenticated();
-            }}
-            activeOpacity={0.8}
-          >
-            <View style={styles.guestContent}>
-              <Sparkles size={16} color="#F59E0B" />
-              <Text style={styles.guestBtnText}>Continue as Guest Director</Text>
-            </View>
-            <ChevronRight size={16} color={THEME.colors.textMuted} />
-          </TouchableOpacity>
-        )}
+        {!linkingGuest &&
+          !useAuthStore.getState().session?.user?.is_anonymous && (
+            <TouchableOpacity
+              style={styles.guestBtn}
+              disabled={isLoading}
+              onPress={async () => {
+                await useAuthStore.getState().signInAsGuest();
+                if (useAuthStore.getState().session?.user) onAuthenticated();
+              }}
+              activeOpacity={0.8}
+            >
+              <View style={styles.guestContent}>
+                <Sparkles size={16} color="#F59E0B" />
+                <Text style={styles.guestBtnText}>
+                  Continue as Guest Director
+                </Text>
+              </View>
+              <ChevronRight size={16} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
+          )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

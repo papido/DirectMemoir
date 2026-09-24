@@ -7,7 +7,7 @@ import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { uploadToR2OrSupabase } from "../_shared/r2Storage.ts";
+import { getStitchDownloadUrl, uploadToR2, deletePrefixFromR2AndSupabase, isR2PublicUrl } from "../_shared/r2Storage.ts";
 import {
   RegExpMatcher,
   englishDataset,
@@ -387,8 +387,8 @@ async function generateMedia(req: Request): Promise<Response> {
       let finalSongUrl =
         room.final_song_url ||
         "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
-      let masterVideoUrl = "master_stitched_playlist";
-      let stitchedSuccess = false;
+      let masterVideoUrl: string | null = null;
+      let stitchFailureReason = "The video stitch could not be completed. Please try again.";
       const isWatermarked =
         body.is_watermarked !== undefined
           ? Boolean(body.is_watermarked)
@@ -399,8 +399,18 @@ async function generateMedia(req: Request): Promise<Response> {
               : true;
 
       // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
-      if (modalFfmpegWebhook && allClipUrls.length > 0) {
+      if (allClipUrls.length < totalScenes) {
+        return new Response(
+          JSON.stringify({ error: "All three scene clips are required before stitching." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      if (modalFfmpegWebhook) {
         try {
+          const workerClipUrls = await Promise.all(
+            allClipUrls.map(getStitchDownloadUrl),
+          );
           console.log(
             `⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
           );
@@ -410,10 +420,11 @@ async function generateMedia(req: Request): Promise<Response> {
             body: JSON.stringify({
               room_id: roomId,
               movie_id: targetMovieId || room?.movie_id || roomId,
-              video_clip_urls: allClipUrls,
+              video_clip_urls: workerClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
+              access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
               is_watermarked: isWatermarked,
             }),
           });
@@ -422,12 +433,21 @@ async function generateMedia(req: Request): Promise<Response> {
             const modalData = await modalRes.json();
             const stitchedUrl =
               modalData.master_video_url || modalData.output_url;
-            if (stitchedUrl && !allClipUrls.includes(stitchedUrl)) {
+            if (
+              modalData.success === true &&
+              typeof stitchedUrl === "string" &&
+              isR2PublicUrl(stitchedUrl) &&
+              !allClipUrls.includes(stitchedUrl)
+            ) {
               masterVideoUrl = stitchedUrl;
-              stitchedSuccess = true;
               console.log(
                 `✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`,
               );
+            } else {
+              console.warn("Modal stitch worker reported failure:", modalData.error || modalData);
+              if (/timed out/i.test(String(modalData.error || ""))) {
+                stitchFailureReason = "A scene clip timed out while downloading. Please try stitching again.";
+              }
             }
           } else {
             console.warn(
@@ -437,10 +457,17 @@ async function generateMedia(req: Request): Promise<Response> {
           }
         } catch (modalErr) {
           console.warn(
-            "Modal FFmpeg worker error, using playlist fallback:",
+            "Modal FFmpeg worker error:",
             modalErr,
           );
         }
+      }
+
+      if (!masterVideoUrl) {
+        return new Response(
+          JSON.stringify({ error: stitchFailureReason }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
       }
 
       // Lifecycle policy:
@@ -488,9 +515,7 @@ async function generateMedia(req: Request): Promise<Response> {
           is_watermarked: isWatermarked,
           allClipUrls,
           status: "completed",
-          message: stitchedSuccess
-            ? "Master film rendered via Modal FFmpeg"
-            : "Master film playlist ready (10s + 10s + 10s)",
+          message: "Master film rendered via Modal FFmpeg",
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
@@ -1100,7 +1125,6 @@ async function generateMedia(req: Request): Promise<Response> {
         const turnIdx = currentBlockTurns[i]?.turn_index || overallSceneIdx;
         try {
           const updatePayload: Record<string, any> = {
-            clip_video_url: clipUrl,
             last_frame_url: lastFrameUrl,
             audio_segment_url: segmentVocalAudioUrl || finalSongUrl,
           };
@@ -1138,31 +1162,41 @@ async function generateMedia(req: Request): Promise<Response> {
       "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
     let storedVideoUrl = newlyRenderedUrl;
 
-    // Upload to Cloudflare R2 (or fallback to Supabase storage) if we generated a real new AI video
-    const isRealAiVideo =
-      newlyRenderedUrl.includes("fal.media") ||
-      newlyRenderedUrl.includes("fal.run") ||
-      newlyRenderedUrl.includes("bytedance");
+    // Store generated clips in R2 before publishing their URL.
+    const isRealAiVideo = !forceMock && Boolean(clipVideoUrls[0]);
     if (isRealAiVideo) {
       try {
         const videoRes = await fetch(newlyRenderedUrl);
-        if (videoRes.ok) {
-          const videoBuffer = await videoRes.arrayBuffer();
-          const movieId = room.movie_id || roomId;
-          const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
-
-          storedVideoUrl = await uploadToR2OrSupabase({
-            key: storagePath,
-            data: videoBuffer,
-            contentType: "video/mp4",
-            supabase,
-          });
-        }
+        if (!videoRes.ok) throw new Error(`Generated clip download failed (${videoRes.status}).`);
+        const videoBuffer = await videoRes.arrayBuffer();
+        const movieId = room.movie_id || roomId;
+        const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
+        storedVideoUrl = await uploadToR2({
+          key: storagePath,
+          data: videoBuffer,
+          contentType: "video/mp4",
+        });
       } catch (err) {
-        console.warn(`Video storage upload warning (using Fal CDN URL):`, err);
-        storedVideoUrl = newlyRenderedUrl;
+        console.error("Video upload to R2 failed:", err);
+        throw err;
       }
     }
+
+    // Restitch reads story_turns first, so publish the R2 URL there too.
+    if (isUuid) {
+      const currentTurnId = currentBlockTurns[0]?.id;
+      let turnUpdate = supabase.from("story_turns")
+        .update({ clip_video_url: storedVideoUrl })
+        .eq("room_id", roomId);
+      turnUpdate = currentTurnId && !currentTurnId.startsWith("turn_")
+        ? turnUpdate.eq("id", currentTurnId)
+        : turnUpdate.eq("turn_index", targetTurnNumber);
+      const { error: clipUpdateError } = await turnUpdate;
+      if (clipUpdateError) throw clipUpdateError;
+    }
+    clipVideoUrls[0] = storedVideoUrl;
+    const activeTurn = allTurns.find((turn) => turn.turn_index === targetTurnNumber);
+    if (activeTurn) activeTurn.clip_video_url = storedVideoUrl;
 
     // Update room's block_video_urls array, preserving existing clips from DB, bodyRoom, and allTurns
     const rawRoomBlocks = Array.isArray(room.block_video_urls)
@@ -1255,11 +1289,15 @@ async function generateMedia(req: Request): Promise<Response> {
 
       // 2. Delegate to Modal FFmpeg Worker if configured
       let stitchedSuccess = false;
+      let stitchFailureReason = "The video stitch could not be completed. Please try again.";
       const targetMovieId =
         bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
 
       if (modalFfmpegWebhook && allClipUrls.length > 0) {
         try {
+          const workerClipUrls = await Promise.all(
+            allClipUrls.map(getStitchDownloadUrl),
+          );
           console.log(
             `⚡ Calling Modal FFmpeg worker for movie ${targetMovieId} in room ${roomId} at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
           );
@@ -1269,10 +1307,11 @@ async function generateMedia(req: Request): Promise<Response> {
             body: JSON.stringify({
               room_id: roomId,
               movie_id: targetMovieId,
-              video_clip_urls: allClipUrls,
+              video_clip_urls: workerClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
+              access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
               is_watermarked: isWatermarked,
             }),
           });
@@ -1281,12 +1320,22 @@ async function generateMedia(req: Request): Promise<Response> {
             const modalData = await modalRes.json();
             const stitchedUrl =
               modalData.master_video_url || modalData.output_url;
-            if (stitchedUrl) {
+            if (
+              modalData.success === true &&
+              typeof stitchedUrl === "string" &&
+              isR2PublicUrl(stitchedUrl) &&
+              !allClipUrls.includes(stitchedUrl)
+            ) {
               masterVideoUrl = stitchedUrl;
               stitchedSuccess = true;
               console.log(
                 `✅ Modal FFmpeg stitched successfully for movie ${targetMovieId}: ${masterVideoUrl}`,
               );
+            } else {
+              console.warn("Modal stitch worker reported failure:", modalData.error || modalData);
+              if (/timed out/i.test(String(modalData.error || ""))) {
+                stitchFailureReason = "A scene clip timed out while downloading. Please try stitching again.";
+              }
             }
           } else {
             console.warn(
@@ -1295,13 +1344,15 @@ async function generateMedia(req: Request): Promise<Response> {
             );
           }
         } catch (modalErr) {
-          console.warn("Modal FFmpeg worker error, using fallback:", modalErr);
+          console.warn("Modal FFmpeg worker error:", modalErr);
         }
       }
 
-      // 3. Fallback: use master_stitched_playlist if Modal worker was not available or failed
       if (!stitchedSuccess) {
-        masterVideoUrl = "master_stitched_playlist";
+        return new Response(
+          JSON.stringify({ error: stitchFailureReason }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
       }
 
       // Lifecycle policy:
@@ -1352,15 +1403,7 @@ async function generateMedia(req: Request): Promise<Response> {
             .delete()
             .eq("track_id", room.audio_track_id);
           const segmentFolder = `tracks/${room.audio_track_id}/segments`;
-          const { data: fileList } = await supabase.storage
-            .from("story-media")
-            .list(segmentFolder);
-          if (fileList && fileList.length > 0) {
-            const filesToRemove = fileList.map(
-              (f: any) => `${segmentFolder}/${f.name}`,
-            );
-            await supabase.storage.from("story-media").remove(filesToRemove);
-          }
+          await deletePrefixFromR2AndSupabase({ prefix: segmentFolder, supabase });
         } catch (cleanupErr) {
           console.warn("Segment cleanup warning:", cleanupErr);
         }

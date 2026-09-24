@@ -54,54 +54,54 @@ def probe_audio_metadata(audio_file_path: str) -> dict:
     }
 
 
-def upload_file_to_r2_or_supabase(local_file_path: str, storage_key: str, supabase_client, content_type: str = "video/mp4") -> str:
-    """Uploads a local file to Cloudflare R2 if configured; otherwise falls back to Supabase Storage."""
+def upload_file_to_r2(local_file_path: str, storage_key: str, content_type: str = "video/mp4") -> str:
+    """Upload new media to R2. Missing credentials or upload failures are fatal."""
     r2_account_id = os.environ.get("R2_ACCOUNT_ID")
     r2_access_key = os.environ.get("R2_ACCESS_KEY_ID")
     r2_secret_key = os.environ.get("R2_SECRET_ACCESS_KEY")
-    r2_bucket = os.environ.get("R2_BUCKET_NAME", "directmemoir-media")
+    r2_bucket = os.environ.get("R2_BUCKET_NAME")
     r2_public_url = os.environ.get("R2_PUBLIC_URL")
 
     clean_key = storage_key.lstrip("/")
+    if not all((r2_account_id, r2_access_key, r2_secret_key, r2_bucket, r2_public_url)):
+        raise RuntimeError("R2 credentials, bucket, and public URL are required for media uploads")
+    from urllib.parse import urlparse
+    parsed_url = urlparse(r2_public_url)
+    if parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.hostname.endswith("r2.dev"):
+        raise RuntimeError("R2_PUBLIC_URL must be a production HTTPS custom domain")
 
-    if r2_account_id and r2_access_key and r2_secret_key:
-        try:
-            import boto3
-            from botocore.config import Config
-            s3 = boto3.client(
-                "s3",
-                endpoint_url=f"https://{r2_account_id}.r2.cloudflarestorage.com",
-                aws_access_key_id=r2_access_key,
-                aws_secret_access_key=r2_secret_key,
-                config=Config(signature_version="s3v4"),
-                region_name="auto"
-            )
-            s3.upload_file(
-                local_file_path,
-                r2_bucket,
-                clean_key,
-                ExtraArgs={"ContentType": content_type}
-            )
-            if r2_public_url:
-                base = r2_public_url.rstrip("/")
-                print(f"☁️ [R2] Uploaded {clean_key} to Cloudflare R2 via boto3: {base}/{clean_key}")
-                return f"{base}/{clean_key}"
-            url = f"https://{r2_bucket}.{r2_account_id}.r2.cloudflarestorage.com/{clean_key}"
-            print(f"☁️ [R2] Uploaded {clean_key} to Cloudflare R2 via boto3: {url}")
-            return url
-        except Exception as r2_err:
-            print(f"⚠️ [R2] Boto3 upload failed, falling back to Supabase Storage: {r2_err}")
-
-    # Fallback to Supabase Storage
-    with open(local_file_path, "rb") as f:
-        supabase_client.storage.from_("story-media").upload(
-            clean_key,
-            f.read(),
-            {"content-type": content_type, "upsert": "true"}
-        )
-    public_url = supabase_client.storage.from_("story-media").get_public_url(clean_key)
-    print(f"📦 [Supabase Storage] Uploaded {clean_key}: {public_url}")
+    import boto3
+    from botocore.config import Config
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=f"https://{r2_account_id}.r2.cloudflarestorage.com",
+        aws_access_key_id=r2_access_key,
+        aws_secret_access_key=r2_secret_key,
+        config=Config(signature_version="s3v4"),
+        region_name="auto"
+    )
+    s3.upload_file(
+        local_file_path,
+        r2_bucket,
+        clean_key,
+        ExtraArgs={"ContentType": content_type}
+    )
+    public_url = f"{r2_public_url.rstrip('/')}/{clean_key}"
+    print(f"☁️ [R2] Uploaded {clean_key}: {public_url}")
     return public_url
+
+
+def require_authenticated_user(supabase_url: str, api_key: str, access_token: str) -> str:
+    """Verify the caller's Supabase access token before spending render capacity."""
+    from supabase import create_client
+
+    expected_url = "https://xglkynabkhbusmgsnnga.supabase.co"
+    if supabase_url.rstrip("/") != expected_url or not api_key or not access_token:
+        raise ValueError("Authenticated app session required")
+    response = create_client(expected_url, api_key).auth.get_user(access_token)
+    if not response.user or not response.user.id:
+        raise ValueError("Authenticated app session required")
+    return str(response.user.id)
 
 
 def slice_audio_segments(
@@ -113,7 +113,7 @@ def slice_audio_segments(
 ) -> list:
     """
     Downloads original MP3, probes metadata, slices into 10-second MP3 segments,
-    uploads them to Supabase Storage, and inserts rows into public.audio_segments.
+    uploads them to R2, and inserts rows into public.audio_segments.
     """
     import requests
     from supabase import create_client, Client
@@ -141,15 +141,9 @@ def slice_audio_segments(
 
         print(f"🎵 Audio probed: {total_duration}s, creating {num_segments} segments of {segment_duration}s each.")
 
-        # Upload authorized master processing copy to Supabase Storage
+        # Upload the master audio and slices to R2.
         master_storage_path = f"tracks/{track_id}/master_audio.mp3"
-        with open(input_mp3_path, "rb") as f:
-            supabase.storage.from_("story-media").upload(
-                master_storage_path,
-                f.read(),
-                {"content-type": "audio/mpeg", "upsert": "true"}
-            )
-        master_public_url = supabase.storage.from_("story-media").get_public_url(master_storage_path)
+        master_public_url = upload_file_to_r2(input_mp3_path, master_storage_path, "audio/mpeg")
 
         segments_created = []
 
@@ -173,16 +167,9 @@ def slice_audio_segments(
             ]
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-            # Upload segment to Supabase Storage
+            # Upload segment to R2
             seg_storage_path = f"tracks/{track_id}/segments/{seg_filename}"
-            with open(seg_local_path, "rb") as f:
-                supabase.storage.from_("story-media").upload(
-                    seg_storage_path,
-                    f.read(),
-                    {"content-type": "audio/mpeg", "upsert": "true"}
-                )
-
-            seg_public_url = supabase.storage.from_("story-media").get_public_url(seg_storage_path)
+            seg_public_url = upload_file_to_r2(seg_local_path, seg_storage_path, "audio/mpeg")
 
             # Insert into public.audio_segments
             segment_record = {
@@ -221,7 +208,7 @@ def stitch_master_film(
     """
     Downloads all 10-second video clips and master MP3, stitches them sequentially,
     optionally burns a DirectMemoir preview watermark into the MP4,
-    adds master soundtrack, and uploads the final master .mp4 to Supabase Storage.
+    adds master soundtrack, and uploads the final master .mp4 to R2.
     """
     import requests
     from supabase import create_client, Client
@@ -236,11 +223,22 @@ def stitch_master_film(
 
         for idx, url in enumerate(video_clip_urls):
             clip_path = os.path.join(tmp_dir, f"clip_{idx}.mp4")
-            with requests.get(url, stream=True, timeout=30) as r:
-                r.raise_for_status()
-                with open(clip_path, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        f.write(chunk)
+            for attempt in range(2):
+                try:
+                    with requests.get(url, stream=True, timeout=(8, 25)) as r:
+                        r.raise_for_status()
+                        with open(clip_path, "wb") as f:
+                            for chunk in r.iter_content(chunk_size=8192):
+                                f.write(chunk)
+                    break
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                    if attempt == 1:
+                        raise RuntimeError(f"Scene {idx + 1} download timed out") from None
+                    print(f"⚠️ Clip {idx + 1} download timed out; retrying once")
+                except requests.exceptions.RequestException as exc:
+                    status = getattr(exc.response, "status_code", None)
+                    detail = f"HTTP {status}" if status else type(exc).__name__
+                    raise RuntimeError(f"Scene {idx + 1} download failed ({detail})") from None
             local_video_paths.append(clip_path)
 
             # 2. Normalize and trim each clip according to configured scene cut windows:
@@ -317,9 +315,8 @@ def stitch_master_film(
         # 4. Concatenate scenes (with optional burned-in watermark filter)
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
         
-        # Watermark filter: center semi-transparent banner and bottom watermark
+        # Keep the small corner watermark on free stitched exports.
         watermark_vf = (
-            "drawtext=text='DIRECTMEMOIR • PREVIEW':fontcolor=white@0.65:fontsize=28:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10,"
             "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
         ) if is_watermarked else None
 
@@ -348,12 +345,12 @@ def stitch_master_film(
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)
 
-        # 4. Upload to Cloudflare R2 (or fallback to Supabase Storage) in dedicated movie folder
+        # 4. Upload to Cloudflare R2 in the movie folder.
         actual_movie_id = movie_id or room_id
         timestamp = int(time.time())
         suffix = "_watermarked" if is_watermarked else ""
         master_storage_path = f"rooms/{room_id}/movies/{actual_movie_id}/master_film_{timestamp}{suffix}.mp4"
-        master_url = upload_file_to_r2_or_supabase(final_mp4_path, master_storage_path, supabase)
+        master_url = upload_file_to_r2(final_mp4_path, master_storage_path)
 
         # Update room with master_video_url ONLY if this movie is the primary room movie (movie_id == room_id)
         import uuid
@@ -390,7 +387,7 @@ def watermark_standalone_video(
 ) -> str:
     """
     Downloads a video, burns the DirectMemoir preview watermark into it with FFmpeg,
-    and uploads the watermarked version to R2 or Supabase Storage.
+    and uploads the watermarked version to R2.
     """
     import requests
     from supabase import create_client, Client
@@ -408,7 +405,6 @@ def watermark_standalone_video(
                     f.write(chunk)
 
         watermark_vf = (
-            "drawtext=text='DIRECTMEMOIR • PREVIEW':fontcolor=white@0.65:fontsize=28:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10,"
             "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
         )
 
@@ -426,22 +422,24 @@ def watermark_standalone_video(
         actual_movie_id = movie_id or room_id
         timestamp = int(time.time())
         storage_key = f"rooms/{room_id}/movies/{actual_movie_id}/watermarked_{timestamp}.mp4"
-        watermarked_url = upload_file_to_r2_or_supabase(output_path, storage_key, supabase)
+        watermarked_url = upload_file_to_r2(output_path, storage_key)
         print(f"🎬 [FFmpeg Watermarker] Video watermarked & uploaded: {watermarked_url}")
         return watermarked_url
 
 
 # Modal Cloud Webhook & Entrypoint
 if app is not None:
-    @app.function(cpu=2.0, memory=2048, timeout=600)
+    r2_secret = modal.Secret.from_name("directmemoir-r2")
+
+    @app.function(cpu=2.0, memory=2048, timeout=600, secrets=[r2_secret])
     def process_song_task(input_audio_url: str, track_id: str, supabase_url: str, service_role_key: str):
         return slice_audio_segments(input_audio_url, track_id, supabase_url, service_role_key)
 
-    @app.function(cpu=2.0, memory=4096, timeout=900)
+    @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
     def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False):
         return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked)
 
-    @app.function(cpu=2.0, memory=4096, timeout=900)
+    @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
     @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
         try:
@@ -451,10 +449,12 @@ if app is not None:
             master_audio_url = data.get("master_audio_url", "")
             supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+            access_token = data.get("access_token", "")
             is_watermarked = bool(data.get("is_watermarked", False))
 
             if not room_id or not video_clip_urls:
                 return {"error": "Missing room_id or video_clip_urls", "success": False}
+            require_authenticated_user(supabase_url, service_role_key, access_token)
 
             master_url = stitch_master_film(
                 video_clip_urls,
@@ -470,7 +470,7 @@ if app is not None:
             print(f"🔴 [webhook_stitch_film] Error: {e}")
             return {"success": False, "error": str(e)}
 
-    @app.function(cpu=2.0, memory=2048, timeout=300)
+    @app.function(cpu=2.0, memory=2048, timeout=300, secrets=[r2_secret])
     @modal.fastapi_endpoint(method="POST")
     def webhook_watermark_video(data: dict):
         try:
@@ -479,6 +479,8 @@ if app is not None:
             movie_id = data.get("movie_id") or room_id
             supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+            access_token = data.get("access_token", "")
+            require_authenticated_user(supabase_url, service_role_key, access_token)
 
             if not video_url or not room_id:
                 return {"error": "Missing video_url or room_id", "success": False}

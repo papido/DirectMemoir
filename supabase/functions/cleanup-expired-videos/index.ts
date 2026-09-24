@@ -9,8 +9,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import {
-  deleteFromR2AndSupabase,
   deletePrefixFromR2AndSupabase,
+  deleteSceneClips,
 } from "../_shared/r2Storage.ts";
 
 const corsHeaders = {
@@ -24,10 +24,14 @@ Deno.serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!serviceKey || req.headers.get("Authorization") !== `Bearer ${serviceKey}`) {
+    return new Response("Unauthorized", { status: 401, headers: corsHeaders });
+  }
+
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const supabase = createClient(supabaseUrl, serviceKey);
 
     console.log(
       "🧹 [cleanup-expired-videos] Running video lifecycle cleanup (R2 + Supabase Storage)...",
@@ -35,28 +39,8 @@ Deno.serve(async (req: Request) => {
 
     const deletedPaths: string[] = [];
 
-    // 1. Invoke database RPC cleanup function (purges DB records and Supabase storage.objects)
-    const { data: dbPurged, error: dbError } = await supabase.rpc(
-      "cleanup_expired_videos",
-    );
-
-    if (!dbError && Array.isArray(dbPurged) && dbPurged.length > 0) {
-      console.log(`📋 Database cleanup purged ${dbPurged.length} records. Syncing with Cloudflare R2...`);
-      for (const item of dbPurged) {
-        const storagePath = item.purged_storage_path;
-        if (storagePath) {
-          await deleteFromR2AndSupabase({ key: storagePath, supabase });
-          deletedPaths.push(storagePath);
-        }
-      }
-    } else if (dbError) {
-      console.warn(
-        "RPC cleanup_expired_videos warning, running direct edge function cleanup:",
-        dbError,
-      );
-    }
-
-    // 2. Direct fallback cleanup to ensure R2 and storage are fully synchronized
+    // Query room metadata before deleting objects. The database cron may have
+    // already cleared URLs, so dates and room type are the source of truth.
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
     const sevenDaysAgoIso = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -68,7 +52,6 @@ Deno.serve(async (req: Request) => {
       .select("id, title, video_expires_at")
       .eq("project_type", "friends_highlights")
       .eq("status", "completed")
-      .eq("video_expired", false)
       .lt("video_expires_at", nowIso);
 
     if (expiredFriendsRooms && expiredFriendsRooms.length > 0) {
@@ -94,48 +77,48 @@ Deno.serve(async (req: Request) => {
       .from("story_rooms")
       .select("id, title, final_stitch_at, block_video_urls")
       .eq("status", "completed")
-      .not("final_stitch_at", "is", null)
       .lt("final_stitch_at", sevenDaysAgoIso);
 
     if (postStitchRooms && postStitchRooms.length > 0) {
       for (const room of postStitchRooms) {
-        const hasBlocks = Array.isArray(room.block_video_urls) && room.block_video_urls.length > 0;
-        if (hasBlocks) {
-          const roomPrefix = `rooms/${room.id}`;
-          // Delete scene files from R2
-          await deletePrefixFromR2AndSupabase({ prefix: `${roomPrefix}/movies`, supabase });
+        const roomPrefix = `rooms/${room.id}`;
+        await deleteSceneClips({ prefix: `${roomPrefix}/movies`, supabase });
 
-          await supabase
-            .from("story_rooms")
-            .update({ block_video_urls: [] })
-            .eq("id", room.id);
+        await supabase
+          .from("story_rooms")
+          .update({ block_video_urls: [] })
+          .eq("id", room.id);
 
-          await supabase
-            .from("story_turns")
-            .update({
-              clip_video_url: null,
-              shot_1_video_url: null,
-              shot_2_video_url: null,
-            })
-            .eq("room_id", room.id);
+        await supabase
+          .from("story_turns")
+          .update({
+            clip_video_url: null,
+            shot_1_video_url: null,
+            shot_2_video_url: null,
+          })
+          .eq("room_id", room.id);
 
-          deletedPaths.push(`${roomPrefix} (7-day post-stitch scenes)`);
-        }
+        deletedPaths.push(`${roomPrefix} (7-day post-stitch scenes)`);
       }
     }
 
     // RULE 3: Delete scenes 1, 2, 3 after 3 days if next user doesn't render next scene
     const { data: abandonedRooms } = await supabase
       .from("story_rooms")
-      .select("id, title, last_scene_rendered_at, created_at")
-      .in("status", ["in_progress", "generating_media"]);
+      .select("id, title, status, last_scene_rendered_at, created_at")
+      .in("status", ["in_progress", "generating_media", "lobby"]);
 
     if (abandonedRooms && abandonedRooms.length > 0) {
       for (const room of abandonedRooms) {
         const lastActivity = room.last_scene_rendered_at || room.created_at;
-        if (lastActivity && new Date(lastActivity) < new Date(threeDaysAgoIso)) {
+        if (room.last_scene_rendered_at && lastActivity && new Date(lastActivity) < new Date(threeDaysAgoIso)) {
           const roomPrefix = `rooms/${room.id}`;
-          await deletePrefixFromR2AndSupabase({ prefix: `${roomPrefix}/movies`, supabase });
+          await deleteSceneClips({ prefix: `${roomPrefix}/movies`, supabase });
+
+          if (room.status === "lobby") {
+            deletedPaths.push(`${roomPrefix} (previously abandoned scenes)`);
+            continue;
+          }
 
           await supabase
             .from("story_rooms")

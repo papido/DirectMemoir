@@ -154,7 +154,7 @@ export function formatNudgeMessage(
   const shortCode = (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
-    : "23s Micro-Scene";
+    : "24s Micro-Scene";
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName
     ? `${senderName} is nudging you`
@@ -439,6 +439,8 @@ export async function requestStitchedVideo({
 
   const videoClips = (clipUrls || []).filter(Boolean);
   if (videoClips.length === 0) return null;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) return null;
 
   try {
     console.log(
@@ -454,6 +456,7 @@ export async function requestStitchedVideo({
         master_audio_url: audioUrl || "",
         supabase_url: supabaseUrl,
         service_role_key: anonKey,
+        access_token: session.access_token,
         is_watermarked: isWatermarked,
       }),
     });
@@ -497,12 +500,9 @@ export function promptAndSaveVideo({
   onError,
 }: PromptAndSaveVideoParams): void {
   const targetUrl = videoUrl;
-  const hasClips = Array.isArray(clipUrls) && clipUrls.some(Boolean);
   if (
     !targetUrl ||
-    (!targetUrl.startsWith("http://") &&
-      !targetUrl.startsWith("https://") &&
-      !(targetUrl === "master_stitched_playlist" && hasClips))
+    (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))
   ) {
     Alert.alert(
       "Download Unavailable",
@@ -577,15 +577,6 @@ export function promptAndSaveVideo({
             }
           }
         }
-      }
-
-      // If saveUrl is still playlist identifier, fall back to first clip
-      if (
-        saveUrl === "master_stitched_playlist" &&
-        clipUrls &&
-        clipUrls.length > 0
-      ) {
-        saveUrl = clipUrls[0];
       }
 
       const fileSuffix = isWatermarkedChoice

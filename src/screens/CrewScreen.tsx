@@ -188,9 +188,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Scene preview modal state
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
-  const [previewPlaylistUrls, setPreviewPlaylistUrls] = useState<
-    string[] | undefined
-  >(undefined);
   const [previewShot1Url, setPreviewShot1Url] = useState<string | null>(null);
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
@@ -847,6 +844,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     );
   };
 
+  const isPlayableMasterUrl = (url: string | null | undefined) =>
+    Boolean(
+      url &&
+      /^https?:\/\//.test(url) &&
+      !url.includes("master_film_stitched.mp4") &&
+      !isIndividualClip(url),
+    );
+
   // activeFinalVideo is valid ONLY when the final stitched cut is explicitly ready for THIS movie
   const hasUrlCollision = Boolean(
     currentMovie.master_video_url &&
@@ -892,13 +897,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const isPrimaryOnlyMovie =
     isSelectedMovieActiveRoom && shortMovies.length === 1;
   const explicitStitchedVideo =
-    (!isIndividualClip(safeMasterUrl) && safeMasterUrl) ||
-    (!isIndividualClip(safeFinalUrl) && safeFinalUrl) ||
+    (isPlayableMasterUrl(safeMasterUrl) && safeMasterUrl) ||
+    (isPlayableMasterUrl(safeFinalUrl) && safeFinalUrl) ||
     (isPrimaryOnlyMovie &&
-      !isIndividualClip(selectedRoom?.master_video_url) &&
+      isPlayableMasterUrl(selectedRoom?.master_video_url) &&
       selectedRoom?.master_video_url) ||
     (isPrimaryOnlyMovie &&
-      !isIndividualClip(selectedRoom?.final_video_url) &&
+      isPlayableMasterUrl(selectedRoom?.final_video_url) &&
       selectedRoom?.final_video_url) ||
     null;
 
@@ -1508,13 +1513,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         targetMovieId,
       );
 
-      // Use backend stitched URL if available, or initialize master stitched playlist reference (10s + 10s + 10s = 30s)
-      const stitchedUrl =
-        edgeData?.masterVideoUrl &&
-        !clipsToStitch.includes(edgeData?.masterVideoUrl) &&
-        !edgeData?.masterVideoUrl.includes("master_film_stitched.mp4")
-          ? edgeData.masterVideoUrl
-          : "master_stitched_playlist";
+      const stitchedUrl = edgeData?.masterVideoUrl;
+      if (
+        edgeData?.success !== true ||
+        !isPlayableMasterUrl(stitchedUrl) ||
+        clipsToStitch.includes(stitchedUrl)
+      ) {
+        throw new Error(
+          edgeData?.error || "The video stitch failed. Please try again.",
+        );
+      }
 
       if (stitchedUrl) {
         // 1. Immediately update Zustand activeRoom and userRooms synchronously ONLY if this is the primary room movie
@@ -1597,15 +1605,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             console.warn("Update room completed error:", updateErr);
           }
         }
-
-        Alert.alert(
-          "🎬 Master Cut Ready",
-          isWatermarkedCut
-            ? "Your 23-second stitched cut is ready with DirectMemoir watermark. You can watch the preview and save it to your gallery for free!"
-            : "Your final 23-second stitched master cut (Scene 1 + Scene 2 + Scene 3) is ready to watch!",
-        );
-      } else {
-        Alert.alert("Stitch Notice", "Video stitch completed. Refreshing...");
       }
 
       if (isPrimaryMovie) {
@@ -1614,12 +1613,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       await loadShortMoviesForRoom();
     } catch (err: any) {
       console.warn("Manual stitch error:", err);
-      // Immediately refund the deducted credit if stitch failed
       await useAuthStore.getState().refreshProfile();
       Alert.alert(
         "Stitch Error",
-        (err?.message || "Could not complete master stitch.") +
-          "",
+        err?.message || "Could not complete master stitch.",
       );
     } finally {
       setIsStitching(false);
@@ -3302,61 +3299,35 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         const handlePreviewMasterCut = () => {
                           if (!activeFinalVideo) return;
 
-                          // Assemble sequential playlist of Scene 1, Scene 2, Scene 3 clips strictly sorted by turn_index (10s + 10s + 10s)
-                          const sceneClips = activeTurns
-                            .slice()
-                            .sort(
-                              (a, b) =>
-                                (a.turn_index || 0) - (b.turn_index || 0),
-                            )
-                            .slice(0, requiredScenes)
-                            .map((t) => t.clip_video_url)
-                            .filter(Boolean) as string[];
-
-                          const watermarkedVideo =
-                            currentMovie.master_watermarked_url ||
-                            (isPrimaryOnlyMovie
+                          const watermarkedVideo = [
+                            currentMovie.master_watermarked_url,
+                            isPrimaryOnlyMovie
                               ? selectedRoom?.master_watermarked_url
-                              : null) ||
-                            (activeFinalVideo.includes("_watermarked")
+                              : null,
+                            activeFinalVideo.includes("_watermarked")
                               ? activeFinalVideo
-                              : null);
+                              : null,
+                          ].find(isPlayableMasterUrl);
 
                           const candidateVideo =
                             watermarkedVideo || activeFinalVideo;
-
-                          // If candidateVideo is an actual remote single unified stitched mp4 (not equal to any individual scene clip and not old 10s fallback copy), play it directly.
-                          // Otherwise, play all 3 scene clips sequentially (10s + 10s + 10s = 30s) seamlessly in order!
-                          const isMasterSingleFile = Boolean(
-                            candidateVideo &&
-                            candidateVideo !== "master_stitched_playlist" &&
-                            !candidateVideo.includes(
-                              "master_film_stitched.mp4",
-                            ) &&
-                            !sceneClips.includes(candidateVideo) &&
-                            (candidateVideo.startsWith("http://") ||
-                              candidateVideo.startsWith("https://")),
-                          );
-                          if (isMasterSingleFile) {
-                            setPreviewVideoUrl(candidateVideo);
-                            setPreviewPlaylistUrls(undefined);
-                          } else {
-                            setPreviewVideoUrl(sceneClips[0] || candidateVideo);
-                            setPreviewPlaylistUrls(
-                              sceneClips.length > 0 ? sceneClips : undefined,
+                          if (!isPlayableMasterUrl(candidateVideo)) {
+                            Alert.alert(
+                              "Stitch Error",
+                              "The final video is unavailable. Please stitch the scenes again.",
                             );
+                            return;
                           }
+
+                          setPreviewVideoUrl(candidateVideo);
 
                           setPreviewAudioUrl(activeFinalSong || null);
                           setPreviewTitle(
-                            `${currentMovie.title} (Final 23s Master Cut)`,
+                            `${currentMovie.title} (Final 24s Master Cut)`,
                           );
                           setPreviewPrompt(null);
-                          setPreviewWatermarked(true);
-                          setPreviewWatermarkedUrl(
-                            watermarkedVideo ||
-                              (isMasterSingleFile ? candidateVideo : null),
-                          );
+                          setPreviewWatermarked(Boolean(watermarkedVideo));
+                          setPreviewWatermarkedUrl(watermarkedVideo || null);
                           setPreviewIsMasterCut(true);
                         };
 
@@ -3366,7 +3337,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               <View style={styles.finalStitchBadge}>
                                 <Film size={10} color="#10B981" />
                                 <Text style={styles.finalStitchBadgeText}>
-                                  FINAL STITCH (23s)
+                                  FINAL STITCH (24s)
                                 </Text>
                               </View>
                               {isStitching ? (
@@ -3430,7 +3401,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               {isStitching
                                 ? "Stitching 3 scenes into master film..."
                                 : activeFinalVideo
-                                  ? "23s seamless cut ready to watch"
+                                  ? "24s seamless cut ready to watch"
                                   : allScenesCompleted
                                     ? "All 3 scenes ready to stitch"
                                     : "Awaiting all 3 scenes completion"}
@@ -3455,7 +3426,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
                                   Combining all 3 scenes with dialogue, music &
-                                  audio into master 23s cut
+                                  audio into master 24s cut
                                 </Text>
                               </View>
                             ) : activeFinalVideo ? (
@@ -3488,7 +3459,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       />
                                     </View>
                                     <Text style={styles.thumbText}>
-                                      Play Master Cut (23s)
+                                      Play Master Cut (24s)
                                     </Text>
                                   </View>
                                 </TouchableOpacity>
@@ -3531,7 +3502,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   All 3 Scenes Ready
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Tap below to stitch your 3 scenes into a 23s
+                                  Tap below to stitch your 3 scenes into a 24s
                                   master film
                                 </Text>
                                 <TouchableOpacity
@@ -3543,7 +3514,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 >
                                   <Sparkles size={14} color="#FFF" />
                                   <Text style={styles.startStitchBtnText}>
-                                    Stitch Final Cut (23s)
+                                    Stitch Final Cut (24s)
                                   </Text>
                                 </TouchableOpacity>
                               </View>
@@ -3816,7 +3787,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         Micro-Scene
                       </Text>
                       <View style={styles.durationChipCyan}>
-                        <Text style={styles.durationChipTextCyan}>23s</Text>
+                        <Text style={styles.durationChipTextCyan}>24s</Text>
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
@@ -3872,7 +3843,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     <Text style={styles.modalDirectFirstSceneBtnText}>
                       {directMode === "friends_highlights"
                         ? "Direct First Scene (Friends Highlights)"
-                        : "Direct First Scene (23s Micro-Scene)"}
+                        : "Direct First Scene (24s Micro-Scene)"}
                     </Text>
                     <ArrowRight size={16} color="#FFF" />
                   </>
@@ -4071,13 +4042,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         />
       )}
 
-      {/* 10-Second Scene Video Preview Modal & 23s Master Cut Playlist */}
+      {/* Scene Video Preview Modal & 24s Master Cut */}
       {previewVideoUrl && (
         <ScenePreviewModal
-          key={`${previewVideoUrl}_${previewPlaylistUrls?.length || 1}`}
+          key={previewVideoUrl}
           videoUrl={previewVideoUrl}
           watermarkedUrl={previewWatermarkedUrl}
-          playlistUrls={previewPlaylistUrls}
           shot1VideoUrl={previewShot1Url}
           shot2VideoUrl={previewShot2Url}
           audioUrl={previewAudioUrl}
@@ -4089,7 +4059,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           movieId={currentMovie?.id}
           onClose={() => {
             setPreviewVideoUrl(null);
-            setPreviewPlaylistUrls(undefined);
             setPreviewShot1Url(null);
             setPreviewShot2Url(null);
             setPreviewAudioUrl(null);

@@ -1,19 +1,19 @@
-// Supabase Edge Function Shared Utility: Cloudflare R2 / S3 Storage with Supabase Fallback
-// Provides resilient object upload, deletion, and public URL generation for video clips and master cuts.
+// Cloudflare R2 storage for new media; legacy Supabase objects remain deletable during migration.
 
 import {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
   DeleteObjectsCommand,
 } from "npm:@aws-sdk/client-s3";
+import { getSignedUrl } from "npm:@aws-sdk/s3-request-presigner";
 
 export interface StorageUploadParams {
   key: string;
   data: Uint8Array | ArrayBuffer;
   contentType: string;
-  supabase?: any;
   bucketName?: string;
 }
 
@@ -63,71 +63,67 @@ export function getR2BucketName(overrideBucket?: string): string {
   return overrideBucket || Deno.env.get("R2_BUCKET_NAME") || "directmemoir-media";
 }
 
-export function getR2PublicUrl(key: string, overrideBucket?: string): string {
+export function getR2PublicUrl(key: string): string {
   const customPublicBase = Deno.env.get("R2_PUBLIC_URL");
   const cleanKey = key.startsWith("/") ? key.slice(1) : key;
-  if (customPublicBase) {
-    const base = customPublicBase.endsWith("/") ? customPublicBase.slice(0, -1) : customPublicBase;
-    return `${base}/${cleanKey}`;
+  if (!customPublicBase || !/^https:\/\/[^/]+$/.test(customPublicBase.replace(/\/$/, ""))) {
+    throw new Error("R2_PUBLIC_URL must be a production HTTPS custom domain.");
   }
-  const accountId = Deno.env.get("R2_ACCOUNT_ID") || "";
-  const bucket = getR2BucketName(overrideBucket);
-  return `https://${bucket}.${accountId}.r2.cloudflarestorage.com/${cleanKey}`;
+  const base = customPublicBase.replace(/\/$/, "");
+  if (new URL(base).hostname.endsWith("r2.dev")) {
+    throw new Error("R2_PUBLIC_URL must use a custom domain for production.");
+  }
+  return `${base}/${cleanKey}`;
 }
 
-/**
- * Uploads data to Cloudflare R2 if configured; otherwise gracefully falls back to Supabase Storage.
- * Returns the accessible public URL of the uploaded object.
- */
-export async function uploadToR2OrSupabase(params: StorageUploadParams): Promise<string> {
-  const { key, data, contentType, supabase, bucketName } = params;
-  const cleanKey = key.startsWith("/") ? key.slice(1) : key;
-  const s3 = getR2Client();
-  const r2Bucket = getR2BucketName(bucketName);
+export function isR2PublicUrl(url: string): boolean {
+  const base = Deno.env.get("R2_PUBLIC_URL")?.replace(/\/$/, "");
+  return Boolean(base && url.startsWith(`${base}/`));
+}
 
-  if (s3) {
-    try {
-      console.log(`☁️ [R2] Uploading ${cleanKey} to Cloudflare R2 bucket: ${r2Bucket}...`);
-      const bodyBytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: r2Bucket,
-          Key: cleanKey,
-          Body: bodyBytes,
-          ContentType: contentType,
-        })
-      );
-      const publicUrl = getR2PublicUrl(cleanKey, r2Bucket);
-      console.log(`✅ [R2] Upload successful: ${publicUrl}`);
-      return publicUrl;
-    } catch (r2Err) {
-      console.warn(`⚠️ [R2] Upload error to Cloudflare R2, falling back to Supabase Storage:`, r2Err);
-    }
-  }
-
-  // Graceful fallback to Supabase Storage
-  if (supabase) {
-    console.log(`📦 [Supabase Storage] Uploading ${cleanKey} to story-media bucket...`);
-    const { error: uploadError } = await supabase.storage
-      .from("story-media")
-      .upload(cleanKey, data, {
-        contentType,
-        upsert: true,
-      });
-
-    if (uploadError) {
-      console.error(`❌ [Supabase Storage] Upload failed:`, uploadError);
-      throw uploadError;
-    }
-
-    const { data: { publicUrl } } = supabase.storage
-      .from("story-media")
-      .getPublicUrl(cleanKey);
-    console.log(`✅ [Supabase Storage] Upload successful: ${publicUrl}`);
+/** Use the R2 S3 API for server-side reads instead of the throttled r2.dev URL. */
+export async function getStitchDownloadUrl(publicUrl: string): Promise<string> {
+  const publicBases = [Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL")]
+    .filter(Boolean).map((url) => url!.replace(/\/$/, ""));
+  const r2 = getR2Client();
+  const publicBase = publicBases.find((base) => publicUrl.startsWith(`${base}/`));
+  if (!r2 || !publicBase) {
     return publicUrl;
   }
 
-  throw new Error("Neither Cloudflare R2 nor Supabase Storage client available for upload.");
+  const objectKey = decodeURIComponent(
+    publicUrl.slice(publicBase.length + 1).split(/[?#]/, 1)[0],
+  );
+  if (!objectKey) return publicUrl;
+
+  return await getSignedUrl(
+    r2,
+    new GetObjectCommand({ Bucket: getR2BucketName(), Key: objectKey }),
+    { expiresIn: 15 * 60 },
+  );
+}
+
+/**
+ * Uploads new media to R2. A failed upload must fail the operation instead of
+ * placing some production videos in Supabase Storage.
+ */
+export async function uploadToR2(params: StorageUploadParams): Promise<string> {
+  const { key, data, contentType, bucketName } = params;
+  const cleanKey = key.startsWith("/") ? key.slice(1) : key;
+  const s3 = getR2Client();
+  const r2Bucket = getR2BucketName(bucketName);
+  if (!s3) {
+    throw new Error("R2 credentials are required for media uploads.");
+  }
+  const publicUrl = getR2PublicUrl(cleanKey);
+  const bodyBytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  await s3.send(new PutObjectCommand({
+    Bucket: r2Bucket,
+    Key: cleanKey,
+    Body: bodyBytes,
+    ContentType: contentType,
+  }));
+  return publicUrl;
 }
 
 /**
@@ -208,7 +204,8 @@ export async function deletePrefixFromR2AndSupabase(params: StorageDeletePrefixP
         continuationToken = listRes.NextContinuationToken;
       } while (continuationToken);
     } catch (err) {
-      console.warn(`⚠️ [R2] Error deleting prefix ${cleanPrefix}:`, err);
+      console.error(`❌ [R2] Error deleting prefix ${cleanPrefix}:`, err);
+      throw err;
     }
   }
 
@@ -226,5 +223,50 @@ export async function deletePrefixFromR2AndSupabase(params: StorageDeletePrefixP
     }
   }
 
+  return deletedCount;
+}
+
+/** Delete only generated scene clips, preserving master_film_*.mp4 in the same movie folders. */
+export async function deleteSceneClips(params: StorageDeletePrefixParams): Promise<number> {
+  const { prefix, supabase, bucketName } = params;
+  const cleanPrefix = prefix.replace(/^\/+/, "").replace(/\/*$/, "/");
+  const s3 = getR2Client();
+  let deletedCount = 0;
+  if (s3) {
+    let continuationToken: string | undefined;
+    do {
+      const page = await s3.send(new ListObjectsV2Command({
+        Bucket: getR2BucketName(bucketName), Prefix: cleanPrefix,
+        ContinuationToken: continuationToken,
+      }));
+      const sceneKeys = (page.Contents || []).map((item) => item.Key)
+        .filter((key): key is string => Boolean(key && /\/scene_\d+_[^/]+\.mp4$/.test(key)));
+      if (sceneKeys.length) {
+        await s3.send(new DeleteObjectsCommand({
+          Bucket: getR2BucketName(bucketName),
+          Delete: { Objects: sceneKeys.map((Key) => ({ Key })) },
+        }));
+        deletedCount += sceneKeys.length;
+      }
+      continuationToken = page.NextContinuationToken;
+    } while (continuationToken);
+  }
+
+  // Legacy scene uploads may still exist in Supabase Storage.
+  if (supabase) {
+    const { data: movieFolders } = await supabase.storage.from("story-media").list(cleanPrefix.replace(/\/$/, ""));
+    for (const folder of movieFolders || []) {
+      if (!folder.name) continue;
+      const folderPath = `${cleanPrefix}${folder.name}`;
+      const { data: files } = await supabase.storage.from("story-media").list(folderPath);
+      const paths = (files || []).filter((file: { name: string }) => /^scene_\d+_[^/]+\.mp4$/.test(file.name))
+        .map((file: { name: string }) => `${folderPath}/${file.name}`);
+      if (paths.length) {
+        const { error } = await supabase.storage.from("story-media").remove(paths);
+        if (error) throw error;
+        deletedCount += paths.length;
+      }
+    }
+  }
   return deletedCount;
 }

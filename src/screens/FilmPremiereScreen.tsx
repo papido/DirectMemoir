@@ -122,7 +122,6 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           turns={turns}
           title={room.title}
           genre={room.genre}
-          watermarked={Boolean(room.is_watermarked)}
         />
 
         {/* Film Title & Metadata */}
@@ -149,7 +148,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                 ]}
               >
                 <Text style={[styles.tagText, { color: "#10B981" }]}>
-                  23s Micro-Scene
+                  24s Micro-Scene
                 </Text>
               </View>
             )}
