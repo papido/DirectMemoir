@@ -25,7 +25,14 @@ Deno.serve(async (req: Request) => {
   }
 
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  if (!serviceKey || req.headers.get("Authorization") !== `Bearer ${serviceKey}`) {
+  const cronToken = Deno.env.get("R2_CLEANUP_CRON_TOKEN") || "";
+  const authorizedService = Boolean(
+    serviceKey && req.headers.get("Authorization") === `Bearer ${serviceKey}`,
+  );
+  const authorizedCron = Boolean(
+    cronToken && req.headers.get("x-cleanup-token") === cronToken,
+  );
+  if (!serviceKey || (!authorizedService && !authorizedCron)) {
     return new Response("Unauthorized", { status: 401, headers: corsHeaders });
   }
 

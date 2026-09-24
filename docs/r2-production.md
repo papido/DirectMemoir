@@ -1,5 +1,17 @@
 # R2 production cutover
 
+## Current status (24 September 2026)
+
+The `media.recipeflow.top` custom domain is active. The R2-enabled Modal worker
+and the `r2-upload-url`, `orchestrate-media`, `stitch-film`, and
+`cleanup-expired-videos` Supabase Edge Functions are deployed. Supabase's
+`R2_PUBLIC_URL` points to the custom domain. The updated mobile app still needs
+a production release for new client uploads to use R2. Historical media
+migration was stopped at the owner's request; see below. Daily R2 cleanup
+runs at **03:00 Malaysia time (19:00 UTC)** through Supabase Cron. The first
+manual invocation on 24 September 2026 returned HTTP 200 with no eligible
+rooms to purge; the first automatic daily run has not happened yet.
+
 Use `media.recipeflow.top` for the public R2 bucket. The privacy-policy site at
 `recipeflow.top` is already hosted on Cloudflare Pages, so its existing root
 domain stays attached to Pages. In the Cloudflare account that contains the
@@ -46,23 +58,45 @@ use R2.
 
 ## Existing objects and URLs
 
-After the custom domain works, run `scripts/migrate_media_to_r2.py --copy`
-with `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and the five `R2_*` variables
-above in your local environment. Then run the script with `--rewrite`; it
-updates stored public URLs only when the destination R2 object exists. It
-copies objects without deleting originals. Review the counts and play old
-films before disabling the old `r2.dev` URL or deleting Supabase objects.
-Previously installed app builds may still have cached old URLs, so keep the
-old files reachable during the app rollout.
+Historical media migration was skipped for this rollout. Existing
+`story-media` objects and their stored URLs remain in Supabase Storage until
+you delete them later. No database URLs were rewritten. A partial, non-destructive
+copy was started before the migration was skipped, so some old keys also exist
+in R2. Keep both copies until you confirm which files are still referenced by
+rooms or installed app builds.
+
+If you later decide to keep old media in R2, run
+`scripts/migrate_media_to_r2.py --copy` with `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, and the five `R2_*` variables above in your local
+environment. Then run the script with `--rewrite`; it updates stored public
+URLs only when the destination R2 object exists. It copies objects without
+deleting originals. Review the counts and play old films before deleting
+Supabase objects. Previously installed app builds may still have cached old
+URLs, so keep those files reachable during the app rollout.
 
 ## Lifecycle cleanup
 
-Run `cleanup-expired-videos` daily from a scheduled job with its authorized
-service credential. The old database cron only deletes Supabase Storage
-metadata; it cannot remove R2 objects. The Edge cleanup now removes generated
-`scene_*.mp4` objects while preserving `master_film_*.mp4` files for permanent
-Micro-Scene films. Friends Highlights folders expire according to the room's
-`video_expires_at` value.
+The active Supabase Cron job `cleanup-r2-expired-videos` invokes the deployed
+`cleanup-expired-videos` Edge Function at **03:00 Malaysia time every day**
+(**19:00 UTC**). It uses `pg_net` and reads a dedicated token from Supabase
+Vault at run time; the matching `R2_CLEANUP_CRON_TOKEN` is an Edge Function
+secret. The Vault entries are `r2_cleanup_cron_token` and
+`r2_cleanup_anon_key`. Do not put either value in the app, migration file, or
+cron command. The job is created by
+`20260924115646_schedule_r2_cleanup.sql` and set to Malaysia time by
+`20260924141424_reschedule_r2_cleanup_to_malaysia_3am.sql`.
 
-If the scheduled Edge cleanup is not configured, R2 storage will grow even
-though database URLs are cleared by the database cron.
+The old database cron only deletes Supabase Storage metadata; it cannot remove
+R2 objects. The Edge cleanup removes generated `scene_*.mp4` objects after
+seven days for completed films or three days after an abandoned scene render.
+It preserves `master_film_*.mp4` files for permanent Micro-Scene films. Friends
+Highlights folders expire according to each room's `video_expires_at` value.
+The function also attempts to remove expired files from legacy Supabase Storage.
+
+Check **Supabase Dashboard → Integrations → Cron** for the job and its run
+history, or query `cron.job` and `cron.job_run_details` in the SQL editor. A
+successful Cron run submits an HTTP request; inspect the corresponding
+`net._http_response` status or the Edge Function logs to confirm the cleanup
+itself returned HTTP 200. A manual invocation through the same Vault-backed
+request path returned HTTP 200 on 24 September 2026 and reported zero eligible
+rooms.

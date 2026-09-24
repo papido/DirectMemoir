@@ -20,7 +20,7 @@ from supabase import create_client
 FIELDS = {
     "story_rooms": (
         "final_song_url", "final_video_url", "master_video_url", "master_watermarked_url",
-        "character_a_url", "character_b_url", "last_frame_url", "reference_images", "block_video_urls",
+        "character_a_url", "character_b_url", "reference_images",
     ),
     "story_turns": (
         "clip_video_url", "shot_1_video_url", "shot_2_video_url", "shot_1_audio_url",

@@ -40,6 +40,7 @@ import { useAuthStore } from "../stores/authStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
 import { usePaywallStore } from "../stores/paywallStore";
+import { masterStorageLabel } from "../utils/videoExpiration";
 
 interface FilmPremiereScreenProps {
   room: StoryRoom;
@@ -56,10 +57,9 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const rawVideoUrl =
-    room.final_video_url ||
-    "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
-  const videoSource = rawVideoUrl;
+  const videoSource = room.video_expired
+    ? null
+    : room.master_video_url || room.final_video_url || null;
   const audioSource =
     room.final_song_url ||
     "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
@@ -67,12 +67,13 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const referenceImages = room.reference_images || [];
 
   const handleSaveToDevice = () => {
-    const urlToSave =
-      room.master_video_url || room.final_video_url || videoSource;
+    const urlToSave = videoSource;
     if (!urlToSave) {
       Alert.alert(
         "Video Unavailable",
-        "The video is still rendering. Please try again in a moment.",
+        room.video_expired
+          ? "This video's storage period has ended."
+          : "The video is still rendering. Please try again in a moment.",
       );
       return;
     }
@@ -116,13 +117,23 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         showsVerticalScrollIndicator={false}
       >
         {/* Media Synchronized Player */}
-        <MediaSyncPlayer
-          videoUrl={videoSource}
-          songUrl={audioSource}
-          turns={turns}
-          title={room.title}
-          genre={room.genre}
-        />
+        {videoSource ? (
+          <MediaSyncPlayer
+            videoUrl={videoSource}
+            songUrl={audioSource}
+            turns={turns}
+            title={room.title}
+            genre={room.genre}
+          />
+        ) : (
+          <View style={styles.storageNoticeCard}>
+            <Text style={styles.storageNoticeText}>
+              {room.video_expired
+                ? "This video's storage period has ended."
+                : "The final video is not available yet."}
+            </Text>
+          </View>
+        )}
 
         {/* Film Title & Metadata */}
         <View style={styles.metaCard}>
@@ -300,15 +311,12 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           {(() => {
             const isFriendsHighlights =
               room.project_type === "friends_highlights";
-            let dynamicExpiryDays = 14;
-            if (isFriendsHighlights && room.video_expires_at) {
-              const diffMs =
-                new Date(room.video_expires_at).getTime() - Date.now();
-              dynamicExpiryDays = Math.max(
-                1,
-                Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
-              );
-            }
+            const storageLabel = masterStorageLabel({
+              projectType: room.project_type,
+              videoExpiresAt: room.video_expires_at,
+              finalStitchAt: room.final_stitch_at,
+              videoExpired: room.video_expired,
+            });
 
             return (
               <View
@@ -333,21 +341,19 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                   {isFriendsHighlights ? (
                     <>
                       <Text style={{ fontWeight: "700", color: "#F59E0B" }}>
-                        Cloud Storage (Expires in {dynamicExpiryDays}{" "}
-                        {dynamicExpiryDays === 1 ? "day" : "days"}):{" "}
+                        Cloud Storage • {storageLabel}: {" "}
                       </Text>
-                      Friends Highlights cuts are preserved in cloud storage for{" "}
-                      {dynamicExpiryDays}{" "}
-                      {dynamicExpiryDays === 1 ? "day" : "days"}. Save to your
-                      camera roll above to keep it forever!
+                      {storageLabel === "Storage time ended"
+                        ? "This film's 14-day storage period has ended."
+                        : "Friends Highlights films are stored for 14 days after stitching. Save a copy to your camera roll before the deadline."}
                     </>
                   ) : (
                     <>
                       <Text style={{ fontWeight: "700", color: "#10B981" }}>
-                        Permanent Master Cut:{" "}
+                        Master Cut • {storageLabel}: {" "}
                       </Text>
-                      This master film is permanently preserved in the cloud.
-                      Save anytime to your device camera roll!
+                      You can save this film to your camera roll whenever you
+                      like.
                     </>
                   )}
                 </Text>

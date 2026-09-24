@@ -4,7 +4,7 @@
 // Asynchronously concatenates 10-second video clips, muxes the master soundtrack,
 // and produces the final stitched MP4 in Cloudflare R2.
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { getStitchDownloadUrl, deletePrefixFromR2AndSupabase, isR2PublicUrl } from "../_shared/r2Storage.ts";
 
 const corsHeaders = {

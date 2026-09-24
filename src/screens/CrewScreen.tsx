@@ -61,6 +61,7 @@ import {
 } from "../types";
 import { THEME } from "../constants/theme";
 import { isFrameScreenshot } from "../services/videoFrame";
+import { sceneStorageLabel } from "../utils/videoExpiration";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type { ShortMovieItem };
@@ -2439,68 +2440,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           : "";
                       let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
 
-                      // Calculate dynamic cloud storage expiry for micro-scenes and friends highlights
-                      const effectiveFinalStitchAt =
-                        currentMovie.final_stitch_at ||
-                        selectedRoom?.final_stitch_at;
-                      const effectiveVideoExpiresAt =
-                        currentMovie.video_expires_at ||
-                        selectedRoom?.video_expires_at;
-                      const effectiveLastRenderedAt =
-                        currentMovie.last_scene_rendered_at ||
-                        selectedRoom?.last_scene_rendered_at;
-
-                      let sceneExpiryBadgeText = "";
-                      if (isFriendsHighlights) {
-                        if (effectiveVideoExpiresAt) {
-                          const diffMs =
-                            new Date(effectiveVideoExpiresAt).getTime() -
-                            Date.now();
-                          const days = Math.max(
-                            1,
-                            Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
-                          );
-                          sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"}`;
-                        } else {
-                          sceneExpiryBadgeText = "Expires in 14 days";
-                        }
-                      } else {
-                        if (effectiveFinalStitchAt) {
-                          const expireMs =
-                            new Date(effectiveFinalStitchAt).getTime() +
-                            7 * 24 * 60 * 60 * 1000;
-                          const diffMs = expireMs - Date.now();
-                          const days = Math.max(
-                            1,
-                            Math.min(
-                              7,
-                              Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
-                            ),
-                          );
-                          sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"}`;
-                        } else {
-                          const baseTime =
-                            effectiveLastRenderedAt ||
-                            turn?.created_at ||
-                            currentMovie.created_at ||
-                            selectedRoom?.created_at;
-                          let days = 3;
-                          if (baseTime) {
-                            const expireMs =
-                              new Date(baseTime).getTime() +
-                              3 * 24 * 60 * 60 * 1000;
-                            const diffMs = expireMs - Date.now();
-                            days = Math.max(
-                              1,
-                              Math.min(
-                                3,
-                                Math.ceil(diffMs / (1000 * 60 * 60 * 24)),
-                              ),
-                            );
-                          }
-                          sceneExpiryBadgeText = `Expires in ${days} ${days === 1 ? "day" : "days"} if not stitched`;
-                        }
-                      }
+                      const roomDatesApply = currentMovie.id === selectedRoom?.id;
+                      const sceneExpiryBadgeText = sceneStorageLabel({
+                        finalStitchAt:
+                          currentMovie.final_stitch_at ||
+                          (roomDatesApply ? selectedRoom?.final_stitch_at : null),
+                        isStitched: Boolean(activeFinalVideo),
+                        lastSceneRenderedAt:
+                          currentMovie.last_scene_rendered_at ||
+                          (roomDatesApply ? selectedRoom?.last_scene_rendered_at : null),
+                        createdAt: currentMovie.created_at,
+                      });
 
                       const handlePreviewScene = () => {
                         if (!hasClipVideo) return;
@@ -3486,8 +3436,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       color: "#10B981",
                                     }}
                                   >
-                                    Permanent Cloud Storage • Master Cut Stored
-                                    Forever
+                                    Cloud Storage • No scheduled expiration
                                   </Text>
                                 </View>
                               </>
@@ -3534,7 +3483,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               </View>
                             )}
 
-                            {/* Permanent Cloud Storage Footer Notice for Micro-Scene Master Cut */}
+                            {/* Micro-Scene master cut has no scheduled expiry. */}
                             <View
                               style={{
                                 flexDirection: "row",
@@ -3547,8 +3496,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               <ShieldCheck size={10} color="#10B981" />
                               <Text style={{ fontSize: 9.5, color: "#94A3B8" }}>
-                                Permanent Cloud Storage • Master cut never
-                                expires
+                                Master cut has no scheduled expiration
                               </Text>
                             </View>
                           </View>
