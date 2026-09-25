@@ -363,7 +363,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </Text>
             <Text style={styles.heroDesc}>
               {selectedMode === "friends_highlights"
-                ? "Create individual cinematic highlight reels with your friends! 10 seconds each scene."
+                ? "Direct one Friends Highlights scene per crew member, then stitch them into one final cut."
                 : "Direct continuous scenes with your friends! 3 scenes beautifully stitch together."}
             </Text>
 

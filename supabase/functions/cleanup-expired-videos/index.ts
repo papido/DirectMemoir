@@ -2,16 +2,12 @@
 
 // Supabase Deno Edge Function: cleanup-expired-videos
 // Enforces lifecycle policies across Cloudflare R2 and Supabase Storage:
-// 1. Friends Highlights master cut: deleted after 14 days.
-// 2. Micro-Scene master cut: PERMANENT (never deleted after 30 days).
-// 3. Scene 1, 2, 3: deleted 7 days after final stitch generated OR 3 days if abandoned.
-// 4. Deletes objects from Cloudflare R2 and Supabase Storage.
+// 1. Source scene clips in both modes: deleted 7 days after the latest generation.
+// 2. Stitched master cuts in both modes have no scheduled expiration.
+// 3. Deletes source clips from Cloudflare R2 and Supabase Storage.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import {
-  deletePrefixFromR2AndSupabase,
-  deleteSceneClips,
-} from "../_shared/r2Storage.ts";
+import { deleteSceneClips, isR2Configured } from "../_shared/r2Storage.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -37,6 +33,9 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    if (!isR2Configured()) {
+      throw new Error("R2 credentials are required for video cleanup.");
+    }
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabase = createClient(supabaseUrl, serviceKey);
 
@@ -49,54 +48,34 @@ Deno.serve(async (req: Request) => {
     // Query room metadata before deleting objects. The database cron may have
     // already cleared URLs, so dates and room type are the source of truth.
     const now = Date.now();
-    const nowIso = new Date(now).toISOString();
     const sevenDaysAgoIso = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const threeDaysAgoIso = new Date(now - 3 * 24 * 60 * 60 * 1000).toISOString();
-
-    // RULE 1: Friends Highlights master cut deleted after 14 days
-    const { data: expiredFriendsRooms } = await supabase
+    // Both modes use the same 7-day source-clip policy. Master URLs stay intact.
+    const { data: expiredRooms, error: fetchError } = await supabase
       .from("story_rooms")
-      .select("id, title, video_expires_at")
-      .eq("project_type", "friends_highlights")
-      .eq("status", "completed")
-      .lt("video_expires_at", nowIso);
+      .select("id, project_type, last_scene_rendered_at, final_video_url")
+      .in("project_type", ["micro_scene", "friends_highlights"])
+      .not("last_scene_rendered_at", "is", null)
+      .lt("last_scene_rendered_at", sevenDaysAgoIso);
+    if (fetchError) throw fetchError;
 
-    if (expiredFriendsRooms && expiredFriendsRooms.length > 0) {
-      console.log(`Found ${expiredFriendsRooms.length} expired friends highlight rooms to purge.`);
-      for (const room of expiredFriendsRooms) {
-        const roomFolder = `rooms/${room.id}`;
-        const count = await deletePrefixFromR2AndSupabase({ prefix: roomFolder, supabase });
-        deletedPaths.push(`${roomFolder}/* (${count} files)`);
+    if (expiredRooms && expiredRooms.length > 0) {
+      for (const room of expiredRooms) {
+        const roomPrefix = `rooms/${room.id}`;
+        const count = await deleteSceneClips({ prefix: `${roomPrefix}/movies`, supabase });
 
-        await supabase
+        const { error: roomError } = await supabase
           .from("story_rooms")
           .update({
-            video_expired: true,
-            final_video_url: null,
-            master_video_url: null,
+            block_video_urls: [],
+            final_video_url: /\/scene_\d+_[^/]+\.mp4(?:\?|$)/.test(room.final_video_url || "")
+              ? null
+              : room.final_video_url,
+            last_scene_rendered_at: null,
           })
           .eq("id", room.id);
-      }
-    }
+        if (roomError) throw roomError;
 
-    // RULE 2: Delete scenes 1, 2, 3 after 7 days post-final-stitch
-    const { data: postStitchRooms } = await supabase
-      .from("story_rooms")
-      .select("id, title, final_stitch_at, block_video_urls")
-      .eq("status", "completed")
-      .lt("final_stitch_at", sevenDaysAgoIso);
-
-    if (postStitchRooms && postStitchRooms.length > 0) {
-      for (const room of postStitchRooms) {
-        const roomPrefix = `rooms/${room.id}`;
-        await deleteSceneClips({ prefix: `${roomPrefix}/movies`, supabase });
-
-        await supabase
-          .from("story_rooms")
-          .update({ block_video_urls: [] })
-          .eq("id", room.id);
-
-        await supabase
+        const { error: turnsError } = await supabase
           .from("story_turns")
           .update({
             clip_video_url: null,
@@ -104,48 +83,9 @@ Deno.serve(async (req: Request) => {
             shot_2_video_url: null,
           })
           .eq("room_id", room.id);
+        if (turnsError) throw turnsError;
 
-        deletedPaths.push(`${roomPrefix} (7-day post-stitch scenes)`);
-      }
-    }
-
-    // RULE 3: Delete scenes 1, 2, 3 after 3 days if next user doesn't render next scene
-    const { data: abandonedRooms } = await supabase
-      .from("story_rooms")
-      .select("id, title, status, last_scene_rendered_at, created_at")
-      .in("status", ["in_progress", "generating_media", "lobby"]);
-
-    if (abandonedRooms && abandonedRooms.length > 0) {
-      for (const room of abandonedRooms) {
-        const lastActivity = room.last_scene_rendered_at || room.created_at;
-        if (room.last_scene_rendered_at && lastActivity && new Date(lastActivity) < new Date(threeDaysAgoIso)) {
-          const roomPrefix = `rooms/${room.id}`;
-          await deleteSceneClips({ prefix: `${roomPrefix}/movies`, supabase });
-
-          if (room.status === "lobby") {
-            deletedPaths.push(`${roomPrefix} (previously abandoned scenes)`);
-            continue;
-          }
-
-          await supabase
-            .from("story_rooms")
-            .update({
-              block_video_urls: [],
-              status: "lobby",
-            })
-            .eq("id", room.id);
-
-          await supabase
-            .from("story_turns")
-            .update({
-              clip_video_url: null,
-              shot_1_video_url: null,
-              shot_2_video_url: null,
-            })
-            .eq("room_id", room.id);
-
-          deletedPaths.push(`${roomPrefix} (3-day abandoned scenes)`);
-        }
+        deletedPaths.push(`${roomPrefix} (7-day ${room.project_type} clips, ${count} files)`);
       }
     }
 

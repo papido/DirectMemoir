@@ -87,11 +87,17 @@ cron command. The job is created by
 `20260924141424_reschedule_r2_cleanup_to_malaysia_3am.sql`.
 
 The old database cron only deletes Supabase Storage metadata; it cannot remove
-R2 objects. The Edge cleanup removes generated `scene_*.mp4` objects after
-seven days for completed films or three days after an abandoned scene render.
-It preserves `master_film_*.mp4` files for permanent Micro-Scene films. Friends
-Highlights folders expire according to each room's `video_expires_at` value.
-The function also attempts to remove expired files from legacy Supabase Storage.
+R2 objects. The Edge cleanup removes source scene clips for both Friends
+Highlights and Micro-Scene seven days after their latest generation, whether
+or not they were stitched. Stitched final cuts in both modes have no scheduled
+expiration. The function also attempts to remove expired files from legacy
+Supabase Storage.
+
+For the unified Friends Highlights policy, apply
+`20260925120000_unify_short_movie_video_retention.sql` and deploy the updated
+`orchestrate-media`, `stitch-film`, and `cleanup-expired-videos` functions before
+releasing the updated app. The database cron retains its cleanup timestamp
+until the R2-aware Edge cleanup succeeds, so failed R2 cleanup can retry.
 
 Check **Supabase Dashboard → Integrations → Cron** for the job and its run
 history, or query `cron.job` and `cron.job_run_details` in the SQL editor. A
@@ -100,3 +106,28 @@ successful Cron run submits an HTTP request; inspect the corresponding
 itself returned HTTP 200. A manual invocation through the same Vault-backed
 request path returned HTTP 200 on 24 September 2026 and reported zero eligible
 rooms.
+
+## Remove test videos before public launch
+
+Keep test videos available during the final test. After testing is finished,
+stop new renders and wait for any running render or stitch to finish. Then use
+`scripts/purge_prelaunch_videos.py` to remove **all generated MP4s under
+`rooms/`** from both R2 and legacy Supabase Storage. It also clears room and
+scene video URLs in the database and returns affected rooms to the lobby.
+Reference photos, audio, accounts, credits, and room membership remain.
+
+Install the script dependencies with `python3 -m pip install boto3 supabase`.
+Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` in the shell
+running the script. Keep these values out of the repo and app build.
+
+First run `python3 scripts/purge_prelaunch_videos.py` to see the counts without
+changing anything. When the final test is complete, run
+`python3 scripts/purge_prelaunch_videos.py --execute --confirm-project-ref xglkynabkhbusmgsnnga --confirm-r2-bucket YOUR_R2_BUCKET_NAME`.
+Run the dry run again afterward; all four counts should be zero. If a render
+finishes after the purge, run it again before launch.
+
+The purge does not remove the bundled sample video under `defaults/`, videos
+already saved to testers' camera rolls, or copies held by an external rendering
+provider. Development devices can also retain old movie URLs in local app
+storage; clear the development app's data or reinstall it after the purge.

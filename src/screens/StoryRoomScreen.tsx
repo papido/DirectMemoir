@@ -70,6 +70,7 @@ import { StoryRoom, StoryTurn, ProjectType } from "../types";
 import { THEME } from "../constants/theme";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
+import { movieSceneCount } from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Rotating cinematic themes for 1-person solo showcase in Friends Highlights
@@ -165,7 +166,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const currentUser = useAuthStore((s) => s.user);
   const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } =
     useRoomStore();
-  const members = useRoomStore((s) => s.members);
   const [sceneText, setSceneText] = useState("");
   const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
     room.project_type || "micro_scene",
@@ -176,10 +176,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const isFriendsHighlights =
     (room.project_type || currentProjectType) === "friends_highlights";
-  const initialTargetIndex =
+  const maxTurns = movieSceneCount(room.project_type || currentProjectType, room.scene_count);
+  const initialTargetIndex = Math.min(
+    maxTurns,
     room.target_scene_index && room.target_scene_index >= 1
       ? room.target_scene_index
-      : Math.max(1, turns.length + 1);
+      : Math.max(1, turns.length + 1),
+  );
   const [activeSceneIndex, setActiveSceneIndex] =
     useState<number>(initialTargetIndex);
 
@@ -233,7 +236,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       let loadedFromStorage = false;
       const targetSceneIdx =
         room.target_scene_index && room.target_scene_index >= 1
-          ? room.target_scene_index
+          ? Math.min(maxTurns, room.target_scene_index)
           : initialTargetIndex;
       const currentStoreTurns = useRoomStore.getState().turns;
       const existingTurn = currentStoreTurns.find(
@@ -476,13 +479,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
-  const maxTurns = isFriendsHighlights
-    ? Math.max(1, members.length, activeSceneIndex, turns.length)
-    : 3;
-
   React.useEffect(() => {
     if (room.target_scene_index && room.target_scene_index >= 1) {
-      setActiveSceneIndex(room.target_scene_index);
+      setActiveSceneIndex(Math.min(maxTurns, room.target_scene_index));
       const isTurnRetake =
         (room as any).is_retake ??
         turns.some(
@@ -1482,7 +1481,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           </Text>
           <Text style={styles.headerSub}>
             {currentProjectType === "friends_highlights"
-              ? `Scene ${currentTurnIndex} • Friends Highlights`
+              ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
               : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 24s Micro-Scene`}
           </Text>
         </View>
@@ -1965,11 +1964,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               <>
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
                 <Text style={styles.submitBtnText}>
-                  {isFriendsHighlights
-                    ? `Render Scene ${currentTurnIndex} (1 Credit)`
-                    : currentTurnIndex >= maxTurns
-                      ? "Render & Stitch 24s Film (1 Credit)"
-                      : `Render Scene ${currentTurnIndex} (1 Credit)`}
+                  {`Render Scene ${currentTurnIndex} (1 Credit)`}
                 </Text>
               </>
             )}

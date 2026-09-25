@@ -119,6 +119,75 @@ export async function invokeOrchestrateMedia(
   }
 }
 
+/** Delete one short movie's stored videos through the membership-checked Edge Function. */
+export async function deleteShortMovieVideos(
+  roomId: string,
+  movieId: string,
+) {
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+  if (sessionError || !session) {
+    throw new Error("Your session expired. Sign in again to delete this movie.");
+  }
+
+  const { data, error } = await supabase.functions.invoke("delete-short-movie", {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    body: { roomId, movieId },
+  });
+  if (error) {
+    let responseMessage: string | undefined;
+    const context = (error as any).context;
+    if (context && typeof context.json === "function") {
+      try {
+        const responseBody = await context.json();
+        responseMessage = responseBody?.error || responseBody?.message;
+      } catch {
+        // The gateway can return plain text or an empty response.
+      }
+    }
+    throw new Error(responseMessage || error.message || "Could not delete this movie's video files.");
+  }
+  if (data?.success !== true) {
+    throw new Error(data?.error || "Could not delete this movie's video files.");
+  }
+  return data;
+}
+
+/** Delete a crew room, its short movies, and all room media on the server. */
+export async function deleteCrewRoomWithMedia(roomId: string) {
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+  if (sessionError || !session) {
+    throw new Error("Your session expired. Sign in again to delete this crew room.");
+  }
+
+  const { data, error } = await supabase.functions.invoke("delete-crew-room", {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    body: { roomId },
+  });
+  if (error) {
+    let responseMessage: string | undefined;
+    const context = (error as any).context;
+    if (context && typeof context.json === "function") {
+      try {
+        const responseBody = await context.json();
+        responseMessage = responseBody?.error || responseBody?.message;
+      } catch {
+        // The gateway can return plain text or an empty response.
+      }
+    }
+    throw new Error(responseMessage || error.message || "Could not delete this crew room.");
+  }
+  if (data?.success !== true) {
+    throw new Error(data?.error || "Could not delete this crew room.");
+  }
+  return data;
+}
+
 /** Upload local voice audio to R2 before transcription or scene generation. */
 export async function uploadVoiceAudio(
   roomId: string,

@@ -14,20 +14,15 @@ import {
   FileText,
   Download,
   CheckCircle2,
-  ShieldCheck,
-  Cloud,
 } from "lucide-react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
-import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
-import { usePaywallStore } from "../stores/paywallStore";
-import { useAuthStore } from "../stores/authStore";
+import { requestStitchedVideo, saveVideoToDevice } from "../services/sharing";
 import { ActivityIndicator, Alert } from "react-native";
 
 interface ScenePreviewModalProps {
   videoUrl: string;
-  watermarkedUrl?: string | null;
   shot1VideoUrl?: string | null;
   shot2VideoUrl?: string | null;
   audioUrl?: string | null;
@@ -37,12 +32,12 @@ interface ScenePreviewModalProps {
   canSave?: boolean;
   roomId?: string;
   movieId?: string;
+  clipUrls?: string[];
   onClose: () => void;
 }
 
 export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   videoUrl,
-  watermarkedUrl,
   shot1VideoUrl,
   shot2VideoUrl,
   audioUrl,
@@ -52,6 +47,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   canSave = false,
   roomId,
   movieId,
+  clipUrls,
   onClose,
 }) => {
   const [isSaving, setIsSaving] = useState(false);
@@ -135,10 +131,11 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 
   const hasPrompt = Boolean(prompt && prompt.trim());
 
-  const handleDownloadVideo = () => {
+  const handleDownloadVideo = async () => {
     const targetUrl = activeVideoUrl;
     if (
       !targetUrl ||
+      targetUrl === "master_stitched_playlist" ||
       (!targetUrl.startsWith("http://") &&
         !targetUrl.startsWith("https://"))
     ) {
@@ -149,27 +146,59 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       return;
     }
 
-    const resolvedWatermarkedUrl =
-      watermarkedUrl ||
-      (watermarked ? targetUrl : null) ||
-      (targetUrl.includes("_watermarked") ? targetUrl : null);
+    setIsSaving(true);
+    try {
+      let saveUrl = targetUrl;
+      const needsCleanMaster =
+        canSave &&
+        (watermarked ||
+          targetUrl.includes("_watermarked") ||
+          targetUrl === "master_stitched_playlist");
 
-    promptAndSaveVideo({
-      videoUrl: targetUrl,
-      watermarkedUrl: resolvedWatermarkedUrl,
-      title: title || "DirectMemoir_MasterCut",
-      roomId,
-      movieId,
-      clipUrls: [targetUrl],
-      audioUrl,
-      isWatermarked: watermarked,
-      onStartSaving: () => setIsSaving(true),
-      onFinishSaving: () => setIsSaving(false),
-      onSuccess: () => {
-        setSavedSuccess(true);
-        setTimeout(() => setSavedSuccess(false), 3000);
-      },
-    });
+      if (needsCleanMaster) {
+        const sourceClips = (clipUrls || []).filter(Boolean);
+        if (sourceClips.length === 0) {
+          Alert.alert(
+            "Clean Video Unavailable",
+            "The clean master video could not be prepared because its scene clips are unavailable.",
+          );
+          return;
+        }
+
+        const cleanMasterUrl = await requestStitchedVideo({
+          clipUrls: sourceClips,
+          audioUrl,
+          roomId,
+          movieId,
+          isWatermarked: false,
+        });
+        if (!cleanMasterUrl) {
+          Alert.alert(
+            "Save Failed",
+            "Could not prepare a clean copy of this master video. Please try again.",
+          );
+          return;
+        }
+        saveUrl = cleanMasterUrl;
+      }
+
+      const result = await saveVideoToDevice(
+        saveUrl,
+        title || "DirectMemoir_Video",
+      );
+      if (!result.success) {
+        Alert.alert("Save Failed", result.error || "Could not save the video.");
+        return;
+      }
+
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+      Alert.alert("Video Saved", "Saved to your photo library without the app watermark.");
+    } catch (err: any) {
+      Alert.alert("Save Failed", err?.message || "Could not save the video.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -218,40 +247,35 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                     {canSave ? "MASTER CUT" : "10-SECOND SCENE CUT"}
                   </Text>
                 </View>
-                <Text style={previewStyles.brandCredit}>By DirectMemoir</Text>
+                <TouchableOpacity
+                  onPress={handleDownloadVideo}
+                  style={[
+                    previewStyles.downloadBtn,
+                    savedSuccess && previewStyles.downloadBtnSuccess,
+                  ]}
+                  activeOpacity={0.8}
+                  disabled={isSaving}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  {isSaving ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : savedSuccess ? (
+                    <CheckCircle2 size={15} color="#10B981" />
+                  ) : (
+                    <Download size={15} color="#FFF" />
+                  )}
+                  <Text
+                    style={[
+                      previewStyles.downloadBtnText,
+                      savedSuccess && { color: "#10B981" },
+                    ]}
+                  >
+                    {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               <View style={previewStyles.headerRightActions}>
-                {/* Download Button (Only visible on Master Cut, removed from Scene 1, 2, 3) */}
-                {canSave && (
-                  <TouchableOpacity
-                    onPress={handleDownloadVideo}
-                    style={[
-                      previewStyles.downloadBtn,
-                      savedSuccess && previewStyles.downloadBtnSuccess,
-                    ]}
-                    activeOpacity={0.8}
-                    disabled={isSaving}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    {isSaving ? (
-                      <ActivityIndicator size="small" color="#FFF" />
-                    ) : savedSuccess ? (
-                      <CheckCircle2 size={15} color="#10B981" />
-                    ) : (
-                      <Download size={15} color="#FFF" />
-                    )}
-                    <Text
-                      style={[
-                        previewStyles.downloadBtnText,
-                        savedSuccess && { color: "#10B981" },
-                      ]}
-                    >
-                      {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
                 <TouchableOpacity
                   onPress={handleClose}
                   style={previewStyles.closeBtn}
@@ -273,36 +297,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 nativeControls={true}
               />
             </View>
-
-            {/* Watermark Option Info Banner (Only when saving is available on Master Cut) */}
-            {canSave && (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: "rgba(255, 255, 255, 0.04)",
-                  borderRadius: 10,
-                  paddingVertical: 8,
-                  paddingHorizontal: 12,
-                  marginTop: 10,
-                  borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.08)",
-                  gap: 6,
-                }}
-              >
-                <ShieldCheck size={14} color="#10B981" />
-                <Text style={{ fontSize: 11, color: "#CBD5E1" }}>
-                  Save:{" "}
-                  <Text style={{ color: "#FFF", fontWeight: "600" }}>Free</Text>{" "}
-                  (Watermarked) or{" "}
-                  <Text style={{ color: "#F59E0B", fontWeight: "600" }}>
-                    1 Credit
-                  </Text>{" "}
-                  (Clean)
-                </Text>
-              </View>
-            )}
 
             {/* Prompt / Screenplay Section Below Video */}
             {hasPrompt && (
@@ -372,11 +366,6 @@ const previewStyles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 0.5,
-  },
-  brandCredit: {
-    color: THEME.colors.textMuted,
-    fontSize: 10,
-    fontWeight: "600",
   },
   headerRightActions: {
     flexDirection: "row",

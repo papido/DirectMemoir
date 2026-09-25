@@ -37,8 +37,9 @@ export interface StoryRoom {
   character_b_desc?: string | null;
   duration_mode?: DurationMode;
   project_type?: ProjectType;
+  scene_count?: number; // Friends Highlights crew size when this movie was created
   block_video_urls?: string[]; // Array of 30s milestone video URLs
-  current_block_index?: number; // 1 to 3
+  current_block_index?: number; // 1 to 6 for Friends Highlights, 1 to 3 for Micro-Scene
   last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
@@ -61,6 +62,7 @@ export interface ShortMovieItem {
   id: string;
   title: string;
   project_type: ProjectType;
+  scene_count?: number; // Frozen scene count for this short movie
   duration_mode: DurationMode;
   genre?: string;
   created_at: string;
@@ -82,8 +84,10 @@ export interface ShortMovieItem {
   active_claim_username?: string | null;
   active_claim_expires_at?: string | null;
   final_stitch_at?: string | null;
+  final_stitch_skipped?: boolean;
   last_scene_rendered_at?: string | null;
   video_expires_at?: string | null;
+  empty_since_at?: string | null;
 }
 
 export interface StoryTurn {
@@ -112,6 +116,7 @@ export interface StoryTurn {
   shot_2_sound?: string | null;
   shot_2_audio_url?: string | null;
   shot_2_video_url?: string | null;
+  generated_at?: string | null;
   created_at: string;
   author_profile?: UserProfile;
 }

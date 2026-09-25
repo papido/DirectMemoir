@@ -84,28 +84,14 @@ Deno.serve(async (req: Request) => {
       throw new Error("The video stitch failed. Please try again.");
     }
 
-    // 3. Fetch room metadata to determine lifecycle policy
-    const { data: roomInfo } = await supabase
-      .from("story_rooms")
-      .select("project_type, audio_track_id")
-      .eq("id", roomId)
-      .maybeSingle();
-
-    const isFriendsHighlights = roomInfo?.project_type === "friends_highlights";
-    // Lifecycle policy:
-    // - Micro-scene master cuts: permanent (expiresAt = null, never deleted after 30 days)
-    // - Friends Highlights: deleted after 14 days
-    const expiresAt = isFriendsHighlights
-      ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
-      : null;
-
+    // Stitched master cuts have no scheduled expiration in either mode.
     const { error: updateError } = await supabase
       .from("story_rooms")
       .update({
         final_video_url: finalMasterMp4Url,
         master_video_url: finalMasterMp4Url,
         final_song_url: masterAudioUrl || null,
-        video_expires_at: expiresAt,
+        video_expires_at: null,
         video_expired: false,
         status: "completed",
         final_stitch_at: new Date().toISOString(),

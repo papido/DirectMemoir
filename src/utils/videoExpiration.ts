@@ -1,5 +1,3 @@
-import type { ProjectType } from "../types";
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function remainingLabel(expiresAt: number, now: number): string {
@@ -17,51 +15,21 @@ function validTime(value?: string | null): number | null {
 }
 
 export function sceneStorageLabel({
-  finalStitchAt,
-  isStitched,
   lastSceneRenderedAt,
   createdAt,
   now = Date.now(),
 }: {
-  finalStitchAt?: string | null;
-  isStitched?: boolean;
   lastSceneRenderedAt?: string | null;
   createdAt?: string | null;
   now?: number;
 }): string {
-  const stitchedAt = validTime(finalStitchAt);
-  if (stitchedAt !== null) {
-    return `${remainingLabel(stitchedAt + 7 * DAY_MS, now)} · 7 days after stitch`;
+  const generatedAt = validTime(lastSceneRenderedAt) ?? validTime(createdAt);
+  if (generatedAt !== null) {
+    return `${remainingLabel(generatedAt + 7 * DAY_MS, now)} · 7 days after generation`;
   }
-  if (isStitched) return "Stored for 7 days after stitching";
-
-  const lastActivity = validTime(lastSceneRenderedAt) ?? validTime(createdAt);
-  if (lastActivity !== null) {
-    return `${remainingLabel(lastActivity + 3 * DAY_MS, now)} if not stitched`;
-  }
-  return "3 days after last scene if not stitched";
+  return "Stored for 7 days after generation";
 }
 
-export function masterStorageLabel({
-  projectType,
-  videoExpiresAt,
-  finalStitchAt,
-  videoExpired,
-  now = Date.now(),
-}: {
-  projectType?: ProjectType;
-  videoExpiresAt?: string | null;
-  finalStitchAt?: string | null;
-  videoExpired?: boolean;
-  now?: number;
-}): string {
-  if (projectType !== "friends_highlights") return "No scheduled expiration";
-  if (videoExpired) return "Storage time ended";
-
-  const expiresAt = validTime(videoExpiresAt);
-  if (expiresAt !== null) return remainingLabel(expiresAt, now);
-
-  const stitchedAt = validTime(finalStitchAt);
-  if (stitchedAt !== null) return remainingLabel(stitchedAt + 14 * DAY_MS, now);
-  return "Stored for 14 days after stitching";
+export function masterStorageLabel(): string {
+  return "No scheduled expiration";
 }

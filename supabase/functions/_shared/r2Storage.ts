@@ -29,6 +29,20 @@ export interface StorageDeletePrefixParams {
   bucketName?: string;
 }
 
+export interface DeleteShortMovieMediaParams {
+  roomId: string;
+  movieId: string;
+  legacyKeys?: string[];
+  supabase: any;
+  bucketName?: string;
+}
+
+export interface DeleteCrewRoomMediaParams {
+  roomId: string;
+  supabase: any;
+  bucketName?: string;
+}
+
 let cachedS3Client: S3Client | null = null;
 
 export function isR2Configured(): boolean {
@@ -269,4 +283,173 @@ export async function deleteSceneClips(params: StorageDeletePrefixParams): Promi
     }
   }
   return deletedCount;
+}
+
+/** Delete one movie's files only; legacy exact keys are restricted to its room root. */
+export async function deleteShortMovieMedia(
+  params: DeleteShortMovieMediaParams,
+): Promise<{ r2Deleted: number; supabaseDeleted: number }> {
+  const { roomId, movieId, legacyKeys = [], supabase, bucketName } = params;
+  if (!/^[0-9a-f-]{36}$/i.test(roomId) || !/^[a-zA-Z0-9_-]{1,80}$/.test(movieId)) {
+    throw new Error("Invalid room or movie id for media deletion.");
+  }
+
+  const prefix = `rooms/${roomId}/movies/${movieId}/`;
+  const permittedLegacyKeys = legacyKeys.filter((key) => {
+    if (!key.startsWith(`rooms/${roomId}/`) || key.includes("/movies/")) return false;
+    const filename = key.slice(`rooms/${roomId}/`.length);
+    return !filename.includes("/") &&
+      /^(?:scene_\d+_[^/]+|master_film[^/]*|watermarked_\d+)\.mp4$/i.test(filename);
+  });
+
+  const r2 = getR2Client();
+  if (!r2) throw new Error("R2 credentials are required to delete movie videos.");
+  const r2Keys = new Set<string>(permittedLegacyKeys);
+
+  let continuationToken: string | undefined;
+  do {
+    const page = await r2.send(new ListObjectsV2Command({
+      Bucket: getR2BucketName(bucketName),
+      Prefix: prefix,
+      ContinuationToken: continuationToken,
+    }));
+    for (const item of page.Contents || []) {
+      if (item.Key) r2Keys.add(item.Key);
+    }
+    continuationToken = page.NextContinuationToken;
+  } while (continuationToken);
+
+  const allR2Keys = Array.from(r2Keys);
+  let r2Deleted = 0;
+  for (let offset = 0; offset < allR2Keys.length; offset += 1000) {
+    const result = await r2.send(new DeleteObjectsCommand({
+      Bucket: getR2BucketName(bucketName),
+      Delete: { Objects: allR2Keys.slice(offset, offset + 1000).map((Key) => ({ Key })) },
+    }));
+    if (result.Errors?.length) {
+      throw new Error(`R2 could not delete ${result.Errors.length} movie objects.`);
+    }
+    r2Deleted += allR2Keys.slice(offset, offset + 1000).length;
+  }
+
+  const storage = supabase.storage.from("story-media");
+  const legacyPaths = new Set<string>(permittedLegacyKeys);
+  const listFolder = async (folderPath: string): Promise<void> => {
+    let offset = 0;
+    while (true) {
+      const { data, error } = await storage.list(folderPath, {
+        limit: 1000,
+        offset,
+      });
+      if (error) throw error;
+      const files = data || [];
+      for (const item of files) {
+        if (!item.name || item.name === ".emptyFolderPlaceholder") continue;
+        const itemPath = `${folderPath}/${item.name}`;
+        if (item.id == null && item.metadata == null) {
+          await listFolder(itemPath);
+        } else {
+          legacyPaths.add(itemPath);
+        }
+      }
+      if (files.length < 1000) break;
+      offset += files.length;
+    }
+  };
+  await listFolder(prefix.replace(/\/$/, ""));
+
+  const allLegacyPaths = Array.from(legacyPaths);
+  let supabaseDeleted = 0;
+  for (let offset = 0; offset < allLegacyPaths.length; offset += 100) {
+    const batch = allLegacyPaths.slice(offset, offset + 100);
+    const { error } = await storage.remove(batch);
+    if (error) throw error;
+    supabaseDeleted += batch.length;
+  }
+
+  return { r2Deleted, supabaseDeleted };
+}
+
+/** Remove every media object owned by one crew room, including all movie folders. */
+export async function deleteCrewRoomMedia(
+  params: DeleteCrewRoomMediaParams,
+): Promise<{ r2Deleted: number; supabaseDeleted: number }> {
+  const { roomId, supabase, bucketName } = params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roomId)) {
+    throw new Error("Invalid room id for media deletion.");
+  }
+
+  const prefixes = [
+    `rooms/${roomId}/`,
+    `reference-images/${roomId}/`,
+    `frames/${roomId}/`,
+    `voice-audio/${roomId}/`,
+  ];
+  const r2 = getR2Client();
+  if (!r2) throw new Error("R2 credentials are required to delete crew room media.");
+  const bucket = getR2BucketName(bucketName);
+  const r2Keys: string[] = [];
+  for (const prefix of prefixes) {
+    let continuationToken: string | undefined;
+    do {
+      const page = await r2.send(new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }));
+      for (const item of page.Contents || []) {
+        if (item.Key) r2Keys.push(item.Key);
+      }
+      continuationToken = page.NextContinuationToken;
+    } while (continuationToken);
+  }
+
+  let r2Deleted = 0;
+  for (let offset = 0; offset < r2Keys.length; offset += 1000) {
+    const batch = r2Keys.slice(offset, offset + 1000);
+    const result = await r2.send(new DeleteObjectsCommand({
+      Bucket: bucket,
+      Delete: { Objects: batch.map((Key) => ({ Key })) },
+    }));
+    if (result.Errors?.length) {
+      throw new Error(`R2 could not delete ${result.Errors.length} crew room objects.`);
+    }
+    r2Deleted += batch.length;
+  }
+
+  // Supabase Storage has no recursive delete; enumerate all legacy folders first.
+  const storage = supabase.storage.from("story-media");
+  const legacyPaths: string[] = [];
+  const listFolder = async (folderPath: string): Promise<void> => {
+    let offset = 0;
+    while (true) {
+      const { data, error } = await storage.list(folderPath, { limit: 1000, offset });
+      if (error) throw error;
+      const files = data || [];
+      for (const item of files) {
+        if (!item.name || item.name === ".emptyFolderPlaceholder") continue;
+        const itemPath = `${folderPath}/${item.name}`;
+        if (item.id == null && item.metadata == null) {
+          await listFolder(itemPath);
+        } else {
+          legacyPaths.push(itemPath);
+        }
+      }
+      if (files.length < 1000) break;
+      offset += files.length;
+    }
+  };
+  for (const prefix of prefixes) {
+    await listFolder(prefix.replace(/\/$/, ""));
+  }
+
+  let supabaseDeleted = 0;
+  for (let offset = 0; offset < legacyPaths.length; offset += 100) {
+    const batch = legacyPaths.slice(offset, offset + 100);
+    const { error } = await storage.remove(batch);
+    if (error) throw error;
+    supabaseDeleted += batch.length;
+  }
+
+  return { r2Deleted, supabaseDeleted };
 }

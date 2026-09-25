@@ -309,53 +309,25 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
 
           {/* Cloud Storage Lifecycle Banner */}
           {(() => {
-            const isFriendsHighlights =
-              room.project_type === "friends_highlights";
-            const storageLabel = masterStorageLabel({
-              projectType: room.project_type,
-              videoExpiresAt: room.video_expires_at,
-              finalStitchAt: room.final_stitch_at,
-              videoExpired: room.video_expired,
-            });
+            if (!videoSource) return null;
+            const storageLabel = masterStorageLabel();
 
             return (
               <View
                 style={[
                   styles.storageNoticeCard,
-                  isFriendsHighlights
-                    ? {
-                        borderColor: "rgba(245, 158, 11, 0.3)",
-                        backgroundColor: "rgba(245, 158, 11, 0.08)",
-                      }
-                    : {
-                        borderColor: "rgba(16, 185, 129, 0.3)",
-                        backgroundColor: "rgba(16, 185, 129, 0.08)",
-                      },
+                  {
+                    borderColor: "rgba(16, 185, 129, 0.3)",
+                    backgroundColor: "rgba(16, 185, 129, 0.08)",
+                  },
                 ]}
               >
-                <Cloud
-                  size={16}
-                  color={isFriendsHighlights ? "#F59E0B" : "#10B981"}
-                />
+                <Cloud size={16} color="#10B981" />
                 <Text style={styles.storageNoticeText}>
-                  {isFriendsHighlights ? (
-                    <>
-                      <Text style={{ fontWeight: "700", color: "#F59E0B" }}>
-                        Cloud Storage • {storageLabel}: {" "}
-                      </Text>
-                      {storageLabel === "Storage time ended"
-                        ? "This film's 14-day storage period has ended."
-                        : "Friends Highlights films are stored for 14 days after stitching. Save a copy to your camera roll before the deadline."}
-                    </>
-                  ) : (
-                    <>
-                      <Text style={{ fontWeight: "700", color: "#10B981" }}>
-                        Master Cut • {storageLabel}: {" "}
-                      </Text>
-                      You can save this film to your camera roll whenever you
-                      like.
-                    </>
-                  )}
+                  <Text style={{ fontWeight: "700", color: "#10B981" }}>
+                    Master Cut • {storageLabel}: {" "}
+                  </Text>
+                  You can save this film to your camera roll whenever you like.
                 </Text>
               </View>
             );

@@ -320,7 +320,11 @@ async function generateMedia(req: Request): Promise<Response> {
     }
 
     const isFriendsHighlights = room.project_type === "friends_highlights";
-    const totalScenes = 3;
+    const snapshotSceneCount = room.scene_count;
+    const totalScenes = isFriendsHighlights && Number.isInteger(snapshotSceneCount) &&
+        snapshotSceneCount >= 1 && snapshotSceneCount <= 6
+      ? snapshotSceneCount
+      : 3;
 
     // 2. Fetch Turns (strictly prioritize client payload turns for the active movie being directed)
     let allTurns: TurnData[] = [];
@@ -365,24 +369,14 @@ async function generateMedia(req: Request): Promise<Response> {
         `🎬 [orchestrate-media] Final Stitch Request for room ${roomId}...`,
       );
 
-      // Collect all video clips in sequential scene order (Scene 1, Scene 2, Scene 3)
-      const sortedTurns = [...allTurns].sort(
-        (a, b) => (a.turn_index || 0) - (b.turn_index || 0),
-      );
-      let allClipUrls: string[] = sortedTurns
-        .map((t) => t.clip_video_url)
-        .filter(Boolean) as string[];
-
-      // Also check room.block_video_urls if turns had missing entries
+      // Collect this movie's scenes in order. Older movies default to three.
       const roomBlocks = Array.isArray(room.block_video_urls)
         ? room.block_video_urls
         : [];
-      for (let bi = 0; bi < totalScenes; bi++) {
-        if (!allClipUrls[bi] && roomBlocks[bi]) {
-          allClipUrls[bi] = roomBlocks[bi];
-        }
-      }
-      allClipUrls = allClipUrls.filter(Boolean);
+      const allClipUrls: string[] = Array.from({ length: totalScenes }, (_, bi) =>
+        allTurns.find((turn) => turn.turn_index === bi + 1)?.clip_video_url ||
+        roomBlocks[bi] || "",
+      ).filter(Boolean);
 
       let finalSongUrl =
         room.final_song_url ||
@@ -401,7 +395,7 @@ async function generateMedia(req: Request): Promise<Response> {
       // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
       if (allClipUrls.length < totalScenes) {
         return new Response(
-          JSON.stringify({ error: "All three scene clips are required before stitching." }),
+          JSON.stringify({ error: `All ${totalScenes} scene clips are required before stitching.` }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
@@ -470,12 +464,7 @@ async function generateMedia(req: Request): Promise<Response> {
         );
       }
 
-      // Lifecycle policy:
-      // - Micro-scene master cut: permanent (expiresAt = null, never deleted)
-      // - Friends Highlights: deleted after 14 days
-      const expiresAt = isFriendsHighlights
-        ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
-        : null;
+      // Stitched master cuts have no scheduled expiration in either mode.
       const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
@@ -489,7 +478,7 @@ async function generateMedia(req: Request): Promise<Response> {
                 ? masterVideoUrl
                 : room.master_watermarked_url || null,
               is_watermarked: isWatermarked,
-              video_expires_at: expiresAt,
+              video_expires_at: null,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
               active_claim_scene_index: null,
@@ -528,6 +517,12 @@ async function generateMedia(req: Request): Promise<Response> {
     let targetTurnNumber = turnIndex || (allTurns ? allTurns.length : 1);
 
     targetTurnNumber = turnIndex || allTurns.length;
+    if (targetTurnNumber < 1 || targetTurnNumber > totalScenes) {
+      return new Response(
+        JSON.stringify({ error: `Only Scenes 1 through ${totalScenes} can be rendered in this short movie.` }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
     startTurnIdx = targetTurnNumber - 1;
     const targetTurn =
       allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) ||
@@ -1161,6 +1156,8 @@ async function generateMedia(req: Request): Promise<Response> {
       clipVideoUrls[0] ||
       "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
     let storedVideoUrl = newlyRenderedUrl;
+    const generatedAt = new Date().toISOString();
+    const videoExpiresAt = null;
 
     // Store generated clips in R2 before publishing their URL.
     const isRealAiVideo = !forceMock && Boolean(clipVideoUrls[0]);
@@ -1186,7 +1183,10 @@ async function generateMedia(req: Request): Promise<Response> {
     if (isUuid) {
       const currentTurnId = currentBlockTurns[0]?.id;
       let turnUpdate = supabase.from("story_turns")
-        .update({ clip_video_url: storedVideoUrl })
+        .update({
+          clip_video_url: storedVideoUrl,
+          generated_at: generatedAt,
+        })
         .eq("room_id", roomId);
       turnUpdate = currentTurnId && !currentTurnId.startsWith("turn_")
         ? turnUpdate.eq("id", currentTurnId)
@@ -1206,7 +1206,7 @@ async function generateMedia(req: Request): Promise<Response> {
       ? [...bodyRoom.block_video_urls]
       : [];
     const existingBlockUrls: string[] = [];
-    const maxLen = Math.max(rawRoomBlocks.length, rawBodyBlocks.length, 3);
+    const maxLen = Math.max(rawRoomBlocks.length, rawBodyBlocks.length, totalScenes);
 
     for (let bIdx = 0; bIdx < maxLen; bIdx++) {
       const bFromRoom = rawRoomBlocks[bIdx];
@@ -1355,12 +1355,7 @@ async function generateMedia(req: Request): Promise<Response> {
         );
       }
 
-      // Lifecycle policy:
-      // - Micro-scene master cut: permanent (never expires, expiresAt = null)
-      // - Friends Highlights: deleted after 14 days
-      const expiresAt = isFriendsHighlights
-        ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
-        : null;
+      // Stitched master cuts have no scheduled expiration in either mode.
 
       const isPrimaryRoomMovie = !targetMovieId || targetMovieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
@@ -1378,9 +1373,10 @@ async function generateMedia(req: Request): Promise<Response> {
               is_watermarked: isWatermarked,
               final_song_url: finalSongUrl,
               last_frame_url: finalLastFrameUrl,
-              video_expires_at: expiresAt,
+              video_expires_at: null,
               video_expired: false,
-              final_stitch_at: new Date().toISOString(),
+              final_stitch_at: generatedAt,
+              last_scene_rendered_at: generatedAt,
               active_claim_scene_index: null,
               active_claim_user_id: null,
               active_claim_username: null,
@@ -1415,16 +1411,22 @@ async function generateMedia(req: Request): Promise<Response> {
     } else {
       // Intermediate scene: keep room open for next turn, update last_scene_rendered_at, and release claim
       const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
-      if (isUuid && isPrimaryRoomMovie) {
+      if (isUuid) {
         try {
           await supabase
             .from("story_rooms")
             .update({
-              status: "in_progress",
-              block_video_urls: updatedBlockUrls,
-              last_frame_url: finalLastFrameUrl,
-              final_video_url: storedVideoUrl,
-              last_scene_rendered_at: new Date().toISOString(),
+              ...(isPrimaryRoomMovie
+                ? {
+                    status: "in_progress",
+                    block_video_urls: updatedBlockUrls,
+                    last_frame_url: finalLastFrameUrl,
+                    final_video_url: storedVideoUrl,
+                  }
+                : {}),
+              last_scene_rendered_at: generatedAt,
+              video_expires_at: videoExpiresAt,
+              video_expired: false,
               active_claim_scene_index: null,
               active_claim_user_id: null,
               active_claim_username: null,
@@ -1462,6 +1464,8 @@ async function generateMedia(req: Request): Promise<Response> {
         movieId: targetMovieId,
         allBlockUrls: updatedBlockUrls,
         lastFrameUrl: finalLastFrameUrl,
+        generatedAt,
+        videoExpiresAt,
         falDebug: lastFalDebug,
       }),
       {

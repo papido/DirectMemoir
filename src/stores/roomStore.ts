@@ -6,8 +6,10 @@ import {
   supabase,
   invokeOrchestrateMedia,
   uploadReferenceImage,
+  deleteCrewRoomWithMedia,
 } from "../services/supabase";
 import { extractLastFrameFromVideo } from "../services/videoFrame";
+import { movieSceneCount } from "../utils/movieScenes";
 import { useAuthStore, generateUUID } from "./authStore";
 import {
   StoryRoom,
@@ -73,7 +75,12 @@ interface RoomState {
     roomId: string,
     sceneIndex: number,
     username?: string,
-  ) => Promise<{ success: boolean; error?: string; claimed_by?: string }>;
+  ) => Promise<{
+    success: boolean;
+    error?: string;
+    claimed_by?: string;
+    expires_at?: string;
+  }>;
   releaseSceneClaim: (roomId: string) => Promise<boolean>;
 }
 
@@ -124,6 +131,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         // Query rooms created by the user or where the user is a member
         let remoteRooms: StoryRoom[] = [];
+        let remoteLoadSucceeded = false;
         const isUuidUser =
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
             user.id,
@@ -155,6 +163,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           const { data, error } = await query;
           if (data && !error) {
             remoteRooms = data;
+            remoteLoadSucceeded = true;
           } else if (error) {
             console.warn("fetchUserRooms remote query notice:", error.message);
           }
@@ -193,13 +202,28 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         }
 
-        // Merge remote rooms with any local cached rooms (giving precedence to remote updates while preserving locally created rooms)
+        if (remoteLoadSucceeded) {
+          const remoteIds = new Set(remoteRooms.map((room) => room.id));
+          await Promise.all(cachedRooms
+            .filter((room) => !room.id.startsWith("room_") && !remoteIds.has(room.id))
+            .map(async (room) => {
+              try {
+                await AsyncStorage.removeItem(`@cinerelay_short_movies_${room.id}`);
+              } catch (cacheErr) {
+                console.warn("Failed to clear deleted room's short movies cache:", cacheErr);
+              }
+            }));
+        }
+
+        // Once the server has answered, UUID rooms absent there were deleted or
+        // the user left them. Keep only local drafts that still need syncing.
         const combinedMap = new Map<string, StoryRoom>();
         // Add remote rooms first
         remoteRooms.forEach((r) => combinedMap.set(r.id, r));
         // Add local cached rooms if not already updated
         cachedRooms.forEach((r) => {
-          if (!combinedMap.has(r.id)) {
+          if (!combinedMap.has(r.id) &&
+            (!remoteLoadSucceeded || r.id.startsWith("room_"))) {
             combinedMap.set(r.id, r);
           }
         });
@@ -213,12 +237,25 @@ export const useRoomStore = create<RoomState>((set, get) => {
         if (mergedRooms.length > 0) {
           const completed = mergedRooms.filter((r) => r.status === "completed");
           const active = mergedRooms.filter((r) => r.status !== "completed");
-          set({ userRooms: active, completedFilms: completed });
+          set((state) => {
+            const activeRoomMissing = remoteLoadSucceeded &&
+              state.activeRoom && !combinedMap.has(state.activeRoom.id);
+            return {
+              userRooms: active,
+              completedFilms: completed,
+              activeRoom: activeRoomMissing ? null : state.activeRoom,
+              turns: activeRoomMissing ? [] : state.turns,
+              members: activeRoomMissing ? [] : state.members,
+            };
+          });
 
           // Persist merged rooms back to AsyncStorage
           await AsyncStorage.setItem(storageKey, JSON.stringify(mergedRooms));
-        } else if (cachedRooms.length === 0) {
-          set({ userRooms: [], completedFilms: [] });
+        } else if (remoteLoadSucceeded || cachedRooms.length === 0) {
+          set({ userRooms: [], completedFilms: [], activeRoom: null, turns: [], members: [] });
+          if (remoteLoadSucceeded) {
+            await AsyncStorage.setItem(storageKey, "[]");
+          }
         }
       } catch (err) {
         console.warn("fetchUserRooms error:", err);
@@ -1005,7 +1042,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true, error: null });
 
-        const maxTurns = 3;
+        const maxTurns = movieSceneCount(activeRoom.project_type, activeRoom.scene_count);
 
         const isPrimaryRoomMovie =
           !activeRoom.movie_id || activeRoom.movie_id === activeRoom.id;
@@ -1104,7 +1141,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const isFinalCompletion = updatedTurns.length >= maxTurns;
         const currentTurnNumber = turnIndex;
 
-        const nextStatus = isFinalCompletion
+        const nextStatus = isFinalCompletion && isPrimaryRoomMovie
           ? "generating_media"
           : "in_progress";
 
@@ -1291,11 +1328,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       const hasImages =
         activeRoom?.reference_images && activeRoom.reference_images.length > 0;
       const sceneNum = turnIndex || currentTurns.length || 1;
-      const isFriendsHighlights =
-        activeRoom?.project_type === "friends_highlights";
-      const totalScenes = isFriendsHighlights
-        ? Math.max(1, get().members.length, sceneNum)
-        : 3;
+      const totalScenes = movieSceneCount(activeRoom?.project_type, activeRoom?.scene_count);
 
       set({
         isGenerating: true,
@@ -1338,6 +1371,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const currentClipVideo = edgeData.blockVideoUrl;
         const shot1Video = edgeData?.shot1VideoUrl || currentClipVideo;
+        const generatedAt =
+          edgeData?.generatedAt || new Date().toISOString();
         const shot2Video = edgeData?.shot2VideoUrl || null;
 
         // Extract screenshot of the last second (~9.5s) of this generated scene video
@@ -1385,7 +1420,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           rawTargetBlocks.length,
           rawActiveBlocks.length,
           rawEdgeBlocks.length,
-          3,
+          totalScenes,
         );
         const existingBlocks: string[] = [];
 
@@ -1426,6 +1461,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               clip_video_url: currentClipVideo,
               shot_1_video_url: shot1Video,
               shot_2_video_url: shot2Video,
+              generated_at: generatedAt,
               last_frame_url: extractedLastFrame || t.last_frame_url || null,
             };
           }
@@ -1458,6 +1494,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               clip_video_url: currentClipVideo,
               shot_1_video_url: shot1Video,
               shot_2_video_url: shot2Video,
+              generated_at: generatedAt,
               ...(extractedLastFrame
                 ? { last_frame_url: extractedLastFrame }
                 : {}),
@@ -1472,11 +1509,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         }
 
-        const isMovieComplete =
-          isFinal ||
-          (isFriendsHighlights &&
-            updatedTurns.filter((t) => Boolean(t.clip_video_url)).length >=
-              totalScenes);
+        const isMovieComplete = isFinal && Boolean(edgeData?.masterVideoUrl);
 
         const finalizedRoom: StoryRoom = {
           ...(targetRoom || ({} as StoryRoom)),
@@ -1504,6 +1537,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
             : targetRoom?.is_watermarked,
           block_video_urls: updatedBlocks,
           current_block_index: sceneNum,
+          last_scene_rendered_at: generatedAt,
+          video_expires_at: edgeData?.videoExpiresAt ?? null,
+          video_expired: false,
           last_frame_url:
             extractedLastFrame || targetRoom?.last_frame_url || null,
         };
@@ -1612,6 +1648,8 @@ export const useRoomStore = create<RoomState>((set, get) => {
                   ? edgeData.is_watermarked
                   : true
                 : movies[idx].is_watermarked,
+              last_scene_rendered_at: generatedAt,
+              video_expires_at: edgeData?.videoExpiresAt ?? null,
               turns: fullyMergedTurns,
               last_frame_url:
                 extractedLastFrame || movies[idx].last_frame_url || null,
@@ -1719,6 +1757,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
     deleteRoom: async (roomId: string) => {
       const user = useAuthStore.getState().user;
 
+      // Keep the room visible if server-side media or database deletion fails.
+      if (!roomId.startsWith("room_")) {
+        await deleteCrewRoomWithMedia(roomId);
+      }
+
       // Unsubscribe realtime channel if listening to this room
       if (activeChannel) {
         get().unsubscribeFromRoom();
@@ -1761,24 +1804,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
         await AsyncStorage.removeItem(`@cinerelay_short_movies_${roomId}`);
       } catch (cacheErr) {
         console.warn("Failed to clear short movies cache:", cacheErr);
-      }
-
-      // Delete from Supabase via atomic delete_room_v2 RPC and direct delete fallback
-      if (user && !roomId.startsWith("room_")) {
-        try {
-          // 1. Atomic RPC call (SECURITY DEFINER)
-          await supabase.rpc("delete_room_v2", {
-            p_room_id: roomId,
-            p_user_id: user.id,
-          });
-
-          // 2. Direct table deletes as immediate fallback
-          await supabase.from("story_turns").delete().eq("room_id", roomId);
-          await supabase.from("room_members").delete().eq("room_id", roomId);
-          await supabase.from("story_rooms").delete().eq("id", roomId);
-        } catch (dbErr) {
-          console.warn("Failed to delete room from Supabase:", dbErr);
-        }
       }
 
       return true;
@@ -1868,9 +1893,46 @@ export const useRoomStore = create<RoomState>((set, get) => {
       roomId: string,
       sceneIndex: number,
       username?: string,
-    ): Promise<{ success: boolean; error?: string; claimed_by?: string }> => {
+    ): Promise<{
+      success: boolean;
+      error?: string;
+      claimed_by?: string;
+      expires_at?: string;
+    }> => {
       const user = useAuthStore.getState().user;
       if (!user) return { success: false, error: "Not authenticated" };
+
+      // Local mock rooms have no database row to claim. Production rooms must
+      // always receive an affirmative response from the atomic claim RPC.
+      if (roomId.startsWith("room_")) {
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        set((state) => ({
+          activeRoom:
+            state.activeRoom?.id === roomId
+              ? {
+                  ...state.activeRoom,
+                  active_claim_scene_index: sceneIndex,
+                  active_claim_user_id: user.id,
+                  active_claim_username:
+                    username || user.username || "Director",
+                  active_claim_expires_at: expiresAt,
+                }
+              : state.activeRoom,
+          userRooms: state.userRooms.map((room) =>
+            room.id === roomId
+              ? {
+                  ...room,
+                  active_claim_scene_index: sceneIndex,
+                  active_claim_user_id: user.id,
+                  active_claim_username:
+                    username || user.username || "Director",
+                  active_claim_expires_at: expiresAt,
+                }
+              : room,
+          ),
+        }));
+        return { success: true, expires_at: expiresAt };
+      }
 
       try {
         const { data, error } = await supabase.rpc("claim_scene", {
@@ -1882,40 +1944,42 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         if (error) {
           console.warn("claim_scene RPC error:", error);
-          // Optimistic fallback for local/mock rooms
-          const currentActive = get().activeRoom;
-          if (currentActive && currentActive.id === roomId) {
-            set({
-              activeRoom: {
-                ...currentActive,
-                active_claim_scene_index: sceneIndex,
-                active_claim_user_id: user.id,
-                active_claim_username: username || user.username || "Director",
-                active_claim_expires_at: new Date(
-                  Date.now() + 15 * 60 * 1000,
-                ).toISOString(),
-              },
-            });
-          }
-          return { success: true };
+          return {
+            success: false,
+            error: error.message || "Failed to confirm scene claim",
+          };
         }
 
         if (data?.success) {
-          const currentActive = get().activeRoom;
-          if (currentActive && currentActive.id === roomId) {
-            set({
-              activeRoom: {
-                ...currentActive,
-                active_claim_scene_index: sceneIndex,
-                active_claim_user_id: user.id,
-                active_claim_username: username || user.username || "Director",
-                active_claim_expires_at:
-                  data.expires_at ||
-                  new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-              },
-            });
-          }
-          return { success: true };
+          const expiresAt =
+            data.expires_at ||
+            new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          set((state) => ({
+            activeRoom:
+              state.activeRoom?.id === roomId
+                ? {
+                    ...state.activeRoom,
+                    active_claim_scene_index: sceneIndex,
+                    active_claim_user_id: user.id,
+                    active_claim_username:
+                      username || user.username || "Director",
+                    active_claim_expires_at: expiresAt,
+                  }
+                : state.activeRoom,
+            userRooms: state.userRooms.map((room) =>
+              room.id === roomId
+                ? {
+                    ...room,
+                    active_claim_scene_index: sceneIndex,
+                    active_claim_user_id: user.id,
+                    active_claim_username:
+                      username || user.username || "Director",
+                    active_claim_expires_at: expiresAt,
+                  }
+                : room,
+            ),
+          }));
+          return { success: true, expires_at: expiresAt };
         } else {
           return {
             success: false,

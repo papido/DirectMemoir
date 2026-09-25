@@ -45,7 +45,10 @@ import { useAuthStore } from "../stores/authStore";
 import { useRoomStore } from "../stores/roomStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { invokeOrchestrateMedia } from "../services/supabase";
+import {
+  deleteShortMovieVideos,
+  invokeOrchestrateMedia,
+} from "../services/supabase";
 import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
 import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
@@ -62,12 +65,123 @@ import {
 import { THEME } from "../constants/theme";
 import { isFrameScreenshot } from "../services/videoFrame";
 import { sceneStorageLabel } from "../utils/videoExpiration";
+import { movieSceneCount } from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type { ShortMovieItem };
 
 const SCREEN_HEIGHT = Dimensions.get("window").height;
 const CAROUSEL_CARD_WIDTH = 296;
+const EMPTY_SHORT_MOVIE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const hasVideoUrl = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value !== "master_stitched_playlist";
+
+const isStitchedMasterUrl = (value: unknown): boolean =>
+  hasVideoUrl(value) &&
+  typeof value === "string" &&
+  /\/master_film_[^/]+\.mp4(?:\?|$)/.test(value);
+
+const hasShortMovieVideo = (movie: ShortMovieItem): boolean =>
+  [
+    movie.final_video_url,
+    movie.master_video_url,
+    movie.master_watermarked_url,
+  ].some(hasVideoUrl) ||
+  (Array.isArray(movie.block_video_urls) &&
+    movie.block_video_urls.some(hasVideoUrl)) ||
+  (Array.isArray(movie.turns) &&
+    movie.turns.some((turn) =>
+      [
+        turn?.clip_video_url,
+        turn?.watermarked_clip_url,
+        turn?.shot_1_video_url,
+        turn?.shot_2_video_url,
+      ].some(hasVideoUrl),
+    ));
+
+const parsedTime = (value?: string | null): number | null => {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
+};
+
+const sceneVideoExpiresAt = (movie: ShortMovieItem): number | null => {
+  const renderedAt = parsedTime(movie.last_scene_rendered_at);
+  return renderedAt === null ? null : renderedAt + 7 * DAY_MS;
+};
+
+const hasFinalStitch = (movie: ShortMovieItem): boolean =>
+  isStitchedMasterUrl(movie.master_video_url) ||
+  isStitchedMasterUrl(movie.final_video_url) ||
+  (Boolean(movie.final_stitch_at) && hasVideoUrl(movie.final_video_url));
+
+const canProceedPastMovie = (movie: ShortMovieItem): boolean =>
+  hasFinalStitch(movie) ||
+  (movie.project_type === "friends_highlights" &&
+    movie.final_stitch_skipped === true);
+
+const refreshShortMovieVideos = (
+  movie: ShortMovieItem,
+  now: number,
+): ShortMovieItem => {
+  const sceneExpiresAt = sceneVideoExpiresAt(movie);
+  const sceneExpired = sceneExpiresAt !== null && now >= sceneExpiresAt;
+  const hadVideo = hasShortMovieVideo(movie);
+  const hasMaster =
+    hasFinalStitch(movie) || isStitchedMasterUrl(movie.master_watermarked_url);
+  const withoutExpiredScenes = sceneExpired
+    ? {
+        ...movie,
+        block_video_urls: [],
+        final_video_url: hasMaster ? movie.final_video_url : null,
+        master_video_url: hasMaster ? movie.master_video_url : null,
+        master_watermarked_url: hasMaster
+          ? movie.master_watermarked_url
+          : null,
+        turns: (Array.isArray(movie.turns) ? movie.turns : []).map((turn) => ({
+          ...turn,
+          clip_video_url: null,
+          watermarked_clip_url: null,
+          shot_1_video_url: null,
+          shot_2_video_url: null,
+        })),
+      }
+    : movie;
+
+  if (hasShortMovieVideo(withoutExpiredScenes)) {
+    return { ...withoutExpiredScenes, empty_since_at: null };
+  }
+
+  const lastRenderedAt = parsedTime(movie.last_scene_rendered_at);
+  const priorEmptySince = parsedTime(movie.empty_since_at);
+  const emptySince =
+    (hadVideo ||
+    (lastRenderedAt !== null &&
+      priorEmptySince !== null &&
+      priorEmptySince < lastRenderedAt)
+      ? null
+      : priorEmptySince) ??
+    (sceneExpired && (hadVideo || parsedTime(movie.last_scene_rendered_at) !== null)
+      ? sceneExpiresAt ?? now
+      : lastRenderedAt !== null
+        ? now
+        : parsedTime(movie.created_at) ?? now);
+  return {
+    ...withoutExpiredScenes,
+    empty_since_at: new Date(emptySince).toISOString(),
+  };
+};
+
+const emptyShortMovieExpiresAt = (movie: ShortMovieItem): number | null => {
+  const emptySince = parsedTime(movie.empty_since_at) ??
+    parsedTime(movie.created_at);
+  return emptySince === null
+    ? null
+    : emptySince + EMPTY_SHORT_MOVIE_LIFETIME_MS;
+};
 
 interface CrewScreenProps {
   route?: {
@@ -195,9 +309,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewTitle, setPreviewTitle] = useState("");
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [previewWatermarked, setPreviewWatermarked] = useState(false);
-  const [previewWatermarkedUrl, setPreviewWatermarkedUrl] = useState<
-    string | null
-  >(null);
   const [previewIsMasterCut, setPreviewIsMasterCut] = useState(false);
   const [downloadingClipMap, setDownloadingClipMap] = useState<
     Record<string, boolean>
@@ -211,6 +322,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [sceneTitleInput, setSceneTitleInput] = useState("");
   const [isDirectingScene, setIsDirectingScene] = useState(false);
   const [isStitching, setIsStitching] = useState(false);
+  const [isSkippingFinalStitch, setIsSkippingFinalStitch] = useState(false);
+  const [deletingMovieId, setDeletingMovieId] = useState<string | null>(null);
 
   // Find currently selected room (supports full UUID or prefix code matching across userRooms and activeRoom)
   const selectedRoom =
@@ -270,6 +383,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         id: selectedRoom.id,
         title: primaryTitle,
         project_type: selectedRoom.project_type || "micro_scene",
+        scene_count: selectedRoom.scene_count,
         duration_mode: selectedRoom.duration_mode || "30s",
         genre: selectedRoom.genre,
         created_at: selectedRoom.created_at,
@@ -282,6 +396,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         master_video_url:
           selectedRoom.master_video_url ||
           (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
+        master_watermarked_url: selectedRoom.master_watermarked_url,
+        final_stitch_at: selectedRoom.final_stitch_at,
+        last_scene_rendered_at: selectedRoom.last_scene_rendered_at,
+        video_expires_at: selectedRoom.video_expires_at,
         character_a_url: selectedRoom.character_a_url,
         character_b_url: selectedRoom.character_b_url,
         character_a_desc: selectedRoom.character_a_desc,
@@ -463,6 +581,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   selectedRoom.final_video_url ||
                   null
                 : null),
+            master_watermarked_url:
+              movieItem.master_watermarked_url ||
+              (isPrimaryOnlyMovie
+                ? selectedRoom.master_watermarked_url || null
+                : null),
+            final_stitch_at:
+              movieItem.final_stitch_at ||
+              (isPrimaryOnlyMovie ? selectedRoom.final_stitch_at || null : null),
+            last_scene_rendered_at:
+              movieItem.last_scene_rendered_at ||
+              (isPrimaryOnlyMovie
+                ? selectedRoom.last_scene_rendered_at || null
+                : null),
+            video_expires_at:
+              movieItem.video_expires_at ||
+              (isPrimaryOnlyMovie ? selectedRoom.video_expires_at || null : null),
             character_a_url:
               movieItem.character_a_url !== undefined
                 ? movieItem.character_a_url
@@ -507,7 +641,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           return true;
         })
         .map((m) => {
-          const reqScenes = 3;
+          const reqScenes = movieSceneCount(m.project_type, m.scene_count);
           const movieTurns = Array.isArray(m.turns) ? m.turns : [];
           const movieBlocks = Array.isArray(m.block_video_urls)
             ? m.block_video_urls
@@ -517,8 +651,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ).length;
           const doneBlocksCount = movieBlocks.filter(Boolean).length;
           const doneClips = Math.max(doneTurnsCount, doneBlocksCount);
+          const hasStitchedMaster =
+            hasFinalStitch(m) ||
+            isStitchedMasterUrl(m.master_watermarked_url);
           // If all scenes aren't done, it cannot have a final master stitch
-          if (doneClips < reqScenes) {
+          if (doneClips < reqScenes && !hasStitchedMaster) {
             return {
               ...m,
               final_video_url: null,
@@ -561,11 +698,64 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         });
       }
 
-      // Keep all short movies (do not delete empty short movies when scenes are pending or in progress)
-      // Users can delete movies explicitly via long-press if desired.
+      const storeState = useRoomStore.getState();
+      const now = Date.now();
+      list = list.map((movie) => refreshShortMovieVideos(movie, now));
+      const roomMovieId = selectedRoom.movie_id || selectedRoom.id;
+      const roomRenderedAt = parsedTime(selectedRoom.last_scene_rendered_at);
+      const roomScenesExpired =
+        roomRenderedAt !== null && now >= roomRenderedAt + 7 * DAY_MS;
+      const roomHasMaster =
+        isStitchedMasterUrl(selectedRoom.master_video_url) ||
+        isStitchedMasterUrl(selectedRoom.master_watermarked_url) ||
+        (Boolean(selectedRoom.final_stitch_at) &&
+          hasVideoUrl(selectedRoom.final_video_url));
+      const roomHasScenes =
+        !roomScenesExpired &&
+        Array.isArray(selectedRoom.block_video_urls) &&
+        selectedRoom.block_video_urls.some(hasVideoUrl);
+      const roomHasVideo = roomHasMaster || roomHasScenes;
+      const expiredMovieIds: string[] = [];
+      list = list.filter((movie) => {
+        const expiresAt = emptyShortMovieExpiresAt(movie);
+        const isGeneratingThisMovie =
+          storeState.isGenerating &&
+          (storeState.generatingMovieId || storeState.activeRoom?.movie_id) ===
+            movie.id;
+        const hasRoomVideo = movie.id === roomMovieId && roomHasVideo;
+        if (
+          expiresAt === null ||
+          now < expiresAt ||
+          hasShortMovieVideo(movie) ||
+          hasRoomVideo ||
+          isGeneratingThisMovie
+        ) {
+          return true;
+        }
+        expiredMovieIds.push(movie.id);
+        return false;
+      });
 
       // Persist the sanitized list
       await AsyncStorage.setItem(storageKey, JSON.stringify(list));
+
+      if (expiredMovieIds.length > 0) {
+        await Promise.all(
+          expiredMovieIds.map((movieId) =>
+            AsyncStorage.removeItem(
+              `@cinerelay_movie_chars_${selectedRoom.id}_${movieId}`,
+            ).catch((err) =>
+              console.warn("Failed to remove expired movie cache:", err),
+            ),
+          ),
+        );
+        if (
+          storeState.activeRoom?.id === selectedRoom.id &&
+          expiredMovieIds.includes(storeState.activeRoom.movie_id || "")
+        ) {
+          useRoomStore.setState({ turns: [], extractedFrames: [] });
+        }
+      }
 
       setShortMovies((prev) => {
         if (JSON.stringify(prev) === JSON.stringify(list)) {
@@ -584,6 +774,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     selectedRoom?.id,
     selectedRoom?.final_video_url,
     selectedRoom?.master_video_url,
+    selectedRoom?.master_watermarked_url,
+    selectedRoom?.movie_id,
+    selectedRoom?.video_expired,
+    selectedRoom?.project_type,
+    selectedRoom?.final_stitch_at,
+    selectedRoom?.last_scene_rendered_at,
+    selectedRoom?.video_expires_at,
     selectedRoom?.title,
     selectedRoom?.character_a_url,
     selectedRoom?.character_b_url,
@@ -596,6 +793,25 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   useEffect(() => {
     loadShortMoviesForRoom();
   }, [loadShortMoviesForRoom]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const nextExpiry = shortMovies.reduce<number | null>((nearest, movie) => {
+      const expiresAt = hasShortMovieVideo(movie)
+        ? sceneVideoExpiresAt(movie)
+        : emptyShortMovieExpiresAt(movie);
+      if (expiresAt === null) return nearest;
+      if (hasShortMovieVideo(movie) && expiresAt <= now) return nearest;
+      return nearest === null ? expiresAt : Math.min(nearest, expiresAt);
+    }, null);
+    if (nextExpiry === null) return;
+
+    const timer = setTimeout(
+      () => void loadShortMoviesForRoom(),
+      Math.max(0, Math.min(nextExpiry - Date.now(), 2_147_483_647)),
+    );
+    return () => clearTimeout(timer);
+  }, [shortMovies, loadShortMoviesForRoom, isGenerating]);
 
   useFocusEffect(
     useCallback(() => {
@@ -628,6 +844,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       id: selectedRoom?.id || "default_movie",
       title: selectedRoom?.title || "Movie 1",
       project_type: selectedRoom?.project_type || "micro_scene",
+      scene_count: selectedRoom?.scene_count,
       duration_mode: selectedRoom?.duration_mode || "30s",
       genre: selectedRoom?.genre,
       created_at: selectedRoom?.created_at || new Date().toISOString(),
@@ -815,22 +1032,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const isFriendsHighlights =
     (currentMovie.project_type || selectedRoom?.project_type) ===
     "friends_highlights";
-  const totalCrewCount = effectiveTotalCrew;
-
-  // Find the highest scene number that has already generated a video clip
-  const highestGeneratedScene = Math.max(
-    0,
-    ...activeTurns
-      .filter((t) => Boolean(t.clip_video_url))
-      .map((t) => t.turn_index || 0),
-    ...(Array.isArray(currentMovie.block_video_urls)
-      ? currentMovie.block_video_urls.map((u, idx) => (u ? idx + 1 : 0))
-      : []),
-    ...(isSelectedMovieActiveRoom &&
-    Array.isArray(selectedRoom?.block_video_urls)
-      ? selectedRoom.block_video_urls.map((u, idx) => (u ? idx + 1 : 0))
-      : []),
-  );
 
   // Helper to ensure individual scene clips (like Scene 3) never masquerade as the stitched final cut
   const isIndividualClip = (url: string | null | undefined) => {
@@ -870,30 +1071,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   const safeMasterUrl = hasUrlCollision ? null : currentMovie.master_video_url;
   const safeFinalUrl = hasUrlCollision ? null : currentMovie.final_video_url;
-  const highestActiveTurnScene = Math.max(
-    0,
-    ...activeTurns.map((t) => t.turn_index || 0),
-    generatingSceneIndex || 0,
-    activeRoom?.target_scene_index || 0,
-    activeRoom?.current_block_index || 0,
+  const requiredScenes = movieSceneCount(
+    currentMovie.project_type,
+    currentMovie.scene_count,
   );
-
-  // For Friends Highlights:
-  // Shows scenes based on crew count, AND once those are generated, always keeps 1 more scene to direct on deck!
-  // After each subsequent video is generated, it dynamically expands to add 1 more scene.
-  const totalScenesInCarousel = isFriendsHighlights
-    ? Math.max(
-        totalCrewCount,
-        highestGeneratedScene + 1,
-        highestActiveTurnScene,
-      )
-    : 3;
-
-  const minCrewScenesRequired = isFriendsHighlights ? totalCrewCount : 3;
-  const requiredScenes = minCrewScenesRequired;
+  const totalScenesInCarousel = requiredScenes;
   const allScenesCompleted =
-    activeTurns.filter((t) => Boolean(t.clip_video_url)).length >=
-    minCrewScenesRequired;
+    Array.from({ length: requiredScenes }, (_, i) => i + 1).every((sceneNum) =>
+      activeTurns.some(
+        (turn) => turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
+      ),
+    );
+  const completedSceneCount = Array.from(
+    { length: requiredScenes },
+    (_, i) => i + 1,
+  ).filter((sceneNum) =>
+    activeTurns.some(
+      (turn) => turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
+    ),
+  ).length;
+  const masterCutLabel = isFriendsHighlights ? "Master Cut" : "24s Master Cut";
 
   const isPrimaryOnlyMovie =
     isSelectedMovieActiveRoom && shortMovies.length === 1;
@@ -908,13 +1105,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       selectedRoom?.final_video_url) ||
     null;
 
+  const hasStoredMasterCut =
+    isStitchedMasterUrl(currentMovie.master_video_url) ||
+    isStitchedMasterUrl(currentMovie.master_watermarked_url) ||
+    (Boolean(currentMovie.final_stitch_at) &&
+      hasVideoUrl(currentMovie.final_video_url));
   const activeFinalVideo =
-    allScenesCompleted && explicitStitchedVideo ? explicitStitchedVideo : null;
+    explicitStitchedVideo && (allScenesCompleted || hasStoredMasterCut)
+      ? explicitStitchedVideo
+      : null;
   const activeFinalSong = isSelectedMovieActiveRoom
     ? selectedRoom?.final_song_url
     : null;
 
   const currentMovieClips: string[] = activeTurns
+    .filter((t) => t.turn_index >= 1 && t.turn_index <= requiredScenes)
     .map((t) => t.clip_video_url)
     .filter(Boolean) as string[];
 
@@ -996,8 +1201,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     activeRoom?.current_block_index,
   ]);
 
-  // Allow creating a new short movie as long as a scene generation isn't actively running
-  const canCreateNewMovie = !isGenerating;
+  const canCreateNewMovie =
+    !isGenerating &&
+    !isStitching &&
+    (shortMovies.length === 0 ||
+      (canProceedPastMovie(shortMovies[0]) && canProceedPastMovie(currentMovie)));
 
   // Fetch user rooms from database on mount or when user changes
   useEffect(() => {
@@ -1255,9 +1463,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Delete Crew Room on Long Press with confirmation alert (for Host/Admin)
   const handleDeleteRoom = (room: StoryRoom) => {
+    if (
+      (isGenerating && activeRoom?.id === room.id) ||
+      (isStitching && selectedRoomId === room.id)
+    ) {
+      Alert.alert(
+        "Please wait",
+        "Finish the current video render before deleting this crew room.",
+      );
+      return;
+    }
     Alert.alert(
       "Delete Crew Room",
-      `Are you sure you want to delete "${room.title}"? This will remove all scenes and members from this crew room.`,
+      `Are you sure you want to delete "${room.title}"? This permanently deletes its short movies, videos, scenes, and members.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -1265,13 +1483,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           style: "destructive",
           onPress: async () => {
             try {
+              await deleteRoom(room.id);
               if (selectedRoomId === room.id) {
                 const remaining = userRooms.filter((r) => r.id !== room.id);
                 setSelectedRoomId(
                   remaining.length > 0 ? remaining[0].id : null,
                 );
               }
-              await deleteRoom(room.id);
             } catch (err: any) {
               Alert.alert(
                 "Error",
@@ -1343,7 +1561,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const handleDeleteShortMovie = (movie: ShortMovieItem) => {
     if (!selectedRoom) return;
 
+    const storeState = useRoomStore.getState();
+    const movieIsGenerating =
+      storeState.isGenerating &&
+      (!storeState.generatingMovieId || storeState.generatingMovieId === movie.id);
+    const movieIsStitching = isStitching && currentMovie.id === movie.id;
+    if (movieIsGenerating || movieIsStitching || deletingMovieId) {
+      Alert.alert(
+        "Movie Busy",
+        "Wait for this movie's render or stitch to finish before deleting it.",
+      );
+      return;
+    }
+
     const isLastMovie = shortMovies.length <= 1;
+    const isPrimaryMovie = movie.id === selectedRoom.id;
 
     Alert.alert(
       isLastMovie ? "Delete Last Short Movie?" : "Delete Short Movie",
@@ -1356,28 +1588,72 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           text: "Delete",
           style: "destructive",
           onPress: async () => {
+            setDeletingMovieId(movie.id);
             try {
+              const isRemoteRoom =
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                  selectedRoom.id,
+                );
+              if (isRemoteRoom) {
+                await deleteShortMovieVideos(selectedRoom.id, movie.id);
+              }
+
               const updated = shortMovies.filter((m) => m.id !== movie.id);
               setShortMovies(updated);
 
-              if (isLastMovie || updated.length === 0) {
+              const deletedMovieWasSelected = selectedMovieId === movie.id;
+              if ((isLastMovie || updated.length === 0) && deletedMovieWasSelected) {
                 setSelectedMovieId(null);
-                useRoomStore.setState({ turns: [], extractedFrames: [] });
-                // Reset room-level blocks and status in database/store for a completely clean slate
-                updateRoom(selectedRoom.id, {
-                  block_video_urls: [],
-                  final_video_url: null,
-                  master_video_url: null,
-                  status: "lobby",
-                  current_scene_title: null,
-                }).catch((err) =>
-                  console.warn("Reset room error on last movie delete:", err),
-                );
-              } else {
+              } else if (deletedMovieWasSelected) {
                 const nextMovie = updated[0];
                 setSelectedMovieId(nextMovie?.id || null);
+              }
+
+              const clearedRoomMedia: Partial<StoryRoom> = {
+                block_video_urls: [],
+                final_video_url: null,
+                master_video_url: null,
+                master_watermarked_url: null,
+                final_stitch_at: null,
+                last_scene_rendered_at: null,
+                video_expires_at: null,
+                video_expired: false,
+                ...(isLastMovie || updated.length === 0
+                  ? { status: "lobby" as const, current_scene_title: null }
+                  : {}),
+              };
+              if (isPrimaryMovie) {
+                await updateRoom(selectedRoom.id, clearedRoomMedia);
+              }
+
+              const nextMovie = deletedMovieWasSelected ? updated[0] : null;
+              const latestState = useRoomStore.getState();
+              const currentActiveRoom = latestState.activeRoom;
+              if (currentActiveRoom?.id === selectedRoom.id) {
+                const nextRoom = nextMovie
+                  ? {
+                      ...currentActiveRoom,
+                      movie_id: nextMovie.id,
+                      project_type: nextMovie.project_type,
+                      current_scene_title: nextMovie.title,
+                      block_video_urls: nextMovie.block_video_urls || [],
+                      final_video_url: nextMovie.final_video_url || null,
+                      master_video_url: nextMovie.master_video_url || null,
+                      master_watermarked_url:
+                        nextMovie.master_watermarked_url || null,
+                      final_stitch_at: nextMovie.final_stitch_at || null,
+                    }
+                  : isPrimaryMovie
+                    ? { ...currentActiveRoom, ...clearedRoomMedia, movie_id: selectedRoom.id }
+                    : { ...currentActiveRoom, movie_id: selectedRoom.id };
                 useRoomStore.setState({
-                  turns: Array.isArray(nextMovie?.turns) ? nextMovie.turns : [],
+                  activeRoom: nextRoom,
+                  userRooms: latestState.userRooms.map((room) =>
+                    room.id === selectedRoom.id ? { ...room, ...nextRoom } : room,
+                  ),
+                  turns: nextMovie && Array.isArray(nextMovie.turns)
+                    ? nextMovie.turns
+                    : [],
                   extractedFrames: [],
                 });
               }
@@ -1386,14 +1662,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 `@cinerelay_short_movies_${selectedRoom.id}`,
                 JSON.stringify(updated),
               );
-              await AsyncStorage.removeItem(
+              const cacheKeys = await AsyncStorage.getAllKeys();
+              const sceneCharacterPrefix =
+                `@cinerelay_scene_char_${selectedRoom.id}_${movie.id}_`;
+              await AsyncStorage.multiRemove([
                 `@cinerelay_movie_chars_${selectedRoom.id}_${movie.id}`,
-              );
+                ...cacheKeys.filter((key) => key.startsWith(sceneCharacterPrefix)),
+              ]);
             } catch (err: any) {
               Alert.alert(
                 "Error",
                 err?.message || "Failed to delete short movie.",
               );
+            } finally {
+              setDeletingMovieId(null);
             }
           },
         },
@@ -1447,9 +1729,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const handleTriggerManualStitch = async (forceWatermark = true) => {
     if (!selectedRoom || isStitching) return;
 
-    const clipsToStitch = activeTurns
-      .slice(0, requiredScenes)
-      .map((t) => t.clip_video_url)
+    const clipsToStitch = Array.from({ length: requiredScenes }, (_, i) => i + 1)
+      .map((sceneNum) =>
+        activeTurns.find((turn) => turn.turn_index === sceneNum)?.clip_video_url,
+      )
       .filter(Boolean) as string[];
 
     if (clipsToStitch.length < requiredScenes) {
@@ -1468,7 +1751,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     if (currentCredits < 1 && !forceWatermark) {
       Alert.alert(
         "🎬 Master Stitch (1 Credit)",
-        "Stitching your scenes into a pristine 30s master cut costs 1 credit. You can get credits or stitch with a watermark for free.",
+        "Stitching your scenes into a pristine master cut costs 1 credit. You can get credits or stitch with a watermark for free.",
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -1498,6 +1781,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       const roomPayload = {
         ...selectedRoom,
         movie_id: targetMovieId,
+        project_type: currentMovie.project_type,
+        scene_count: requiredScenes,
         block_video_urls: clipsToStitch,
         is_watermarked: isWatermarkedCut,
       };
@@ -1526,6 +1811,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       }
 
       if (stitchedUrl) {
+        const stitchedAt = new Date().toISOString();
         // 1. Immediately update Zustand activeRoom and userRooms synchronously ONLY if this is the primary room movie
         if (isPrimaryMovie) {
           const stateActiveRoom = useRoomStore.getState().activeRoom;
@@ -1539,6 +1825,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 ? stitchedUrl
                 : stateActiveRoom.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
+              final_stitch_at: stitchedAt,
+              final_stitch_skipped: false,
+              video_expires_at: null,
+              video_expired: false,
               status: "completed" as const,
             };
             useRoomStore.setState({
@@ -1567,6 +1857,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 ? stitchedUrl
                 : m.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
+              final_stitch_at: stitchedAt,
+              video_expires_at: null,
+              empty_since_at: null,
             };
           }
           return m;
@@ -1600,6 +1893,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 ? stitchedUrl
                 : selectedRoom?.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
+              final_stitch_at: stitchedAt,
+              video_expires_at: null,
+              video_expired: false,
               status: "completed",
             });
           } catch (updateErr) {
@@ -1624,11 +1920,42 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   };
 
+  const handleSkipFinalStitch = async () => {
+    if (
+      !selectedRoom ||
+      !isFriendsHighlights ||
+      !allScenesCompleted ||
+      isGenerating ||
+      isStitching ||
+      isSkippingFinalStitch
+    ) return;
+
+    const currentList = shortMovies.length > 0 ? shortMovies : [currentMovie];
+    const updatedMovies = currentList.map((movie) =>
+      movie.id === currentMovie.id
+        ? { ...movie, final_stitch_skipped: true }
+        : movie,
+    );
+    setIsSkippingFinalStitch(true);
+    try {
+      await AsyncStorage.setItem(
+        `@cinerelay_short_movies_${selectedRoom.id}`,
+        JSON.stringify(updatedMovies),
+      );
+      setShortMovies(updatedMovies);
+    } catch (error) {
+      console.warn("Failed to save Friends Highlights stitch skip:", error);
+      Alert.alert("Could Not Continue", "Please try again.");
+    } finally {
+      setIsSkippingFinalStitch(false);
+    }
+  };
+
   const handleConfirmRestitch = () => {
     if (!selectedRoom || isStitching) return;
     Alert.alert(
       "Re-stitch Master Cut",
-      "Re-stitch Scene 1, 2, and 3 into a new 23-second watermarked master film for free preview?",
+      `Re-stitch all ${requiredScenes} scenes into a new watermarked master film for free preview?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -1689,8 +2016,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     if (!selectedRoom) return;
     if (!canCreateNewMovie) {
       Alert.alert(
-        "Scene Generation In Progress",
-        "Please wait until the current scene finishes rendering before starting a new movie.",
+        isGenerating || isStitching
+          ? "Movie Still Rendering"
+          : "Finish Current Movie",
+        isGenerating || isStitching
+          ? "Please wait for the current render or stitch to finish."
+          : isFriendsHighlights
+            ? "Stitch this Friends Highlights final cut, or tap No Need Stitch to continue without one."
+            : "Generate the current short movie's final stitch before creating a new movie.",
         [{ text: "Got it" }],
       );
       return;
@@ -1712,8 +2045,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
     if (!canCreateNewMovie) {
       Alert.alert(
-        "Scene Generation In Progress",
-        "Please wait until the current scene finishes rendering before creating a new movie.",
+        "Finish Current Movie",
+        isFriendsHighlights
+          ? "Stitch this Friends Highlights final cut, or tap No Need Stitch to continue without one."
+          : "Generate the current short movie's final stitch before creating a new movie.",
         [{ text: "OK" }],
       );
       setIsSceneTitleModalOpen(false);
@@ -1721,6 +2056,25 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
 
     setIsDirectingScene(true);
+    const claimResult = await useRoomStore
+      .getState()
+      .claimScene(
+        selectedRoom.id,
+        1,
+        currentUser?.username || "Director",
+      );
+    if (!claimResult.success) {
+      Alert.alert(
+        claimResult.claimed_by ? "Scene Already Claimed" : "Claim Failed",
+        claimResult.claimed_by
+          ? `Scene 1 is currently reserved by @${claimResult.claimed_by}. Only 1 user at a time can generate video.`
+          : claimResult.error ||
+              "Could not reserve Scene 1. Please try again.",
+      );
+      setIsDirectingScene(false);
+      return;
+    }
+
     const trimmedTitle = sceneTitleInput.trim();
     const sceneTitle =
       trimmedTitle ||
@@ -1737,6 +2091,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       id: activeMovieId,
       title: sceneTitle,
       project_type: directMode,
+      scene_count: directMode === "friends_highlights" ? effectiveTotalCrew : 3,
       duration_mode: "30s",
       genre: selectedRoom.genre || "Cinematic",
       created_at: new Date().toISOString(),
@@ -1774,9 +2129,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       target_scene_index: 1, // Explicitly target Scene 1 for a new movie!
       current_scene_title: sceneTitle,
       project_type: directMode,
+      scene_count: newMovie.scene_count,
       duration_mode: "30s",
       genre: selectedRoom.genre || "Cinematic",
       status: "in_progress", // Start directing right away!
+      active_claim_scene_index: 1,
+      active_claim_user_id: currentUser?.id || null,
+      active_claim_username: currentUser?.username || "Director",
+      active_claim_expires_at: claimResult.expires_at || null,
       original_character_a_url: movieToLaunch.original_character_a_url ?? null,
       character_a_url: movieToLaunch.character_a_url ?? null,
       character_b_url: movieToLaunch.character_b_url ?? null,
@@ -2151,7 +2511,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     onPress={handleOpenDirectFirstSceneModal}
                     activeOpacity={0.8}
                   >
-                    {canCreateNewMovie ? (
+                      {canCreateNewMovie ? (
                       <>
                         <Plus size={14} color="#FFF" />
                         <Text style={styles.addShortMovieBtnText}>
@@ -2162,7 +2522,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       <>
                         <Lock size={12} color="#9CA3AF" />
                         <Text style={styles.addShortMovieBtnTextLocked}>
-                          1 Movie at a Time
+                          {isGenerating || isStitching
+                            ? "Rendering..."
+                            : "Finish Final Cut"}
                         </Text>
                       </>
                     )}
@@ -2184,19 +2546,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         const isMovieHighlights =
                           (movie.project_type || selectedRoom?.project_type) ===
                           "friends_highlights";
-                        const reqScenes = isMovieHighlights
-                          ? Math.max(1, members.length)
-                          : 3;
-                        const movieTurns = Array.isArray(movie.turns)
-                          ? movie.turns
-                          : [];
-                        const isCompleted = isMovieHighlights
-                          ? movieTurns.filter((t: any) =>
-                              Boolean(t.clip_video_url),
-                            ).length >= reqScenes
-                          : Boolean(
-                              movie.final_video_url || movie.master_video_url,
-                            );
+                        const isCompleted = hasFinalStitch(movie);
 
                         const isYellow = isSelected && isMovieHighlights;
 
@@ -2296,7 +2646,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     snapToInterval={CAROUSEL_CARD_WIDTH + 14}
                     snapToAlignment="start"
                   >
-                    {/* Render Scenes: Scene 1, Scene 2, Scene 3 (or dynamic for friends_highlights) */}
+                    {/* Render the scenes frozen at movie creation. */}
                     {Array.from(
                       { length: totalScenesInCarousel },
                       (_, i) => i + 1,
@@ -2442,10 +2792,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                       const roomDatesApply = currentMovie.id === selectedRoom?.id;
                       const sceneExpiryBadgeText = sceneStorageLabel({
-                        finalStitchAt:
-                          currentMovie.final_stitch_at ||
-                          (roomDatesApply ? selectedRoom?.final_stitch_at : null),
-                        isStitched: Boolean(activeFinalVideo),
                         lastSceneRenderedAt:
                           currentMovie.last_scene_rendered_at ||
                           (roomDatesApply ? selectedRoom?.last_scene_rendered_at : null),
@@ -2470,7 +2816,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         );
                         setPreviewPrompt(turn?.scene_text || null);
                         setPreviewWatermarked(false);
-                        setPreviewWatermarkedUrl(null);
                         setPreviewIsMasterCut(false);
                       };
 
@@ -2518,6 +2863,34 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   usePaywallStore.getState().openPaywall(),
                               },
                             ],
+                          );
+                          return;
+                        }
+
+                        if (!selectedRoom?.id) {
+                          Alert.alert(
+                            "Claim Failed",
+                            "Could not find this crew room. Please reopen it and try again.",
+                          );
+                          return;
+                        }
+
+                        const claimResult = await useRoomStore
+                          .getState()
+                          .claimScene(
+                            selectedRoom.id,
+                            sceneNum,
+                            currentUser?.username || "Director",
+                          );
+                        if (!claimResult.success) {
+                          Alert.alert(
+                            claimResult.claimed_by
+                              ? "Scene Already Claimed"
+                              : "Claim Failed",
+                            claimResult.claimed_by
+                              ? `Scene ${sceneNum} is currently reserved by @${claimResult.claimed_by}. Only 1 user at a time can generate video.`
+                              : claimResult.error ||
+                                  "Could not reserve this scene. Please try again.",
                           );
                           return;
                         }
@@ -2691,7 +3064,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           currentMovieBlocks.length,
                           currentRoomBlocks.length,
                           sceneNum,
-                          3,
+                          requiredScenes,
                         );
                         for (let bi = 0; bi < maxBlocks; bi++) {
                           const mBlock = currentMovieBlocks[bi];
@@ -2715,6 +3088,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             project_type:
                               currentMovie.project_type ||
                               selectedRoom.project_type,
+                            scene_count: requiredScenes,
                             duration_mode:
                               currentMovie.duration_mode ||
                               selectedRoom.duration_mode,
@@ -2729,6 +3103,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             character_b_desc: targetDescB,
                             reference_images: targetRefs,
                             block_video_urls: mergedBlocks,
+                            active_claim_scene_index: sceneNum,
+                            active_claim_user_id: currentUser?.id || null,
+                            active_claim_username:
+                              currentUser?.username || "Director",
+                            active_claim_expires_at:
+                              claimResult.expires_at || null,
                             is_retake: isRetake,
                           } as any,
                           true,
@@ -2787,29 +3167,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   <TouchableOpacity
                                     style={styles.retakeClipBtn}
                                     activeOpacity={0.8}
-                                    onPress={async () => {
-                                      if (selectedRoom?.id) {
-                                        const res = await useRoomStore
-                                          .getState()
-                                          .claimScene(
-                                            selectedRoom.id,
-                                            sceneNum,
-                                            currentUser?.username || "Director",
-                                          );
-                                        if (res.success) {
-                                          handleDirectThisScene(true);
-                                        } else if (res.claimed_by) {
-                                          Alert.alert(
-                                            "Scene Currently Reserved",
-                                            `Scene ${sceneNum} is currently reserved by @${res.claimed_by}. Only 1 user at a time can generate video.`,
-                                          );
-                                        } else {
-                                          handleDirectThisScene(true);
-                                        }
-                                      } else {
-                                        handleDirectThisScene(true);
-                                      }
-                                    }}
+                                    onPress={() => handleDirectThisScene(true)}
                                   >
                                     <RotateCcw size={10} color="#CBD5E1" />
                                     <Text style={styles.retakeClipBtnText}>
@@ -3099,32 +3457,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       return;
                                     }
 
-                                    if (selectedRoom?.id) {
-                                      const res = await useRoomStore
-                                        .getState()
-                                        .claimScene(
-                                          selectedRoom.id,
-                                          sceneNum,
-                                          currentUser?.username || "Director",
-                                        );
-
-                                      if (res.success) {
-                                        handleDirectThisScene(false);
-                                      } else if (res.claimed_by) {
-                                        Alert.alert(
-                                          "Scene Already Claimed",
-                                          `Scene ${sceneNum} was just claimed by @${res.claimed_by}. Only 1 user at a time can generate video.`,
-                                        );
-                                      } else {
-                                        Alert.alert(
-                                          "Claim Notice",
-                                          res.error ||
-                                            "Could not reserve scene.",
-                                        );
-                                      }
-                                    } else {
-                                      handleDirectThisScene(false);
-                                    }
+                                    handleDirectThisScene(false);
                                   }}
                                 >
                                   <View style={styles.carouselDirectIconCircle}>
@@ -3243,9 +3576,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       );
                     })}
 
-                    {/* Final Stitch Card (Only for micro_scene; omitted for friends_highlights) */}
-                    {!isFriendsHighlights &&
-                      (() => {
+                    {/* Final Stitch Card */}
+                    {(() => {
                         const handlePreviewMasterCut = () => {
                           if (!activeFinalVideo) return;
 
@@ -3273,11 +3605,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                           setPreviewAudioUrl(activeFinalSong || null);
                           setPreviewTitle(
-                            `${currentMovie.title} (Final 24s Master Cut)`,
+                            `${currentMovie.title} (Final ${masterCutLabel})`,
                           );
                           setPreviewPrompt(null);
                           setPreviewWatermarked(Boolean(watermarkedVideo));
-                          setPreviewWatermarkedUrl(watermarkedVideo || null);
                           setPreviewIsMasterCut(true);
                         };
 
@@ -3287,7 +3618,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               <View style={styles.finalStitchBadge}>
                                 <Film size={10} color="#10B981" />
                                 <Text style={styles.finalStitchBadgeText}>
-                                  FINAL STITCH (24s)
+                                  {isFriendsHighlights ? "FINAL STITCH" : "FINAL STITCH (24s)"}
                                 </Text>
                               </View>
                               {isStitching ? (
@@ -3329,7 +3660,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               ) : (
                                 <View style={styles.lockedBadge}>
                                   <Text style={styles.lockedBadgeText}>
-                                    {activeTurns.length}/3 Scenes
+                                    {completedSceneCount}/{requiredScenes} Scenes
                                   </Text>
                                 </View>
                               )}
@@ -3349,12 +3680,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               numberOfLines={1}
                             >
                               {isStitching
-                                ? "Stitching 3 scenes into master film..."
+                                ? `Stitching ${requiredScenes} scenes into master film...`
                                 : activeFinalVideo
-                                  ? "24s seamless cut ready to watch"
+                                  ? `${masterCutLabel} ready to watch`
                                   : allScenesCompleted
-                                    ? "All 3 scenes ready to stitch"
-                                    : "Awaiting all 3 scenes completion"}
+                                    ? `All ${requiredScenes} scenes ready to stitch`
+                                    : `Awaiting all ${requiredScenes} scenes completion`}
                             </Text>
 
                             {isStitching ? (
@@ -3375,8 +3706,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     : "Stitching in Progress..."}
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Combining all 3 scenes with dialogue, music &
-                                  audio into master 24s cut
+                                  Combining all {requiredScenes} scenes with
+                                  dialogue, music & audio into a master cut
                                 </Text>
                               </View>
                             ) : activeFinalVideo ? (
@@ -3409,7 +3740,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       />
                                     </View>
                                     <Text style={styles.thumbText}>
-                                      Play Master Cut (24s)
+                                      Play {masterCutLabel}
                                     </Text>
                                   </View>
                                 </TouchableOpacity>
@@ -3448,11 +3779,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={{ marginBottom: 4 }}
                                 />
                                 <Text style={styles.stitchPendingTitle}>
-                                  All 3 Scenes Ready
+                                  All {requiredScenes} Scenes Ready
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Tap below to stitch your 3 scenes into a 24s
-                                  master film
+                                  Tap below to stitch your {requiredScenes} scenes
+                                  into a master film
                                 </Text>
                                 <TouchableOpacity
                                   style={styles.startStitchBtn}
@@ -3463,9 +3794,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 >
                                   <Sparkles size={14} color="#FFF" />
                                   <Text style={styles.startStitchBtnText}>
-                                    Stitch Final Cut (24s)
+                                    {isFriendsHighlights ? "Stitch Final Cut" : "Stitch Final Cut (24s)"}
                                   </Text>
                                 </TouchableOpacity>
+                                {isFriendsHighlights &&
+                                  !currentMovie.final_stitch_skipped && (
+                                    <TouchableOpacity
+                                      style={styles.skipStitchBtn}
+                                      activeOpacity={0.85}
+                                      disabled={isSkippingFinalStitch}
+                                      onPress={handleSkipFinalStitch}
+                                    >
+                                      {isSkippingFinalStitch ? (
+                                        <ActivityIndicator size="small" color="#CBD5E1" />
+                                      ) : (
+                                        <Text style={styles.skipStitchBtnText}>
+                                          No Need Stitch
+                                        </Text>
+                                      )}
+                                    </TouchableOpacity>
+                                  )}
                               </View>
                             ) : (
                               <View style={styles.carouselStitchPendingBox}>
@@ -3477,13 +3825,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   Final Stitch Empty
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Complete all 3 scenes to unlock final
+                                  Complete all {requiredScenes} scenes to unlock final
                                   stitching
                                 </Text>
                               </View>
                             )}
 
-                            {/* Micro-Scene master cut has no scheduled expiry. */}
+                            {/* Stitched master cuts have no scheduled expiry. */}
                             <View
                               style={{
                                 flexDirection: "row",
@@ -3686,7 +4034,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
-                      Highlight reel • Single/Multi-character friend moments
+                      {effectiveTotalCrew} crew member{effectiveTotalCrew === 1 ? "" : "s"} • {effectiveTotalCrew} scene{effectiveTotalCrew === 1 ? "" : "s"} + final stitch
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -3995,10 +4343,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         <ScenePreviewModal
           key={previewVideoUrl}
           videoUrl={previewVideoUrl}
-          watermarkedUrl={previewWatermarkedUrl}
           shot1VideoUrl={previewShot1Url}
           shot2VideoUrl={previewShot2Url}
           audioUrl={previewAudioUrl}
+          clipUrls={currentMovieClips}
           title={previewTitle}
           prompt={previewPrompt}
           watermarked={previewWatermarked}
@@ -4012,7 +4360,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewAudioUrl(null);
             setPreviewPrompt(null);
             setPreviewWatermarked(false);
-            setPreviewWatermarkedUrl(null);
             setPreviewIsMasterCut(false);
           }}
         />
@@ -5651,6 +5998,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.3,
+  },
+  skipStitchBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginTop: 5,
+    borderWidth: 1,
+    borderColor: "rgba(148, 163, 184, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+  },
+  skipStitchBtnText: {
+    color: "#CBD5E1",
+    fontSize: 11,
+    fontWeight: "700",
   },
   watchMasterBtn: {
     flexDirection: "row",
