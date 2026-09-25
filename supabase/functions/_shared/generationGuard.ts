@@ -30,10 +30,16 @@ export async function handleMeteredGeneration(req: Request, db: any,
     }
     // Normalize flags once; charging and rendering use exactly the same values.
     body.isFinal = body.isFinal === true;
-    body.is_watermarked = body.is_watermarked !== false;
+    body.exportClean = body.exportClean === true;
+    body.exportWatermarked = body.exportWatermarked === true;
+    if (body.exportClean && body.exportWatermarked) return reply(400, { error: "Choose one export type" });
+    if (body.isFinal && (body.exportClean || body.exportWatermarked)) return reply(400, { error: "Invalid stitch request" });
+    // Final stitching always creates a free watermarked preview. Clean exports
+    // are a separate metered operation when the user chooses Save.
+    body.is_watermarked = body.isFinal ? true : body.is_watermarked !== false;
     body.forceMock = false;
     body.room = { ...body.room, id: room.id, created_by: room.created_by };
-    const cost = body.isFinal && body.is_watermarked ? 0 : 1;
+    const cost = body.isFinal || body.exportWatermarked ? 0 : 1;
     const { data: reservation, error } = await db.rpc("reserve_generation", {
       p_request_id: body.requestId, p_user_id: auth.user.id, p_room_id: room.id, p_cost: cost,
     });

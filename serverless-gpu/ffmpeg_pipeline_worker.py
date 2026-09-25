@@ -104,6 +104,15 @@ def require_authenticated_user(supabase_url: str, api_key: str, access_token: st
     return str(response.user.id)
 
 
+def require_internal_stitch_key(provided_key: str) -> None:
+    """Only Edge Functions may invoke billable stitch and export work."""
+    from hmac import compare_digest
+
+    expected_key = os.environ.get("MODAL_STITCH_SHARED_SECRET") or os.environ.get("R2_SECRET_ACCESS_KEY")
+    if not expected_key or not provided_key or not compare_digest(provided_key, expected_key):
+        raise ValueError("Internal stitch authorization required")
+
+
 def slice_audio_segments(
     input_audio_url: str,
     track_id: str,
@@ -203,7 +212,9 @@ def stitch_master_film(
     supabase_url: str,
     service_role_key: str,
     movie_id: str = None,
-    is_watermarked: bool = False
+    is_watermarked: bool = False,
+    export_only: bool = False,
+    project_type: str = "micro_scene"
 ) -> str:
     """
     Downloads all 10-second video clips and master MP3, stitches them sequentially,
@@ -241,12 +252,25 @@ def stitch_master_film(
                     raise RuntimeError(f"Scene {idx + 1} download failed ({detail})") from None
             local_video_paths.append(clip_path)
 
-            # 2. Normalize and trim each clip according to configured scene cut windows:
+            # Friends Highlights keeps each complete 10-second scene. Micro-Scene
+            # uses the shorter editorial windows that make its final cut about 24s.
             # - Scene 1 (idx == 0): 0.0s to 9.0s (-t 9.0) -> 9.0s duration
             # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
             # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
-            if idx == 0:
+            if project_type == "friends_highlights":
+                norm_cmd = [
+                    "ffmpeg", "-y",
+                    "-i", clip_path,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-r", "25",
+                    "-c:a", "aac",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    norm_path
+                ]
+            elif idx == 0:
                 norm_cmd = [
                     "ffmpeg", "-y",
                     "-i", clip_path,
@@ -361,7 +385,7 @@ def stitch_master_film(
         except ValueError:
             is_uuid = False
 
-        if is_uuid and (not movie_id or str(movie_id) == str(room_id)):
+        if not export_only and is_uuid and (not movie_id or str(movie_id) == str(room_id)):
             try:
                 update_payload = {
                     "master_video_url": master_url,
@@ -436,13 +460,14 @@ if app is not None:
         return slice_audio_segments(input_audio_url, track_id, supabase_url, service_role_key)
 
     @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
-    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False):
-        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked)
+    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene"):
+        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type)
 
     @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
     @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
         try:
+            require_internal_stitch_key(data.get("internal_stitch_key", ""))
             room_id = data.get("room_id")
             movie_id = data.get("movie_id") or room_id
             video_clip_urls = data.get("video_clip_urls", [])
@@ -451,10 +476,22 @@ if app is not None:
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
             access_token = data.get("access_token", "")
             is_watermarked = bool(data.get("is_watermarked", False))
+            export_only = bool(data.get("export_only", False))
+            preserve_single_scene = bool(data.get("preserve_single_scene", False))
+            project_type = data.get("project_type") or "micro_scene"
 
             if not room_id or not video_clip_urls:
                 return {"error": "Missing room_id or video_clip_urls", "success": False}
             require_authenticated_user(supabase_url, service_role_key, access_token)
+
+            if preserve_single_scene and len(video_clip_urls) == 1 and export_only and is_watermarked:
+                master_url = watermark_standalone_video(
+                    video_url=video_clip_urls[0], room_id=room_id,
+                    supabase_url=supabase_url, service_role_key=service_role_key,
+                    movie_id=movie_id,
+                )
+                return {"success": True, "room_id": room_id, "movie_id": movie_id,
+                        "master_video_url": master_url, "is_watermarked": True}
 
             master_url = stitch_master_film(
                 video_clip_urls,
@@ -463,7 +500,9 @@ if app is not None:
                 supabase_url,
                 service_role_key,
                 movie_id=movie_id,
-                is_watermarked=is_watermarked
+                is_watermarked=is_watermarked,
+                export_only=export_only,
+                project_type=project_type
             )
             return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url, "is_watermarked": is_watermarked}
         except Exception as e:

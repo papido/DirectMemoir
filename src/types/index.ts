@@ -53,6 +53,7 @@ export interface StoryRoom {
   active_claim_username?: string | null;
   active_claim_expires_at?: string | null;
   final_stitch_at?: string | null;
+  restitches_used?: number;
   last_scene_rendered_at?: string | null;
   created_at: string;
   members_count?: number;
@@ -85,6 +86,7 @@ export interface ShortMovieItem {
   active_claim_expires_at?: string | null;
   final_stitch_at?: string | null;
   final_stitch_skipped?: boolean;
+  restitches_used?: number;
   last_scene_rendered_at?: string | null;
   video_expires_at?: string | null;
   empty_since_at?: string | null;

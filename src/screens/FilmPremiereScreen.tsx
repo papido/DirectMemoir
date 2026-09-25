@@ -84,6 +84,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         room.master_watermarked_url || (room.is_watermarked ? urlToSave : null),
       title: room.title || "DirectMemoir_Film",
       roomId: room.id,
+      projectType: room.project_type,
       clipUrls: room.block_video_urls || [],
       audioUrl: room.final_song_url,
       isWatermarked: Boolean(room.is_watermarked),

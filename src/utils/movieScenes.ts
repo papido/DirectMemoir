@@ -10,3 +10,49 @@ export function movieSceneCount(
     ? sceneCount!
     : 3;
 }
+
+/** Ignore scene URLs saved under a different short movie in the same room. */
+export function movieClipUrl(
+  url: unknown,
+  roomId: string,
+  movieId: string,
+): string | null {
+  if (
+    typeof url !== "string" ||
+    !url.trim() ||
+    url === "master_stitched_playlist"
+  ) {
+    return null;
+  }
+  const moviesPath = `/rooms/${roomId}/movies/`;
+  if (url.includes(moviesPath) && !url.includes(`${moviesPath}${movieId}/`)) {
+    return null;
+  }
+  return url;
+}
+
+/** Earlier app versions also kept the full scene in shot_1_video_url. */
+export function recoverMovieSceneClip(
+  turn: { shot_1_video_url?: unknown } | null | undefined,
+  roomId: string,
+  movieId: string,
+  sceneIndex: number,
+): string | null {
+  const shotUrl = movieClipUrl(turn?.shot_1_video_url, roomId, movieId);
+  return shotUrl?.includes(
+    `/rooms/${roomId}/movies/${movieId}/scene_${sceneIndex}_`,
+  )
+    ? shotUrl
+    : null;
+}
+
+/** A partial turn refresh must not erase clips in earlier scene slots. */
+export function mergeMovieSceneBlocks(
+  savedBlocks: readonly string[],
+  refreshedBlocks: readonly string[],
+): string[] {
+  return Array.from(
+    { length: Math.max(savedBlocks.length, refreshedBlocks.length) },
+    (_, index) => refreshedBlocks[index] || savedBlocks[index] || "",
+  );
+}

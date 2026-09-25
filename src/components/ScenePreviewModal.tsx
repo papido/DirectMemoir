@@ -18,8 +18,9 @@ import {
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
-import { requestStitchedVideo, saveVideoToDevice } from "../services/sharing";
+import { promptAndSaveVideo } from "../services/sharing";
 import { ActivityIndicator, Alert } from "react-native";
+import type { ProjectType } from "../types";
 
 interface ScenePreviewModalProps {
   videoUrl: string;
@@ -32,6 +33,7 @@ interface ScenePreviewModalProps {
   canSave?: boolean;
   roomId?: string;
   movieId?: string;
+  projectType?: ProjectType;
   clipUrls?: string[];
   onClose: () => void;
 }
@@ -47,6 +49,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   canSave = false,
   roomId,
   movieId,
+  projectType,
   clipUrls,
   onClose,
 }) => {
@@ -131,7 +134,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
 
   const hasPrompt = Boolean(prompt && prompt.trim());
 
-  const handleDownloadVideo = async () => {
+  const handleDownloadVideo = () => {
     const targetUrl = activeVideoUrl;
     if (
       !targetUrl ||
@@ -146,59 +149,23 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       return;
     }
 
-    setIsSaving(true);
-    try {
-      let saveUrl = targetUrl;
-      const needsCleanMaster =
-        canSave &&
-        (watermarked ||
-          targetUrl.includes("_watermarked") ||
-          targetUrl === "master_stitched_playlist");
-
-      if (needsCleanMaster) {
-        const sourceClips = (clipUrls || []).filter(Boolean);
-        if (sourceClips.length === 0) {
-          Alert.alert(
-            "Clean Video Unavailable",
-            "The clean master video could not be prepared because its scene clips are unavailable.",
-          );
-          return;
-        }
-
-        const cleanMasterUrl = await requestStitchedVideo({
-          clipUrls: sourceClips,
-          audioUrl,
-          roomId,
-          movieId,
-          isWatermarked: false,
-        });
-        if (!cleanMasterUrl) {
-          Alert.alert(
-            "Save Failed",
-            "Could not prepare a clean copy of this master video. Please try again.",
-          );
-          return;
-        }
-        saveUrl = cleanMasterUrl;
-      }
-
-      const result = await saveVideoToDevice(
-        saveUrl,
-        title || "DirectMemoir_Video",
-      );
-      if (!result.success) {
-        Alert.alert("Save Failed", result.error || "Could not save the video.");
-        return;
-      }
-
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 3000);
-      Alert.alert("Video Saved", "Saved to your photo library without the app watermark.");
-    } catch (err: any) {
-      Alert.alert("Save Failed", err?.message || "Could not save the video.");
-    } finally {
-      setIsSaving(false);
-    }
+    promptAndSaveVideo({
+      videoUrl: targetUrl,
+      watermarkedUrl: watermarked ? targetUrl : null,
+      title,
+      roomId,
+      movieId,
+      projectType,
+      clipUrls: canSave ? clipUrls : [targetUrl],
+      audioUrl,
+      isWatermarked: watermarked,
+      onStartSaving: () => setIsSaving(true),
+      onFinishSaving: () => setIsSaving(false),
+      onSuccess: () => {
+        setSavedSuccess(true);
+        setTimeout(() => setSavedSuccess(false), 3000);
+      },
+    });
   };
 
   return (

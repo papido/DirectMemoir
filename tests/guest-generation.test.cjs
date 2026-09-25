@@ -96,13 +96,13 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_share
 }).outputText,{exports:exportsObject,Request,Response,console:{error(){}}});
 const guard=exportsObject.handleMeteredGeneration;
 function fixture({valid=true,owner=user,member=false,reservation={accepted:true},success=true}={}) {
- const calls=[]; let generated=0;
+ const calls=[]; let generated=0; let seenBody;
  const db={auth:{getUser:async()=>({data:{user:valid?{id:user}:null}})},
   from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:table==='story_rooms'?{id:room,created_by:owner}:member?{user_id:user}:null})};return chain;},
   rpc:async(name,args)=>{calls.push([name,args]);return{data:name==='reserve_generation'?reservation:null};}};
- const generate=async req=>{generated++; const body=await req.json(); assert.equal(body.room.created_by,owner);
+ const generate=async req=>{generated++; const body=await req.json(); seenBody=body; assert.equal(body.room.created_by,owner);
   return new Response(JSON.stringify({success}),{status:success?200:500});};
- return {calls,generated:()=>generated,send:(body={},token=true)=>guard(new Request('https://example.invalid',{
+ return {calls,generated:()=>generated,seenBody:()=>seenBody,send:(body={},token=true)=>guard(new Request('https://example.invalid',{
   method:'POST',headers:token?{Authorization:'Bearer token'}:{},body:JSON.stringify({requestId:job,roomId:room,...body})
  }),db,generate)};
 }
@@ -127,8 +127,36 @@ test('metering cannot be bypassed by spoofed owner, depleted credits or request 
  assert.equal(f.calls[0][1].p_user_id,user);assert.equal(f.calls[0][1].p_cost,1);
  assert.equal(f.calls[1][1].p_success,true);
 });
-test('only watermarked stitches are free; failures settle a refund server-side',async()=>{
- const free=fixture();await free.send({isFinal:true,is_watermarked:true});assert.equal(free.calls[0][1].p_cost,0);
- const paid=fixture({success:false});await paid.send({isFinal:true,is_watermarked:false});
+test('all final stitches are free and watermarked; clean exports cost one credit',async()=>{
+ const free=fixture();await free.send({isFinal:true,is_watermarked:false});
+ assert.equal(free.calls[0][1].p_cost,0);
+ assert.equal(free.seenBody().is_watermarked,true);
+ const paid=fixture({success:false});await paid.send({exportClean:true,isFinal:false});
  assert.equal(paid.calls[0][1].p_cost,1);assert.equal(paid.calls[1][1].p_success,false);
+ const freeExport=fixture();await freeExport.send({exportWatermarked:true});
+ assert.equal(freeExport.calls[0][1].p_cost,0);
+});
+
+test('one initial stitch and five restitches are allowed per short movie',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+   create table public.story_rooms(id uuid primary key,final_stitch_at timestamptz);`);
+  await db.exec(fs.readFileSync('supabase/migrations/20260925130000_limit_movie_restitches.sql','utf8'));
+  await db.query('insert into public.story_rooms(id) values($1)',[room]);
+  const failed=(await db.query('select reserve_movie_stitch($1,$2,$3) as result',[room,'movie_123',job])).rows[0].result;
+  assert.equal(failed.accepted,true);
+  const busy=(await db.query('select reserve_movie_stitch($1,$2,$3) as result',[room,'movie_123',other])).rows[0].result;
+  assert.equal(busy.status,'in_progress');
+  assert.equal((await db.query('select settle_movie_stitch($1,$2,$3,false) as count',[room,'movie_123',job])).rows[0].count,0);
+  for(let i=0;i<6;i++){
+   const requestId=`40000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
+   const admission=(await db.query('select reserve_movie_stitch($1,$2,$3) as result',[room,'movie_123',requestId])).rows[0].result;
+   assert.equal(admission.accepted,true);
+   const count=(await db.query('select settle_movie_stitch($1,$2,$3,true) as count',[room,'movie_123',requestId])).rows[0].count;
+   assert.equal(count,i+1);
+  }
+  const denied=(await db.query('select reserve_movie_stitch($1,$2,$3) as result',[room,'movie_123',job])).rows[0].result;
+  assert.equal(denied.status,'limit_reached');
+ } finally {await db.close();}
 });

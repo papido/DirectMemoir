@@ -191,6 +191,10 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
     }
 
+    const { error: usageError } = await supabase.from("movie_stitch_usage")
+      .delete().eq("room_id", roomId).eq("movie_id", movieId);
+    if (usageError) throw usageError;
+
     return response(200, {
       success: true,
       ...deletion,

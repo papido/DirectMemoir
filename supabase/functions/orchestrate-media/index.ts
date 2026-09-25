@@ -319,12 +319,86 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     }
 
+    // The room's story_turns rows belong to its original movie. Other short
+    // movies have the same scene numbers, so they must use their own turns.
+    const isPrimaryMovie =
+      (targetMovieId || room.movie_id || roomId) === roomId;
+
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
     const totalScenes = isFriendsHighlights && Number.isInteger(snapshotSceneCount) &&
         snapshotSceneCount >= 1 && snapshotSceneCount <= 6
       ? snapshotSceneCount
       : 3;
+
+    // A clean download is rendered only after the save choice has reserved one
+    // credit in generationGuard. It does not replace the watermarked master.
+    if (body.exportClean === true || body.exportWatermarked === true) {
+      const movieId = targetMovieId || roomId;
+      const clips = Array.isArray(body.clipUrls) ? body.clipUrls : [];
+      const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
+      const allowedPath = `/rooms/${roomId}/movies/${movieId}/`;
+      const sourceBases = [
+        Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL"),
+        `${supabaseUrl}/storage/v1/object/public/story-media`,
+      ].filter(Boolean).map((base) => base!.replace(/\/$/, ""));
+      const isOwnedSource = (url: unknown): boolean => {
+        if (typeof url !== "string" || !sourceBases.some((base) => url.startsWith(`${base}/`))) return false;
+        try {
+          const path = new URL(url).pathname;
+          return path.startsWith(allowedPath) || path.includes(allowedPath) ||
+            (movieId === roomId && /\/(?:scene_\d+_|master_film_)/.test(path) &&
+              path.includes(`/rooms/${roomId}/`));
+        } catch { return false; }
+      };
+      if (!movieIdPattern.test(movieId) || clips.length < 1 || clips.length > 6 ||
+          (body.exportWatermarked === true && clips.length !== 1) ||
+          clips.some((url: unknown) => !isOwnedSource(url))) {
+        return Response.json({ error: "The source scenes are unavailable for a clean export." }, { status: 400, headers: corsHeaders });
+      }
+      const { data: usage, error: usageError } = await supabase
+        .from("movie_stitch_usage")
+        .select("successful_stitches")
+        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (usageError) throw usageError;
+      if (body.exportClean === true && clips.length > 1 && !usage?.successful_stitches && !(movieId === roomId && room.final_stitch_at)) {
+        return Response.json({ error: "Stitch the watermarked master before saving a clean copy." }, { status: 400, headers: corsHeaders });
+      }
+      if (body.exportClean === true && clips.length === 1 &&
+          /(?:_watermarked|\/watermarked_)/i.test(clips[0])) {
+        return Response.json({ error: "The original scene clip is required for a clean save." }, { status: 400, headers: corsHeaders });
+      }
+      if (clips.length === 1 && body.exportClean === true) {
+        // Scene sources are already clean. The metered guard charges for access
+        // to the clean save; re-encoding would shorten a 10-second scene.
+        return Response.json({ success: true, exportUrl: clips[0] }, { headers: corsHeaders });
+      }
+      const modalRes = await fetch(modalFfmpegWebhook, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
+          room_id: roomId, movie_id: movieId,
+          project_type: body.projectType === "friends_highlights"
+            ? "friends_highlights"
+            : body.projectType === "micro_scene"
+              ? "micro_scene"
+              : room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
+          video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
+          master_audio_url: body.audioUrl || room.final_song_url || "",
+          supabase_url: supabaseUrl, service_role_key: supabaseServiceKey,
+          access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+          is_watermarked: body.exportWatermarked === true, export_only: true,
+          preserve_single_scene: clips.length === 1,
+        }),
+      });
+      const modalData = await modalRes.json().catch(() => ({}));
+      const exportUrl = modalData.master_video_url;
+      if (!modalRes.ok || modalData.success !== true || typeof exportUrl !== "string" || !isR2PublicUrl(exportUrl)) {
+        return Response.json({ error: "Could not prepare the video. Any reserved credit was refunded." }, { status: 502, headers: corsHeaders });
+      }
+      return Response.json({ success: true, exportUrl }, { headers: corsHeaders });
+    }
 
     // 2. Fetch Turns (strictly prioritize client payload turns for the active movie being directed)
     let allTurns: TurnData[] = [];
@@ -334,7 +408,7 @@ async function generateMedia(req: Request): Promise<Response> {
       console.log(
         `🎬 [orchestrate-media] Using ${allTurns.length} client payload turns for active movie`,
       );
-    } else if (isUuid) {
+    } else if (isUuid && isPrimaryMovie) {
       try {
         const { data: turnsData, error: turnsError } = await supabase
           .from("story_turns")
@@ -383,14 +457,7 @@ async function generateMedia(req: Request): Promise<Response> {
         "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
       let masterVideoUrl: string | null = null;
       let stitchFailureReason = "The video stitch could not be completed. Please try again.";
-      const isWatermarked =
-        body.is_watermarked !== undefined
-          ? Boolean(body.is_watermarked)
-          : bodyRoom?.is_watermarked !== undefined
-            ? Boolean(bodyRoom.is_watermarked)
-            : room?.is_watermarked !== undefined
-              ? Boolean(room.is_watermarked)
-              : true;
+      const isWatermarked = true;
 
       // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
       if (allClipUrls.length < totalScenes) {
@@ -398,6 +465,19 @@ async function generateMedia(req: Request): Promise<Response> {
           JSON.stringify({ error: `All ${totalScenes} scene clips are required before stitching.` }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
+      }
+
+      const movieId = targetMovieId || roomId;
+      const { data: stitchReservation, error: reservationError } = await supabase.rpc("reserve_movie_stitch", {
+        p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId,
+      });
+      if (reservationError) throw reservationError;
+      if (!stitchReservation?.accepted) {
+        const limitReached = stitchReservation?.status === "limit_reached";
+        return Response.json({ error: limitReached
+          ? "This short movie has used all 5 free re-stitches."
+          : "A stitch is already in progress for this short movie." },
+          { status: limitReached ? 403 : 429, headers: corsHeaders });
       }
 
       if (modalFfmpegWebhook) {
@@ -412,8 +492,10 @@ async function generateMedia(req: Request): Promise<Response> {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
               room_id: roomId,
               movie_id: targetMovieId || room?.movie_id || roomId,
+              project_type: room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
               video_clip_urls: workerClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
@@ -458,14 +540,22 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       if (!masterVideoUrl) {
+        await supabase.rpc("settle_movie_stitch", {
+          p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId, p_success: false,
+        });
         return new Response(
           JSON.stringify({ error: stitchFailureReason }),
           { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
 
+      const { data: stitchCount, error: settleError } = await supabase.rpc("settle_movie_stitch", {
+        p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId, p_success: true,
+      });
+      if (settleError || typeof stitchCount !== "number") throw settleError || new Error("Could not record the stitch");
+
       // Stitched master cuts have no scheduled expiration in either mode.
-      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
+      const isPrimaryRoomMovie = movieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
           await supabase
@@ -502,6 +592,7 @@ async function generateMedia(req: Request): Promise<Response> {
           masterVideoUrl,
           masterWatermarkedUrl: isWatermarked ? masterVideoUrl : null,
           is_watermarked: isWatermarked,
+          restitchesUsed: Math.max(0, stitchCount - 1),
           allClipUrls,
           status: "completed",
           message: "Master film rendered via Modal FFmpeg",
@@ -1115,7 +1206,7 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       // Save 5s shots, clip, last frame, and matching audio segment directly to this story turn
-      if (isUuid) {
+      if (isUuid && isPrimaryMovie) {
         const turnId = currentBlockTurns[i]?.id;
         const turnIdx = currentBlockTurns[i]?.turn_index || overallSceneIdx;
         try {
@@ -1179,8 +1270,8 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
 
-    // Restitch reads story_turns first, so publish the R2 URL there too.
-    if (isUuid) {
+    // Only the original room movie stores its clip URL in story_turns.
+    if (isUuid && isPrimaryMovie) {
       const currentTurnId = currentBlockTurns[0]?.id;
       let turnUpdate = supabase.from("story_turns")
         .update({
@@ -1230,14 +1321,7 @@ async function generateMedia(req: Request): Promise<Response> {
     const finalLastFrameUrl =
       lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
     const isFinalCompletion = isFinal === true;
-    const isWatermarked =
-      body.is_watermarked !== undefined
-        ? Boolean(body.is_watermarked)
-        : bodyRoom?.is_watermarked !== undefined
-          ? Boolean(bodyRoom.is_watermarked)
-          : room?.is_watermarked !== undefined
-            ? Boolean(room.is_watermarked)
-            : true;
+    const isWatermarked = true;
 
     let masterVideoUrl = storedVideoUrl;
 
@@ -1249,7 +1333,7 @@ async function generateMedia(req: Request): Promise<Response> {
 
       // 1. Collect all video clips across all scenes
       let allClipUrls: string[] = [];
-      if (isUuid) {
+      if (isUuid && isPrimaryMovie) {
         try {
           const { data: refreshedTurns } = await supabase
             .from("story_turns")
@@ -1305,8 +1389,10 @@ async function generateMedia(req: Request): Promise<Response> {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
               room_id: roomId,
               movie_id: targetMovieId,
+              project_type: room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
               video_clip_urls: workerClipUrls,
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
@@ -1357,8 +1443,7 @@ async function generateMedia(req: Request): Promise<Response> {
 
       // Stitched master cuts have no scheduled expiration in either mode.
 
-      const isPrimaryRoomMovie = !targetMovieId || targetMovieId === roomId;
-      if (isUuid && isPrimaryRoomMovie) {
+      if (isUuid && isPrimaryMovie) {
         try {
           await supabase
             .from("story_rooms")
@@ -1410,15 +1495,14 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     } else {
       // Intermediate scene: keep room open for next turn, update last_scene_rendered_at, and release claim
-      const isPrimaryRoomMovie = !room.movie_id || room.movie_id === roomId;
       if (isUuid) {
         try {
           await supabase
             .from("story_rooms")
             .update({
-              ...(isPrimaryRoomMovie
+              status: "in_progress",
+              ...(isPrimaryMovie
                 ? {
-                    status: "in_progress",
                     block_video_urls: updatedBlockUrls,
                     last_frame_url: finalLastFrameUrl,
                     final_video_url: storedVideoUrl,

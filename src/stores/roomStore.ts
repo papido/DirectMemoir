@@ -1489,21 +1489,24 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 .eq("id", targetRoomId);
             }
 
-            // Always update story_turns directly for the scene
-            const updatePayload: Record<string, any> = {
-              clip_video_url: currentClipVideo,
-              shot_1_video_url: shot1Video,
-              shot_2_video_url: shot2Video,
-              generated_at: generatedAt,
-              ...(extractedLastFrame
-                ? { last_frame_url: extractedLastFrame }
-                : {}),
-            };
-            await supabase
-              .from("story_turns")
-              .update(updatePayload)
-              .eq("room_id", targetRoomId)
-              .eq("turn_index", sceneNum);
+            // story_turns belongs to the original room movie. Later short
+            // movies keep their turns in their own cached movie entry.
+            if (isPrimaryRoomMovie) {
+              const updatePayload: Record<string, any> = {
+                clip_video_url: currentClipVideo,
+                shot_1_video_url: shot1Video,
+                shot_2_video_url: shot2Video,
+                generated_at: generatedAt,
+                ...(extractedLastFrame
+                  ? { last_frame_url: extractedLastFrame }
+                  : {}),
+              };
+              await supabase
+                .from("story_turns")
+                .update(updatePayload)
+                .eq("room_id", targetRoomId)
+                .eq("turn_index", sceneNum);
+            }
           } catch (syncErr) {
             console.warn("Supabase turn clip sync warning:", syncErr);
           }
@@ -1676,7 +1679,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           const info = err.contentViolation || {};
 
           // Remove unrendered flagged turn from Supabase so it does not persist
-          if (targetRoomId && !targetRoomId.startsWith("room_")) {
+          if (isPrimaryRoomMovie && targetRoomId && !targetRoomId.startsWith("room_")) {
             supabase
               .from("story_turns")
               .delete()

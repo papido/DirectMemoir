@@ -405,6 +405,7 @@ export interface PromptAndSaveVideoParams {
   title: string;
   roomId?: string;
   movieId?: string;
+  projectType?: "friends_highlights" | "micro_scene";
   clipUrls?: string[];
   audioUrl?: string | null;
   isWatermarked?: boolean;
@@ -415,70 +416,52 @@ export interface PromptAndSaveVideoParams {
 }
 
 /**
- * Request Modal FFmpeg cloud worker to stitch clips and optionally burn the DirectMemoir watermark.
+ * Export a copy through the metered Edge Function. Clean copies reserve one
+ * server-side credit; watermarked copies are free.
  */
 export async function requestStitchedVideo({
   clipUrls,
   audioUrl,
   roomId,
   movieId,
-  isWatermarked = false,
+  projectType,
+  isWatermarked = true,
 }: {
   clipUrls: string[];
   audioUrl?: string | null;
   roomId?: string;
   movieId?: string;
+  projectType?: "friends_highlights" | "micro_scene";
   isWatermarked?: boolean;
 }): Promise<string | null> {
-  const supabaseUrl =
-    process.env.EXPO_PUBLIC_SUPABASE_URL ||
-    "https://xglkynabkhbusmgsnnga.supabase.co";
-  const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
-  const modalWebhook =
-    "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
-
   const videoClips = (clipUrls || []).filter(Boolean);
-  if (videoClips.length === 0) return null;
+  if (videoClips.length === 0 || !roomId) return null;
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) return null;
-
-  try {
-    console.log(
-      `⚡ [sharing] Requesting Modal FFmpeg stitch (watermarked: ${isWatermarked}, clips: ${videoClips.length})...`,
-    );
-    const res = await fetch(modalWebhook, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        room_id: roomId || "export_room",
-        movie_id: movieId || roomId || "export_movie",
-        video_clip_urls: videoClips,
-        master_audio_url: audioUrl || "",
-        supabase_url: supabaseUrl,
-        service_role_key: anonKey,
-        access_token: session.access_token,
-        is_watermarked: isWatermarked,
-      }),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.master_video_url) {
-        console.log(
-          `✅ [sharing] Modal FFmpeg returned video: ${data.master_video_url}`,
-        );
-        return data.master_video_url;
-      }
-    } else {
-      console.warn(
-        `Modal stitch worker returned HTTP ${res.status}:`,
-        await res.text(),
-      );
+  const requestId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 3) | 8).toString(16);
+  });
+  const { data, error } = await supabase.functions.invoke("orchestrate-media", {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    body: {
+      requestId, roomId, movieId: movieId || roomId, projectType,
+      clipUrls: videoClips, audioUrl,
+      exportWatermarked: isWatermarked,
+      exportClean: !isWatermarked,
+    },
+  });
+  await useAuthStore.getState().refreshProfile();
+  if (error || data?.success !== true || !data?.exportUrl) {
+    let message = data?.error || "Could not prepare the video.";
+    const context = (error as any)?.context;
+    if (context && typeof context.json === "function") {
+      const payload = await context.json().catch(() => null);
+      if (payload?.error) message = payload.error;
     }
-  } catch (err) {
-    console.warn("requestStitchedVideo error:", err);
+    throw new Error(message);
   }
-  return null;
+  return data.exportUrl;
 }
 
 /**
@@ -491,6 +474,7 @@ export function promptAndSaveVideo({
   title,
   roomId,
   movieId,
+  projectType,
   clipUrls,
   audioUrl,
   isWatermarked,
@@ -518,65 +502,39 @@ export function promptAndSaveVideo({
 
   const executeSave = async (isWatermarkedChoice: boolean) => {
     try {
+      const { status } = await MediaLibrary.requestPermissionsAsync();
+      if (status !== "granted") throw new Error("Photo library permission is required to save this video.");
       onStartSaving?.();
       let saveUrl = targetUrl;
 
       if (isWatermarkedChoice) {
         // If we already have a pre-rendered watermarked URL that is a real single MP4, use it
         if (
-          watermarkedUrl &&
-          watermarkedUrl !== "master_stitched_playlist" &&
-          (watermarkedUrl.startsWith("http://") ||
-            watermarkedUrl.startsWith("https://"))
+          (watermarkedUrl || (isWatermarked || targetUrl.includes("_watermarked") ? targetUrl : null)) &&
+          (watermarkedUrl || targetUrl) !== "master_stitched_playlist" &&
+          (watermarkedUrl || targetUrl).startsWith("http")
         ) {
-          saveUrl = watermarkedUrl;
+          saveUrl = watermarkedUrl || targetUrl;
         } else {
           // Request cloud FFmpeg worker to burn DirectMemoir preview watermark into video
-          const videoClips =
-            clipUrls && clipUrls.length > 0
-              ? clipUrls.filter(Boolean)
-              : targetUrl && targetUrl !== "master_stitched_playlist"
-                ? [targetUrl]
-                : [];
-          if (videoClips.length > 0) {
-            const generatedUrl = await requestStitchedVideo({
-              clipUrls: videoClips,
-              audioUrl,
-              roomId,
-              movieId,
-              isWatermarked: true,
-            });
-            if (generatedUrl) {
-              saveUrl = generatedUrl;
-            }
-          }
+          const generatedUrl = await requestStitchedVideo({
+            clipUrls: [targetUrl], audioUrl, roomId, movieId, projectType, isWatermarked: true,
+          });
+          if (!generatedUrl) throw new Error("Could not prepare the watermarked video.");
+          saveUrl = generatedUrl;
         }
       } else {
-        // Clean Cut (1 credit used)
-        if (
-          targetUrl === "master_stitched_playlist" ||
-          targetUrl.includes("_watermarked")
-        ) {
-          // Need clean stitched MP4
-          const videoClips =
-            clipUrls && clipUrls.length > 0
-              ? clipUrls.filter(Boolean)
-              : targetUrl && targetUrl !== "master_stitched_playlist"
-                ? [targetUrl]
-                : [];
-          if (videoClips.length > 0) {
-            const generatedCleanUrl = await requestStitchedVideo({
-              clipUrls: videoClips,
-              audioUrl,
-              roomId,
-              movieId,
-              isWatermarked: false,
-            });
-            if (generatedCleanUrl) {
-              saveUrl = generatedCleanUrl;
-            }
-          }
+        if ((isWatermarked || targetUrl.includes("_watermarked")) &&
+            (!clipUrls || clipUrls.filter(Boolean).length === 0)) {
+          throw new Error("The original scene clips are no longer available for a clean save.");
         }
+        const videoClips = clipUrls && clipUrls.length > 0
+          ? clipUrls.filter(Boolean) : [targetUrl];
+        const cleanUrl = await requestStitchedVideo({
+          clipUrls: videoClips, audioUrl, roomId, movieId, projectType, isWatermarked: false,
+        });
+        if (!cleanUrl) throw new Error("Could not prepare the clean video.");
+        saveUrl = cleanUrl;
       }
 
       const fileSuffix = isWatermarkedChoice
@@ -632,9 +590,6 @@ export function promptAndSaveVideo({
       );
       return;
     }
-
-    // Deduct 1 credit locally and on server (updateCreditsLocally syncs to Supabase)
-    useAuthStore.getState().updateCreditsLocally(-1);
 
     await executeSave(false);
   };

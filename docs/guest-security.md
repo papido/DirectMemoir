@@ -21,11 +21,19 @@ Before release:
 5. Monitor `generation_jobs` for old `reserved` rows and settlement errors. A new
    request recovers reservations older than two hours and refunds them exactly once.
 
-Each scene or clean master stitch reserves one server-side credit before provider
-work starts. A watermarked master stitch costs zero but still passes authentication,
-membership, idempotency, and rate-limit checks. Successful requests are recorded;
-failed requests are refunded atomically. Replaying a request ID returns its recorded
-result and does not regenerate or charge twice.
+Each scene render or clean video export reserves one server-side credit before
+provider work starts. The initial master stitch and up to five re-stitches per
+short movie are free and always watermarked. A watermarked save is free; the
+Save prompt offers a clean export for one credit. Authentication, membership,
+idempotency, and rate limits apply to both choices. Failed metered requests are
+refunded atomically. Replaying a request ID returns its recorded result and
+does not render or charge twice. Stitch attempts are counted only after a
+successful render. The legacy `stitch-film` endpoint is retired so it cannot
+bypass the per-movie limit.
+
+Clean exports of a stitched master require the original scene clips. The
+current seven-day source-clip cleanup means this choice is available only
+while those clips remain; the watermarked master can still be saved later.
 
 The device ID remains an extra welcome-credit signal. AsyncStorage device IDs can
 change after reinstall and can be forged by modified clients, so they cannot prove a

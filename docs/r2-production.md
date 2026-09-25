@@ -40,10 +40,17 @@ access, add an authenticated delivery layer before enabling the public domain.
    in Modal Secrets, never in the app build or webhook body. If the original
    R2 secret access key is no longer available, create a new bucket-scoped R2
    API token for Modal; existing Supabase function secrets can stay as they are.
+   For stitch authorization, set the same `MODAL_STITCH_SHARED_SECRET` in Modal
+   and Supabase. Until that is configured, both services use their existing
+   matching `R2_SECRET_ACCESS_KEY`. Deploy the updated worker and Edge Function
+   together: the worker now rejects direct app calls to its stitch endpoint.
 3. Deploy `serverless-gpu/ffmpeg_pipeline_worker.py` to Modal. Deploy the
    Supabase functions `r2-upload-url`, `orchestrate-media`, `stitch-film`, and
    `cleanup-expired-videos`. Release the updated mobile app after the functions
    and custom domain are live.
+   Apply `20260925130000_limit_movie_restitches.sql` before deploying
+   `orchestrate-media`, then deploy `delete-short-movie` as well. The old
+   `stitch-film` endpoint now returns HTTP 410.
 4. For browser builds, configure R2 bucket CORS to allow `PUT` with
    `Content-Type` from your web origin. Native iOS and Android uploads do not
    require browser CORS.

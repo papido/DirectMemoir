@@ -65,7 +65,12 @@ import {
 import { THEME } from "../constants/theme";
 import { isFrameScreenshot } from "../services/videoFrame";
 import { sceneStorageLabel } from "../utils/videoExpiration";
-import { movieSceneCount } from "../utils/movieScenes";
+import {
+  movieClipUrl,
+  movieSceneCount,
+  mergeMovieSceneBlocks,
+  recoverMovieSceneClip,
+} from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type { ShortMovieItem };
@@ -138,9 +143,7 @@ const refreshShortMovieVideos = (
         block_video_urls: [],
         final_video_url: hasMaster ? movie.final_video_url : null,
         master_video_url: hasMaster ? movie.master_video_url : null,
-        master_watermarked_url: hasMaster
-          ? movie.master_watermarked_url
-          : null,
+        master_watermarked_url: hasMaster ? movie.master_watermarked_url : null,
         turns: (Array.isArray(movie.turns) ? movie.turns : []).map((turn) => ({
           ...turn,
           clip_video_url: null,
@@ -164,11 +167,12 @@ const refreshShortMovieVideos = (
       priorEmptySince < lastRenderedAt)
       ? null
       : priorEmptySince) ??
-    (sceneExpired && (hadVideo || parsedTime(movie.last_scene_rendered_at) !== null)
-      ? sceneExpiresAt ?? now
+    (sceneExpired &&
+    (hadVideo || parsedTime(movie.last_scene_rendered_at) !== null)
+      ? (sceneExpiresAt ?? now)
       : lastRenderedAt !== null
         ? now
-        : parsedTime(movie.created_at) ?? now);
+        : (parsedTime(movie.created_at) ?? now));
   return {
     ...withoutExpiredScenes,
     empty_since_at: new Date(emptySince).toISOString(),
@@ -176,8 +180,8 @@ const refreshShortMovieVideos = (
 };
 
 const emptyShortMovieExpiresAt = (movie: ShortMovieItem): number | null => {
-  const emptySince = parsedTime(movie.empty_since_at) ??
-    parsedTime(movie.created_at);
+  const emptySince =
+    parsedTime(movie.empty_since_at) ?? parsedTime(movie.created_at);
   return emptySince === null
     ? null
     : emptySince + EMPTY_SHORT_MOVIE_LIFETIME_MS;
@@ -434,9 +438,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             storeMovieId && movieItem.id === storeMovieId,
           );
 
+          const ownClip = (url: unknown) =>
+            movieClipUrl(url, selectedRoom.id, movieItem.id);
+          const recoverSceneClip = (turn: any, sceneIndex: number) =>
+            recoverMovieSceneClip(
+              turn,
+              selectedRoom.id,
+              movieItem.id,
+              sceneIndex,
+            );
+
           const existingTurns = movieItem.turns || [];
           const movieSavedBlocks = Array.isArray(movieItem.block_video_urls)
-            ? movieItem.block_video_urls
+            ? movieItem.block_video_urls.map((url) => ownClip(url) || "")
             : [];
           const roomSavedBlocks =
             movieItem.id === selectedRoom.id &&
@@ -468,22 +482,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             const sanitizedBlock =
               idx > 0 && rawBlock && rawBlock === b0 ? null : rawBlock;
             const turnIdx = et.turn_index || idx + 1;
+            const savedTurnClip = ownClip(et.clip_video_url);
+            const storeTurnClip = ownClip(storeTurn?.clip_video_url);
             const isDupOfB0 =
               turnIdx > 1 &&
-              ((et.clip_video_url && et.clip_video_url === b0) ||
-                (storeTurn?.clip_video_url && storeTurn.clip_video_url === b0));
-            const isSceneActivelyGenerating =
-              storeState.isGenerating &&
-              (storeState.generatingSceneIndex === turnIdx ||
-                storeState.activeRoom?.target_scene_index === turnIdx ||
-                storeState.activeRoom?.current_block_index === turnIdx);
-            const resolvedClip = isSceneActivelyGenerating
+              ((savedTurnClip && savedTurnClip === b0) ||
+                (storeTurnClip && storeTurnClip === b0));
+            // Rendering is a display state. Keep the saved clip available if a
+            // retake fails, and never clear another movie's matching scene.
+            const resolvedClip = isDupOfB0
               ? null
-              : isDupOfB0
-                ? null
-                : storeTurn?.clip_video_url !== undefined
-                  ? storeTurn.clip_video_url
-                  : et.clip_video_url || sanitizedBlock || null;
+              : storeTurnClip || savedTurnClip || sanitizedBlock ||
+                recoverSceneClip(et, turnIdx) || null;
             return {
               ...et,
               ...(storeTurn || {}),
@@ -499,23 +509,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 st?.turn_index &&
                 !mergedTurns.find((mt) => mt.turn_index === st.turn_index)
               ) {
-                const isSceneActivelyGenerating =
-                  storeState.isGenerating &&
-                  (storeState.generatingSceneIndex === st.turn_index ||
-                    storeState.activeRoom?.target_scene_index ===
-                      st.turn_index ||
-                    storeState.activeRoom?.current_block_index ===
-                      st.turn_index);
+                const storeClip = ownClip(st.clip_video_url);
                 const isDupOfB0 =
                   st.turn_index > 1 &&
-                  st.clip_video_url &&
-                  st.clip_video_url === b0;
+                  storeClip &&
+                  storeClip === b0;
                 mergedTurns.push({
                   ...st,
-                  clip_video_url:
-                    isSceneActivelyGenerating || isDupOfB0
-                      ? null
-                      : st.clip_video_url,
+                  clip_video_url: isDupOfB0
+                    ? null
+                    : storeClip || recoverSceneClip(st, st.turn_index),
                 });
               }
             }
@@ -552,10 +555,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               finalBlocks[mt.turn_index - 1] = mt.clip_video_url;
             }
           }
-          const resolvedBlocks =
-            finalBlocks.length >= movieSavedBlocks.length
-              ? finalBlocks
-              : movieSavedBlocks;
+          const resolvedBlocks = mergeMovieSceneBlocks(
+            movieSavedBlocks,
+            finalBlocks,
+          );
 
           const isThisPrimary = movieItem.id === selectedRoom.id;
           const isPrimaryOnlyMovie = isThisPrimary && list.length === 1;
@@ -588,7 +591,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : null),
             final_stitch_at:
               movieItem.final_stitch_at ||
-              (isPrimaryOnlyMovie ? selectedRoom.final_stitch_at || null : null),
+              (isPrimaryOnlyMovie
+                ? selectedRoom.final_stitch_at || null
+                : null),
             last_scene_rendered_at:
               movieItem.last_scene_rendered_at ||
               (isPrimaryOnlyMovie
@@ -596,7 +601,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : null),
             video_expires_at:
               movieItem.video_expires_at ||
-              (isPrimaryOnlyMovie ? selectedRoom.video_expires_at || null : null),
+              (isPrimaryOnlyMovie
+                ? selectedRoom.video_expires_at || null
+                : null),
             character_a_url:
               movieItem.character_a_url !== undefined
                 ? movieItem.character_a_url
@@ -652,8 +659,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           const doneBlocksCount = movieBlocks.filter(Boolean).length;
           const doneClips = Math.max(doneTurnsCount, doneBlocksCount);
           const hasStitchedMaster =
-            hasFinalStitch(m) ||
-            isStitchedMasterUrl(m.master_watermarked_url);
+            hasFinalStitch(m) || isStitchedMasterUrl(m.master_watermarked_url);
           // If all scenes aren't done, it cannot have a final master stitch
           if (doneClips < reqScenes && !hasStitchedMaster) {
             return {
@@ -886,8 +892,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       baseTurns.length > 0 &&
       Boolean(activeRoom?.movie_id && activeRoom.movie_id === currentMovie.id);
 
-    const isGeneratingMovie =
-      !generatingMovieId || generatingMovieId === currentMovie.id;
+    const isGeneratingMovie = generatingMovieId === currentMovie.id;
 
     const map = new Map<number, any>();
     for (const t of movieTurns) {
@@ -938,9 +943,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             ((t.clip_video_url && t.clip_video_url === b0) ||
               (existing?.clip_video_url && existing.clip_video_url === b0));
           const candidateClip =
-            t.clip_video_url !== undefined
-              ? t.clip_video_url
-              : existing?.clip_video_url || fallback;
+            t.clip_video_url || existing?.clip_video_url || fallback;
           const safeClip = isTurnGenerating
             ? null
             : isTurnDupB0
@@ -1076,21 +1079,27 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     currentMovie.scene_count,
   );
   const totalScenesInCarousel = requiredScenes;
-  const allScenesCompleted =
-    Array.from({ length: requiredScenes }, (_, i) => i + 1).every((sceneNum) =>
-      activeTurns.some(
-        (turn) => turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
-      ),
-    );
+  const allScenesCompleted = Array.from(
+    { length: requiredScenes },
+    (_, i) => i + 1,
+  ).every((sceneNum) =>
+    activeTurns.some(
+      (turn) =>
+        turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
+    ),
+  );
   const completedSceneCount = Array.from(
     { length: requiredScenes },
     (_, i) => i + 1,
   ).filter((sceneNum) =>
     activeTurns.some(
-      (turn) => turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
+      (turn) =>
+        turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
     ),
   ).length;
-  const masterCutLabel = isFriendsHighlights ? "Master Cut" : "24s Master Cut";
+  const masterCutLabel = isFriendsHighlights
+    ? "All Scenes Master Cut"
+    : "24s Master Cut";
 
   const isPrimaryOnlyMovie =
     isSelectedMovieActiveRoom && shortMovies.length === 1;
@@ -1205,7 +1214,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     !isGenerating &&
     !isStitching &&
     (shortMovies.length === 0 ||
-      (canProceedPastMovie(shortMovies[0]) && canProceedPastMovie(currentMovie)));
+      (canProceedPastMovie(shortMovies[0]) &&
+        canProceedPastMovie(currentMovie)));
 
   // Fetch user rooms from database on mount or when user changes
   useEffect(() => {
@@ -1289,16 +1299,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           for (const st of turns) {
             if (st?.turn_index) {
               const match = turnMap.get(st.turn_index);
-              const isTurnActivelyGenerating =
-                isGenerating &&
-                (generatingSceneIndex === st.turn_index ||
-                  activeRoom?.target_scene_index === st.turn_index ||
-                  activeRoom?.current_block_index === st.turn_index);
-              const safeClip = isTurnActivelyGenerating
-                ? null
-                : st.clip_video_url !== undefined
-                  ? st.clip_video_url
-                  : match?.clip_video_url;
+              const safeClip =
+                st.clip_video_url || match?.clip_video_url || null;
               turnMap.set(st.turn_index, {
                 ...(match || {}),
                 ...st,
@@ -1564,7 +1566,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     const storeState = useRoomStore.getState();
     const movieIsGenerating =
       storeState.isGenerating &&
-      (!storeState.generatingMovieId || storeState.generatingMovieId === movie.id);
+      (!storeState.generatingMovieId ||
+        storeState.generatingMovieId === movie.id);
     const movieIsStitching = isStitching && currentMovie.id === movie.id;
     if (movieIsGenerating || movieIsStitching || deletingMovieId) {
       Alert.alert(
@@ -1602,7 +1605,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               setShortMovies(updated);
 
               const deletedMovieWasSelected = selectedMovieId === movie.id;
-              if ((isLastMovie || updated.length === 0) && deletedMovieWasSelected) {
+              if (
+                (isLastMovie || updated.length === 0) &&
+                deletedMovieWasSelected
+              ) {
                 setSelectedMovieId(null);
               } else if (deletedMovieWasSelected) {
                 const nextMovie = updated[0];
@@ -1644,16 +1650,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       final_stitch_at: nextMovie.final_stitch_at || null,
                     }
                   : isPrimaryMovie
-                    ? { ...currentActiveRoom, ...clearedRoomMedia, movie_id: selectedRoom.id }
+                    ? {
+                        ...currentActiveRoom,
+                        ...clearedRoomMedia,
+                        movie_id: selectedRoom.id,
+                      }
                     : { ...currentActiveRoom, movie_id: selectedRoom.id };
                 useRoomStore.setState({
                   activeRoom: nextRoom,
                   userRooms: latestState.userRooms.map((room) =>
-                    room.id === selectedRoom.id ? { ...room, ...nextRoom } : room,
+                    room.id === selectedRoom.id
+                      ? { ...room, ...nextRoom }
+                      : room,
                   ),
-                  turns: nextMovie && Array.isArray(nextMovie.turns)
-                    ? nextMovie.turns
-                    : [],
+                  turns:
+                    nextMovie && Array.isArray(nextMovie.turns)
+                      ? nextMovie.turns
+                      : [],
                   extractedFrames: [],
                 });
               }
@@ -1663,11 +1676,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 JSON.stringify(updated),
               );
               const cacheKeys = await AsyncStorage.getAllKeys();
-              const sceneCharacterPrefix =
-                `@cinerelay_scene_char_${selectedRoom.id}_${movie.id}_`;
+              const sceneCharacterPrefix = `@cinerelay_scene_char_${selectedRoom.id}_${movie.id}_`;
               await AsyncStorage.multiRemove([
                 `@cinerelay_movie_chars_${selectedRoom.id}_${movie.id}`,
-                ...cacheKeys.filter((key) => key.startsWith(sceneCharacterPrefix)),
+                ...cacheKeys.filter((key) =>
+                  key.startsWith(sceneCharacterPrefix),
+                ),
               ]);
             } catch (err: any) {
               Alert.alert(
@@ -1725,13 +1739,28 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     route?.params?.initialMode,
   ]);
 
-  // Manual Final Stitch trigger: Defaults to free watermarked cut for preview, deducts 0 credits unless explicitly requesting clean cut
-  const handleTriggerManualStitch = async (forceWatermark = true) => {
+  // Every final stitch is a free watermarked preview. Clean exports are chosen at Save.
+  const handleTriggerManualStitch = async () => {
     if (!selectedRoom || isStitching) return;
+    if (
+      hasFinalStitch(currentMovie) &&
+      (currentMovie.restitches_used ?? 0) >= 5
+    ) {
+      Alert.alert(
+        "Re-stitch Limit Reached",
+        "This short movie has used all 5 free re-stitches.",
+      );
+      return;
+    }
 
-    const clipsToStitch = Array.from({ length: requiredScenes }, (_, i) => i + 1)
-      .map((sceneNum) =>
-        activeTurns.find((turn) => turn.turn_index === sceneNum)?.clip_video_url,
+    const clipsToStitch = Array.from(
+      { length: requiredScenes },
+      (_, i) => i + 1,
+    )
+      .map(
+        (sceneNum) =>
+          activeTurns.find((turn) => turn.turn_index === sceneNum)
+            ?.clip_video_url,
       )
       .filter(Boolean) as string[];
 
@@ -1743,34 +1772,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       return;
     }
 
-    const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
-    const shouldDeductCredit = currentCredits >= 1 && !forceWatermark;
-    const isWatermarkedCut = !shouldDeductCredit;
-
-    // If user has 0 credits and didn't explicitly choose watermarked, offer choice
-    if (currentCredits < 1 && !forceWatermark) {
-      Alert.alert(
-        "🎬 Master Stitch (1 Credit)",
-        "Stitching your scenes into a pristine master cut costs 1 credit. You can get credits or stitch with a watermark for free.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Watch with Watermark (Free)",
-            style: "default",
-            onPress: () => handleTriggerManualStitch(true),
-          },
-          {
-            text: "Get Credits",
-            style: "default",
-            onPress: () => usePaywallStore.getState().openPaywall(),
-          },
-        ],
-      );
-      return;
-    }
-
-    // Deduct 1 credit if eligible
-    // The server charges clean stitches and settles failures.
+    const isWatermarkedCut = true;
 
     try {
       setIsStitching(true);
@@ -1826,6 +1828,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : stateActiveRoom.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
+              restitches_used: edgeData.restitchesUsed ?? 0,
               final_stitch_skipped: false,
               video_expires_at: null,
               video_expired: false,
@@ -1858,6 +1861,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : m.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
+              restitches_used: edgeData.restitchesUsed ?? 0,
               video_expires_at: null,
               empty_since_at: null,
             };
@@ -1928,7 +1932,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       isGenerating ||
       isStitching ||
       isSkippingFinalStitch
-    ) return;
+    )
+      return;
 
     const currentList = shortMovies.length > 0 ? shortMovies : [currentMovie];
     const updatedMovies = currentList.map((movie) =>
@@ -1953,15 +1958,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   const handleConfirmRestitch = () => {
     if (!selectedRoom || isStitching) return;
+    const used = currentMovie.restitches_used;
+    if (used !== undefined && used >= 5) {
+      Alert.alert(
+        "Re-stitch Limit Reached",
+        "This short movie has used all 5 free re-stitches.",
+      );
+      return;
+    }
     Alert.alert(
       "Re-stitch Master Cut",
-      `Re-stitch all ${requiredScenes} scenes into a new watermarked master film for free preview?`,
+      `Re-stitch all ${requiredScenes} scenes into a new watermarked master film for free? ${used === undefined ? "Up to 5 re-stitches are allowed per short movie." : `${5 - used} of 5 re-stitches remaining.`}`,
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Re-stitch (Free)",
           style: "default",
-          onPress: () => handleTriggerManualStitch(true),
+          onPress: handleTriggerManualStitch,
         },
       ],
     );
@@ -1996,6 +2009,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       isWatermarked,
       roomId: selectedRoom?.id,
       movieId: currentMovie?.id,
+      projectType: currentMovie?.project_type,
       clipUrls: clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
       audioUrl: audioUrl || activeFinalSong,
       onStartSaving: () =>
@@ -2058,18 +2072,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     setIsDirectingScene(true);
     const claimResult = await useRoomStore
       .getState()
-      .claimScene(
-        selectedRoom.id,
-        1,
-        currentUser?.username || "Director",
-      );
+      .claimScene(selectedRoom.id, 1, currentUser?.username || "Director");
     if (!claimResult.success) {
       Alert.alert(
         claimResult.claimed_by ? "Scene Already Claimed" : "Claim Failed",
         claimResult.claimed_by
           ? `Scene 1 is currently reserved by @${claimResult.claimed_by}. Only 1 user at a time can generate video.`
-          : claimResult.error ||
-              "Could not reserve Scene 1. Please try again.",
+          : claimResult.error || "Could not reserve Scene 1. Please try again.",
       );
       setIsDirectingScene(false);
       return;
@@ -2511,7 +2520,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     onPress={handleOpenDirectFirstSceneModal}
                     activeOpacity={0.8}
                   >
-                      {canCreateNewMovie ? (
+                    {canCreateNewMovie ? (
                       <>
                         <Plus size={14} color="#FFF" />
                         <Text style={styles.addShortMovieBtnText}>
@@ -2680,7 +2689,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           : rawTurnClip;
 
                       const isGeneratingMovie =
-                        !generatingMovieId ||
                         generatingMovieId === currentMovie.id;
 
                       // Detect if this scene is currently being rendered
@@ -2790,11 +2798,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           : "";
                       let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
 
-                      const roomDatesApply = currentMovie.id === selectedRoom?.id;
+                      const roomDatesApply =
+                        currentMovie.id === selectedRoom?.id;
                       const sceneExpiryBadgeText = sceneStorageLabel({
                         lastSceneRenderedAt:
                           currentMovie.last_scene_rendered_at ||
-                          (roomDatesApply ? selectedRoom?.last_scene_rendered_at : null),
+                          (roomDatesApply
+                            ? selectedRoom?.last_scene_rendered_at
+                            : null),
                         createdAt: currentMovie.created_at,
                       });
 
@@ -3578,278 +3589,285 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                     {/* Final Stitch Card */}
                     {(() => {
-                        const handlePreviewMasterCut = () => {
-                          if (!activeFinalVideo) return;
+                      const handlePreviewMasterCut = () => {
+                        if (!activeFinalVideo) return;
 
-                          const watermarkedVideo = [
-                            currentMovie.master_watermarked_url,
-                            isPrimaryOnlyMovie
-                              ? selectedRoom?.master_watermarked_url
-                              : null,
-                            activeFinalVideo.includes("_watermarked")
-                              ? activeFinalVideo
-                              : null,
-                          ].find(isPlayableMasterUrl);
+                        const watermarkedVideo = [
+                          currentMovie.master_watermarked_url,
+                          isPrimaryOnlyMovie
+                            ? selectedRoom?.master_watermarked_url
+                            : null,
+                          activeFinalVideo.includes("_watermarked")
+                            ? activeFinalVideo
+                            : null,
+                        ].find(isPlayableMasterUrl);
 
-                          const candidateVideo =
-                            watermarkedVideo || activeFinalVideo;
-                          if (!isPlayableMasterUrl(candidateVideo)) {
-                            Alert.alert(
-                              "Stitch Error",
-                              "The final video is unavailable. Please stitch the scenes again.",
-                            );
-                            return;
-                          }
-
-                          setPreviewVideoUrl(candidateVideo);
-
-                          setPreviewAudioUrl(activeFinalSong || null);
-                          setPreviewTitle(
-                            `${currentMovie.title} (Final ${masterCutLabel})`,
+                        const candidateVideo =
+                          watermarkedVideo || activeFinalVideo;
+                        if (!isPlayableMasterUrl(candidateVideo)) {
+                          Alert.alert(
+                            "Stitch Error",
+                            "The final video is unavailable. Please stitch the scenes again.",
                           );
-                          setPreviewPrompt(null);
-                          setPreviewWatermarked(Boolean(watermarkedVideo));
-                          setPreviewIsMasterCut(true);
-                        };
+                          return;
+                        }
 
-                        return (
-                          <View style={styles.carouselFinalStitchCard}>
-                            <View style={styles.carouselCardHeader}>
-                              <View style={styles.finalStitchBadge}>
-                                <Film size={10} color="#10B981" />
-                                <Text style={styles.finalStitchBadgeText}>
-                                  {isFriendsHighlights ? "FINAL STITCH" : "FINAL STITCH (24s)"}
-                                </Text>
-                              </View>
-                              {isStitching ? (
-                                <View style={styles.generatingClipBadge}>
-                                  <ActivityIndicator
-                                    size="small"
-                                    color="#F59E0B"
-                                  />
-                                  <Text style={styles.generatingClipText}>
-                                    Stitching...
-                                  </Text>
-                                </View>
-                              ) : activeFinalVideo ? (
-                                <View
-                                  style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    gap: 4,
-                                  }}
-                                >
-                                  <View style={styles.completedPill}>
-                                    <CheckCircle size={10} color="#10B981" />
-                                    <Text style={styles.completedPillText}>
-                                      Ready
-                                    </Text>
-                                  </View>
-                                  <TouchableOpacity
-                                    style={styles.restitchBtn}
-                                    activeOpacity={0.8}
-                                    onPress={handleConfirmRestitch}
-                                    disabled={isStitching}
-                                  >
-                                    <RotateCcw size={10} color="#CBD5E1" />
-                                    <Text style={styles.restitchBtnText}>
-                                      Re-stitch
-                                    </Text>
-                                  </TouchableOpacity>
-                                </View>
-                              ) : (
-                                <View style={styles.lockedBadge}>
-                                  <Text style={styles.lockedBadgeText}>
-                                    {completedSceneCount}/{requiredScenes} Scenes
-                                  </Text>
-                                </View>
-                              )}
+                        setPreviewVideoUrl(candidateVideo);
+
+                        setPreviewAudioUrl(activeFinalSong || null);
+                        setPreviewTitle(
+                          `${currentMovie.title} (Final ${masterCutLabel})`,
+                        );
+                        setPreviewPrompt(null);
+                        setPreviewWatermarked(Boolean(watermarkedVideo));
+                        setPreviewIsMasterCut(true);
+                      };
+
+                      return (
+                        <View style={styles.carouselFinalStitchCard}>
+                          <View style={styles.carouselCardHeader}>
+                            <View style={styles.finalStitchBadge}>
+                              <Film size={10} color="#10B981" />
+                              <Text style={styles.finalStitchBadgeText}>
+                                FINAL STITCH
+                              </Text>
                             </View>
-
-                            <Text
-                              style={styles.carouselSceneTitle}
-                              numberOfLines={1}
-                            >
-                              Final Stitch
-                              {shortMovies.length > 0 && currentMovie.title
-                                ? `: ${currentMovie.title}`
-                                : ""}
-                            </Text>
-                            <Text
-                              style={styles.carouselSceneAuthor}
-                              numberOfLines={1}
-                            >
-                              {isStitching
-                                ? `Stitching ${requiredScenes} scenes into master film...`
-                                : activeFinalVideo
-                                  ? `${masterCutLabel} ready to watch`
-                                  : allScenesCompleted
-                                    ? `All ${requiredScenes} scenes ready to stitch`
-                                    : `Awaiting all ${requiredScenes} scenes completion`}
-                            </Text>
-
                             {isStitching ? (
-                              <View style={styles.carouselStitchPendingBox}>
+                              <View style={styles.generatingClipBadge}>
                                 <ActivityIndicator
-                                  size="large"
-                                  color="#10B981"
-                                  style={{ marginBottom: 6 }}
+                                  size="small"
+                                  color="#F59E0B"
                                 />
-                                <Text
-                                  style={[
-                                    styles.stitchPendingTitle,
-                                    { color: "#10B981" },
-                                  ]}
-                                >
-                                  {activeFinalVideo
-                                    ? "Re-stitching Master Film..."
-                                    : "Stitching in Progress..."}
-                                </Text>
-                                <Text style={styles.stitchPendingSub}>
-                                  Combining all {requiredScenes} scenes with
-                                  dialogue, music & audio into a master cut
+                                <Text style={styles.generatingClipText}>
+                                  Stitching...
                                 </Text>
                               </View>
                             ) : activeFinalVideo ? (
-                              <>
-                                <TouchableOpacity
-                                  style={styles.carouselThumbWrap}
-                                  activeOpacity={0.9}
-                                  onPress={handlePreviewMasterCut}
-                                >
-                                  <Image
-                                    source={{
-                                      uri:
-                                        activeTurns[0]?.last_frame_url ||
-                                        activeTurns[1]?.last_frame_url ||
-                                        activeTurns[2]?.last_frame_url ||
-                                        currentMovie.character_a_url ||
-                                        (isPrimaryOnlyMovie
-                                          ? selectedRoom.character_a_url
-                                          : null) ||
-                                        "https://images.unsplash.com/photo-1485846234645-a62644f84728?w=800&auto=format&fit=crop&q=80",
-                                    }}
-                                    style={styles.carouselThumbImg}
-                                  />
-                                  <View style={styles.thumbOverlay}>
-                                    <View style={styles.thumbPlayCircleGreen}>
-                                      <Play
-                                        size={14}
-                                        color="#FFF"
-                                        fill="#FFF"
-                                      />
-                                    </View>
-                                    <Text style={styles.thumbText}>
-                                      Play {masterCutLabel}
-                                    </Text>
-                                  </View>
-                                </TouchableOpacity>
-                                <View
-                                  style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    gap: 6,
-                                    marginTop: 8,
-                                    alignSelf: "center",
-                                    backgroundColor: "rgba(16, 185, 129, 0.12)",
-                                    borderWidth: 1,
-                                    borderColor: "rgba(16, 185, 129, 0.3)",
-                                    paddingHorizontal: 12,
-                                    paddingVertical: 5,
-                                    borderRadius: 12,
-                                  }}
-                                >
-                                  <Cloud size={13} color="#10B981" />
-                                  <Text
-                                    style={{
-                                      fontSize: 12,
-                                      fontWeight: "600",
-                                      color: "#10B981",
-                                    }}
-                                  >
-                                    Cloud Storage • No scheduled expiration
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 4,
+                                }}
+                              >
+                                <View style={styles.completedPill}>
+                                  <CheckCircle size={10} color="#10B981" />
+                                  <Text style={styles.completedPillText}>
+                                    Ready
                                   </Text>
                                 </View>
-                              </>
-                            ) : allScenesCompleted ? (
-                              <View style={styles.carouselStitchPendingBox}>
-                                <Film
-                                  size={26}
-                                  color="#10B981"
-                                  style={{ marginBottom: 4 }}
-                                />
-                                <Text style={styles.stitchPendingTitle}>
-                                  All {requiredScenes} Scenes Ready
-                                </Text>
-                                <Text style={styles.stitchPendingSub}>
-                                  Tap below to stitch your {requiredScenes} scenes
-                                  into a master film
-                                </Text>
                                 <TouchableOpacity
-                                  style={styles.startStitchBtn}
-                                  activeOpacity={0.85}
-                                  onPress={() =>
-                                    handleTriggerManualStitch(true)
+                                  style={styles.restitchBtn}
+                                  activeOpacity={0.8}
+                                  onPress={handleConfirmRestitch}
+                                  disabled={
+                                    isStitching ||
+                                    (currentMovie.restitches_used ?? 0) >= 5
                                   }
                                 >
-                                  <Sparkles size={14} color="#FFF" />
-                                  <Text style={styles.startStitchBtnText}>
-                                    {isFriendsHighlights ? "Stitch Final Cut" : "Stitch Final Cut (24s)"}
+                                  <RotateCcw size={10} color="#CBD5E1" />
+                                  <Text style={styles.restitchBtnText}>
+                                    Re-stitch
+                                    {currentMovie.restitches_used === undefined
+                                      ? ""
+                                      : ` (${currentMovie.restitches_used}/5)`}
                                   </Text>
                                 </TouchableOpacity>
-                                {isFriendsHighlights &&
-                                  !currentMovie.final_stitch_skipped && (
-                                    <TouchableOpacity
-                                      style={styles.skipStitchBtn}
-                                      activeOpacity={0.85}
-                                      disabled={isSkippingFinalStitch}
-                                      onPress={handleSkipFinalStitch}
-                                    >
-                                      {isSkippingFinalStitch ? (
-                                        <ActivityIndicator size="small" color="#CBD5E1" />
-                                      ) : (
-                                        <Text style={styles.skipStitchBtnText}>
-                                          No Need Stitch
-                                        </Text>
-                                      )}
-                                    </TouchableOpacity>
-                                  )}
                               </View>
                             ) : (
-                              <View style={styles.carouselStitchPendingBox}>
-                                <Film
-                                  size={28}
-                                  color="rgba(16, 185, 129, 0.4)"
-                                />
-                                <Text style={styles.stitchPendingTitle}>
-                                  Final Stitch Empty
-                                </Text>
-                                <Text style={styles.stitchPendingSub}>
-                                  Complete all {requiredScenes} scenes to unlock final
-                                  stitching
+                              <View style={styles.lockedBadge}>
+                                <Text style={styles.lockedBadgeText}>
+                                  {completedSceneCount}/{requiredScenes} Scenes
                                 </Text>
                               </View>
                             )}
+                          </View>
 
-                            {/* Stitched master cuts have no scheduled expiry. */}
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 4,
-                                marginTop: 8,
-                                paddingHorizontal: 2,
-                                justifyContent: "center",
-                              }}
-                            >
-                              <ShieldCheck size={10} color="#10B981" />
-                              <Text style={{ fontSize: 9.5, color: "#94A3B8" }}>
-                                Master cut has no scheduled expiration
+                          <Text
+                            style={styles.carouselSceneTitle}
+                            numberOfLines={1}
+                          >
+                            Final Stitch
+                            {shortMovies.length > 0 && currentMovie.title
+                              ? `: ${currentMovie.title}`
+                              : ""}
+                          </Text>
+                          <Text
+                            style={styles.carouselSceneAuthor}
+                            numberOfLines={1}
+                          >
+                            {isStitching
+                              ? `Stitching ${requiredScenes} scenes into master film...`
+                              : activeFinalVideo
+                                ? `${masterCutLabel} ready to watch`
+                                : allScenesCompleted
+                                  ? `All ${requiredScenes} scenes ready to stitch`
+                                  : `Awaiting all ${requiredScenes} scenes completion`}
+                          </Text>
+
+                          {isStitching ? (
+                            <View style={styles.carouselStitchPendingBox}>
+                              <ActivityIndicator
+                                size="large"
+                                color="#10B981"
+                                style={{ marginBottom: 6 }}
+                              />
+                              <Text
+                                style={[
+                                  styles.stitchPendingTitle,
+                                  { color: "#10B981" },
+                                ]}
+                              >
+                                {activeFinalVideo
+                                  ? "Re-stitching Master Film..."
+                                  : "Stitching in Progress..."}
+                              </Text>
+                              <Text style={styles.stitchPendingSub}>
+                                Combining all {requiredScenes} scenes with
+                                dialogue, music & audio into a master cut
                               </Text>
                             </View>
+                          ) : activeFinalVideo ? (
+                            <>
+                              <TouchableOpacity
+                                style={styles.carouselThumbWrap}
+                                activeOpacity={0.9}
+                                onPress={handlePreviewMasterCut}
+                              >
+                                <Image
+                                  source={{
+                                    uri:
+                                      activeTurns[0]?.last_frame_url ||
+                                      activeTurns[1]?.last_frame_url ||
+                                      activeTurns[2]?.last_frame_url ||
+                                      currentMovie.character_a_url ||
+                                      (isPrimaryOnlyMovie
+                                        ? selectedRoom.character_a_url
+                                        : null) ||
+                                      "https://images.unsplash.com/photo-1485846234645-a62644f84728?w=800&auto=format&fit=crop&q=80",
+                                  }}
+                                  style={styles.carouselThumbImg}
+                                />
+                                <View style={styles.thumbOverlay}>
+                                  <View style={styles.thumbPlayCircleGreen}>
+                                    <Play size={14} color="#FFF" fill="#FFF" />
+                                  </View>
+                                  <Text style={styles.thumbText}>
+                                    Play {masterCutLabel}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  marginTop: 8,
+                                  alignSelf: "center",
+                                  backgroundColor: "rgba(16, 185, 129, 0.12)",
+                                  borderWidth: 1,
+                                  borderColor: "rgba(16, 185, 129, 0.3)",
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 5,
+                                  borderRadius: 12,
+                                }}
+                              >
+                                <Cloud size={13} color="#10B981" />
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: "600",
+                                    color: "#10B981",
+                                  }}
+                                >
+                                  Cloud Storage • No scheduled expiration
+                                </Text>
+                              </View>
+                            </>
+                          ) : allScenesCompleted ? (
+                            <View
+                              style={[
+                                styles.carouselStitchPendingBox,
+                                styles.scenesReadyContainer,
+                              ]}
+                            >
+                              <Film
+                                size={26}
+                                color="#10B981"
+                                style={{ marginBottom: 4 }}
+                              />
+                              <Text style={styles.stitchPendingTitle}>
+                                All {requiredScenes} Scenes Ready
+                              </Text>
+                              <Text style={styles.stitchPendingSub}>
+                                Tap below to stitch your {requiredScenes} scenes
+                                into a master film
+                              </Text>
+                              <TouchableOpacity
+                                style={styles.startStitchBtn}
+                                activeOpacity={0.85}
+                                onPress={handleTriggerManualStitch}
+                              >
+                                <Sparkles size={14} color="#FFF" />
+                                <Text style={styles.startStitchBtnText}>
+                                  {isFriendsHighlights
+                                    ? "Stitch Final Cut"
+                                    : "Stitch Final Cut (24s)"}
+                                </Text>
+                              </TouchableOpacity>
+                              {isFriendsHighlights &&
+                                !currentMovie.final_stitch_skipped && (
+                                  <TouchableOpacity
+                                    style={styles.skipStitchBtn}
+                                    activeOpacity={0.85}
+                                    disabled={isSkippingFinalStitch}
+                                    onPress={handleSkipFinalStitch}
+                                  >
+                                    {isSkippingFinalStitch ? (
+                                      <ActivityIndicator
+                                        size="small"
+                                        color="#CBD5E1"
+                                      />
+                                    ) : (
+                                      <Text style={styles.skipStitchBtnText}>
+                                        No Need Stitch
+                                      </Text>
+                                    )}
+                                  </TouchableOpacity>
+                                )}
+                            </View>
+                          ) : (
+                            <View style={styles.carouselStitchPendingBox}>
+                              <Film size={28} color="rgba(16, 185, 129, 0.4)" />
+                              <Text style={styles.stitchPendingTitle}>
+                                Final Stitch Empty
+                              </Text>
+                              <Text style={styles.stitchPendingSub}>
+                                Complete all {requiredScenes} scenes to unlock
+                                final stitching
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* Stitched master cuts have no scheduled expiry. */}
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 4,
+                              marginTop: 8,
+                              paddingHorizontal: 2,
+                              justifyContent: "center",
+                            }}
+                          >
+                            <ShieldCheck size={10} color="#10B981" />
+                            <Text style={{ fontSize: 9.5, color: "#94A3B8" }}>
+                              Master cut has no scheduled expiration
+                            </Text>
                           </View>
-                        );
-                      })()}
+                        </View>
+                      );
+                    })()}
                   </ScrollView>
                 )}
               </View>
@@ -4034,7 +4052,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
-                      {effectiveTotalCrew} crew member{effectiveTotalCrew === 1 ? "" : "s"} • {effectiveTotalCrew} scene{effectiveTotalCrew === 1 ? "" : "s"} + final stitch
+                      {effectiveTotalCrew} crew member
+                      {effectiveTotalCrew === 1 ? "" : "s"} •{" "}
+                      {effectiveTotalCrew} scene
+                      {effectiveTotalCrew === 1 ? "" : "s"} + final stitch
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -4353,6 +4374,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           canSave={previewIsMasterCut}
           roomId={selectedRoom?.id}
           movieId={currentMovie?.id}
+          projectType={currentMovie?.project_type}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewShot1Url(null);
@@ -5304,7 +5326,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     fontSize: 10.5,
     textAlign: "center",
-    marginTop: 3,
+    marginTop: 8,
   },
   carouselRenderingBox: {
     height: 154,
@@ -5941,6 +5963,11 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     gap: 5,
   },
+  scenesReadyContainer: {
+    height: 190,
+    paddingVertical: 16,
+    marginBottom: 2,
+  },
   stitchProgressRow: {
     flexDirection: "row",
     gap: 8,
@@ -6003,16 +6030,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: 8,
-    marginTop: 5,
+    marginTop: 8,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.35)",
-    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    borderColor: "#B91C1C",
+    backgroundColor: "#DC2626",
   },
   skipStitchBtnText: {
-    color: "#CBD5E1",
-    fontSize: 11,
+    color: "#FFF",
+    fontSize: 12,
     fontWeight: "700",
   },
   watchMasterBtn: {
