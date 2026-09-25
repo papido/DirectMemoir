@@ -328,6 +328,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [isStitching, setIsStitching] = useState(false);
   const [isSkippingFinalStitch, setIsSkippingFinalStitch] = useState(false);
   const [deletingMovieId, setDeletingMovieId] = useState<string | null>(null);
+  const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
 
   // Find currently selected room (supports full UUID or prefix code matching across userRooms and activeRoom)
   const selectedRoom =
@@ -1465,6 +1466,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Delete Crew Room on Long Press with confirmation alert (for Host/Admin)
   const handleDeleteRoom = (room: StoryRoom) => {
+    if (deletingRoomId) return;
     if (
       (isGenerating && activeRoom?.id === room.id) ||
       (isStitching && selectedRoomId === room.id)
@@ -1484,6 +1486,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           text: "Delete",
           style: "destructive",
           onPress: async () => {
+            setDeletingRoomId(room.id);
             try {
               await deleteRoom(room.id);
               if (selectedRoomId === room.id) {
@@ -1497,6 +1500,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 "Error",
                 err?.message || "Failed to delete crew room.",
               );
+            } finally {
+              setDeletingRoomId(null);
             }
           },
         },
@@ -1512,7 +1517,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Edit or Delete Short Movie on Long Press with action alert
   const handleLongPressShortMovie = (movie: ShortMovieItem) => {
-    if (!selectedRoom) return;
+    if (!selectedRoom || deletingMovieId) return;
 
     Alert.alert(movie.title, "Choose an action for this short movie:", [
       { text: "Cancel", style: "cancel" },
@@ -2276,14 +2281,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   styles.roomChipCard,
                   isSelected && styles.roomChipCardSelected,
                 ]}
-                onPress={() => handleSelectRoom(room.id)}
-                onLongPress={() => handleLongPressRoom(room)}
+                onPress={() => !deletingRoomId && handleSelectRoom(room.id)}
+                onLongPress={() => !deletingRoomId && handleLongPressRoom(room)}
                 delayLongPress={500}
+                disabled={Boolean(deletingRoomId)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.roomChipTitle} numberOfLines={2}>
-                  {room.title}
-                </Text>
+                {deletingRoomId === room.id ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : (
+                  <Text style={styles.roomChipTitle} numberOfLines={2}>
+                    {room.title}
+                  </Text>
+                )}
                 {isSelected && <View style={styles.activeDotBadge} />}
               </TouchableOpacity>
             );
@@ -2569,24 +2579,37 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   ? styles.shortMovieChipActiveYellow
                                   : styles.shortMovieChipActive),
                             ]}
-                            onPress={() => setSelectedMovieId(movie.id)}
-                            onLongPress={() => handleLongPressShortMovie(movie)}
+                            onPress={() =>
+                              !deletingMovieId && setSelectedMovieId(movie.id)
+                            }
+                            onLongPress={() =>
+                              !deletingMovieId &&
+                              handleLongPressShortMovie(movie)
+                            }
                             delayLongPress={500}
+                            disabled={Boolean(deletingMovieId)}
                             activeOpacity={0.8}
                           >
-                            <Text
-                              style={[
-                                styles.shortMovieChipText,
-                                isSelected &&
-                                  (isYellow
-                                    ? styles.shortMovieChipTextActiveYellow
-                                    : styles.shortMovieChipTextActive),
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {movie.title}
-                            </Text>
-                            {isCompleted && (
+                            {deletingMovieId === movie.id ? (
+                              <ActivityIndicator
+                                size="small"
+                                color={isMovieHighlights ? "#FDE047" : "#FFF"}
+                              />
+                            ) : (
+                              <Text
+                                style={[
+                                  styles.shortMovieChipText,
+                                  isSelected &&
+                                    (isYellow
+                                      ? styles.shortMovieChipTextActiveYellow
+                                      : styles.shortMovieChipTextActive),
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {movie.title}
+                              </Text>
+                            )}
+                            {isCompleted && deletingMovieId !== movie.id && (
                               <CheckCircle
                                 size={11}
                                 color="#10B981"
