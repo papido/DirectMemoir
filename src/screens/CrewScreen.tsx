@@ -3175,16 +3175,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       Watch (10s)
                                     </Text>
                                   </TouchableOpacity>
-                                  <TouchableOpacity
-                                    style={styles.retakeClipBtn}
-                                    activeOpacity={0.8}
-                                    onPress={() => handleDirectThisScene(true)}
-                                  >
-                                    <RotateCcw size={10} color="#CBD5E1" />
-                                    <Text style={styles.retakeClipBtnText}>
-                                      Retake
-                                    </Text>
-                                  </TouchableOpacity>
+                                  {isFriendsHighlights && (
+                                    <TouchableOpacity
+                                      style={styles.retakeClipBtn}
+                                      activeOpacity={0.8}
+                                      onPress={() =>
+                                        handleDirectThisScene(true)
+                                      }
+                                    >
+                                      <RotateCcw size={10} color="#CBD5E1" />
+                                      <Text style={styles.retakeClipBtnText}>
+                                        Retake
+                                      </Text>
+                                    </TouchableOpacity>
+                                  )}
                                 </View>
                               ) : (
                                 <View style={styles.generatingClipBadge}>
@@ -3656,23 +3660,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     Ready
                                   </Text>
                                 </View>
-                                <TouchableOpacity
-                                  style={styles.restitchBtn}
-                                  activeOpacity={0.8}
-                                  onPress={handleConfirmRestitch}
-                                  disabled={
-                                    isStitching ||
-                                    (currentMovie.restitches_used ?? 0) >= 5
-                                  }
-                                >
-                                  <RotateCcw size={10} color="#CBD5E1" />
-                                  <Text style={styles.restitchBtnText}>
-                                    Re-stitch
-                                    {currentMovie.restitches_used === undefined
-                                      ? ""
-                                      : ` (${currentMovie.restitches_used}/5)`}
-                                  </Text>
-                                </TouchableOpacity>
+                                {isFriendsHighlights && (
+                                  <TouchableOpacity
+                                    style={styles.restitchBtn}
+                                    activeOpacity={0.8}
+                                    onPress={handleConfirmRestitch}
+                                    disabled={
+                                      isStitching ||
+                                      (currentMovie.restitches_used ?? 0) >= 5
+                                    }
+                                  >
+                                    <RotateCcw size={10} color="#CBD5E1" />
+                                    <Text style={styles.restitchBtnText}>
+                                      Re-stitch
+                                      {currentMovie.restitches_used ===
+                                      undefined
+                                        ? ""
+                                        : ` (${currentMovie.restitches_used}/5)`}
+                                    </Text>
+                                  </TouchableOpacity>
+                                )}
                               </View>
                             ) : (
                               <View style={styles.lockedBadge}>

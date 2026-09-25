@@ -109,7 +109,14 @@ def require_internal_stitch_key(provided_key: str) -> None:
     from hmac import compare_digest
 
     expected_key = os.environ.get("MODAL_STITCH_SHARED_SECRET") or os.environ.get("R2_SECRET_ACCESS_KEY")
-    if not expected_key or not provided_key or not compare_digest(provided_key, expected_key):
+    keys_match = bool(expected_key and provided_key and compare_digest(provided_key, expected_key))
+    if not keys_match:
+        print(
+            "🔴 [stitch_auth] rejected "
+            f"expected_key_present={bool(expected_key)} "
+            f"provided_key_present={bool(provided_key)} "
+            f"keys_match={keys_match}"
+        )
         raise ValueError("Internal stitch authorization required")
 
 
@@ -454,16 +461,22 @@ def watermark_standalone_video(
 # Modal Cloud Webhook & Entrypoint
 if app is not None:
     r2_secret = modal.Secret.from_name("directmemoir-r2")
+    stitch_auth_secret = modal.Secret.from_name("directmemoir-stitch-auth")
 
     @app.function(cpu=2.0, memory=2048, timeout=600, secrets=[r2_secret])
     def process_song_task(input_audio_url: str, track_id: str, supabase_url: str, service_role_key: str):
         return slice_audio_segments(input_audio_url, track_id, supabase_url, service_role_key)
 
-    @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
+    @app.function(
+        cpu=2.0,
+        memory=4096,
+        timeout=900,
+        secrets=[r2_secret, stitch_auth_secret],
+    )
     def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene"):
         return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type)
 
-    @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret])
+    @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret, stitch_auth_secret])
     @modal.fastapi_endpoint(method="POST")
     def webhook_stitch_film(data: dict):
         try:
