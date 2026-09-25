@@ -3,6 +3,12 @@
     "name": "DirectMemoir",
     "slug": "directmemoir",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/b935fda0-034b-471e-8bcc-0d21b0ffc2a3"
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
