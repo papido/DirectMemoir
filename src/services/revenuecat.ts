@@ -40,11 +40,22 @@ function hasValidPurchaseKey(): boolean {
 
 let isConfigured = false;
 
+const CREDIT_PRODUCT_IDS: Record<number, { appStore: string; other: string }> = {
+  4: { appStore: "directmemoir_4_credits", other: "4cred" },
+  7: { appStore: "directmemoir_7_credits", other: "7cred" },
+  16: { appStore: "directmemoir_16_credits", other: "16cred" },
+};
+
+const preferredCreditProductId = (credits: number): string => {
+  const ids = CREDIT_PRODUCT_IDS[credits];
+  return Platform.OS === "ios" ? ids.appStore : ids.other;
+};
+
 // Pre-defined credit packages for consumable in-app purchases
 export const CREDIT_PACKAGES: CreditPackage[] = [
   {
     id: "pack_pocket",
-    identifier: "4cred",
+    identifier: preferredCreditProductId(4),
     title: "Pocket Pack (4 Credits)",
     subtitle: "1 Full Clean Film OR 4 Friends Highlights",
     credits: 4,
@@ -53,7 +64,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   },
   {
     id: "pack_creator",
-    identifier: "7cred",
+    identifier: preferredCreditProductId(7),
     title: "Creator Pack (7 Credits)",
     subtitle: "1 Clean Film + 3 Highlights (or retakes)",
     credits: 7,
@@ -62,7 +73,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
   },
   {
     id: "pack_director",
-    identifier: "16cred",
+    identifier: preferredCreditProductId(16),
     title: "Director Pass (16 Credits)",
     subtitle: "4 Full Clean Films OR 16 Highlights",
     credits: 16,
@@ -275,9 +286,14 @@ export async function purchaseCreditPackage(
 
   try {
     const offerings = await Purchases.getOfferings();
-    const targetPkg = offerings.current?.availablePackages.find(
-      (p: PurchasesPackage) => p.product.identifier === pkg.identifier,
-    );
+    const ids = CREDIT_PRODUCT_IDS[pkg.credits];
+    const candidateIds = [pkg.identifier, ids?.appStore, ids?.other]
+      .filter((id): id is string => Boolean(id));
+    const targetPkg = candidateIds
+      .map((id) => offerings.current?.availablePackages.find(
+        (p: PurchasesPackage) => p.product.identifier === id,
+      ))
+      .find((candidate) => Boolean(candidate));
     if (!targetPkg) {
       return { success: false, credits: 0, error: "This credit pack is currently unavailable." };
     }

@@ -27,6 +27,30 @@ function client(key = 'appl_valid') {
   return { store, purchases, configured: () => configured };
 }
 const pack = { identifier: '4cred', credits: 4 };
+test('iOS credit packs prefer the App Store IDs used by current purchases', async () => {
+  const f = client();
+  assert.equal(f.store.CREDIT_PACKAGES[0].identifier, 'directmemoir_4_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[1].identifier, 'directmemoir_7_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[2].identifier, 'directmemoir_16_credits');
+  let purchasedId;
+  f.purchases.getOfferings = async () => ({ current: { availablePackages: [
+    { product: { identifier: '4cred' } },
+    { product: { identifier: 'directmemoir_4_credits' } },
+  ] } });
+  f.purchases.purchasePackage = async (selected) => {
+    purchasedId = selected.product.identifier;
+    return { transaction: { transactionIdentifier: 'tx-1' } };
+  };
+  await f.store.setupRevenueCat();
+  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[0])).success, true);
+  assert.equal(purchasedId, 'directmemoir_4_credits');
+
+  f.purchases.getOfferings = async () => ({ current: { availablePackages: [
+    { product: { identifier: '4cred' } },
+  ] } });
+  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[0])).success, true);
+  assert.equal(purchasedId, '4cred');
+});
 test('missing/test/wrong-platform keys disable release purchases', async () => {
   for (const key of ['', 'test_fake', 'goog_wrong']) {
     const f = client(key);

@@ -27,9 +27,11 @@ The webhook grants only the explicitly listed credit products from APP_STORE or
 PLAY_STORE. Unknown products, subscription events, other stores, and mismatched
 environments do not grant credits. Missing authorization/configuration fails closed.
 
-The current RevenueCat App Store product IDs are `4cred`, `7cred`, and `16cred`.
-The client package lookup, webhook allowlist, and server credit ledger must use
-these exact IDs.
+The App Store sandbox transactions use `directmemoir_4_credits` and
+`directmemoir_7_credits`; the corresponding 16-credit ID is
+`directmemoir_16_credits`. The iOS client prefers these IDs and accepts the
+`4cred`, `7cred`, and `16cred` aliases if they are the products in the current
+RevenueCat offering. The webhook and server credit ledger accept both sets.
 
 The ledger insert and profile increment run in one database transaction. Both
 RevenueCat event IDs and store transaction IDs are deduplicated; missing profiles
