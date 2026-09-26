@@ -1374,35 +1374,39 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const generatedAt =
           edgeData?.generatedAt || new Date().toISOString();
         const shot2Video = edgeData?.shot2VideoUrl || null;
-
-        // Extract screenshot of the last second (~9.5s) of this generated scene video
-        // This will be chained as the starting reference photo for the subsequent scene!
-        let extractedLastFrame: string | null = null;
-        try {
-          console.log(
-            `📸 [roomStore] Extracting last-second screenshot of Scene ${sceneNum} video:`,
-            currentClipVideo,
-          );
-          extractedLastFrame = await extractLastFrameFromVideo(
-            currentClipVideo,
-            targetRoomId,
-            sceneNum,
-          );
-          console.log(
-            `📸 [roomStore] Scene ${sceneNum} last frame captured:`,
-            extractedLastFrame,
-          );
-        } catch (frameErr) {
-          console.warn(
-            `[roomStore] Failed to extract last frame for Scene ${sceneNum}:`,
-            frameErr,
-          );
-        }
-
         const targetRoom =
           (get().activeRoom?.id === targetRoomId ? get().activeRoom : null) ||
           get().userRooms.find((r) => r.id === targetRoomId) ||
           activeRoom;
+
+        // Extract screenshot of the last second (~9.5s) of this generated scene video
+        // This will be chained as the starting reference photo for the subsequent scene!
+        let extractedLastFrame: string | null = null;
+        if (
+          (targetRoom?.project_type || activeRoom?.project_type) !==
+          "friends_highlights"
+        ) {
+          try {
+            console.log(
+              `📸 [roomStore] Extracting last-second screenshot of Scene ${sceneNum} video:`,
+              currentClipVideo,
+            );
+            extractedLastFrame = await extractLastFrameFromVideo(
+              currentClipVideo,
+              targetRoomId,
+              sceneNum,
+            );
+            console.log(
+              `📸 [roomStore] Scene ${sceneNum} last frame captured:`,
+              extractedLastFrame,
+            );
+          } catch (frameErr) {
+            console.warn(
+              `[roomStore] Failed to extract last frame for Scene ${sceneNum}:`,
+              frameErr,
+            );
+          }
+        }
 
         // Assemble updatedBlocks with 1-to-1 index matching, sanitizing any corrupted slot 0 duplicates
         const rawTargetBlocks = Array.isArray(targetRoom?.block_video_urls)

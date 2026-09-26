@@ -25,6 +25,7 @@ interface ScenePreviewModalProps {
   prompt?: string | null;
   watermarked?: boolean;
   canSave?: boolean;
+  showSaveButton?: boolean;
   roomId?: string;
   movieId?: string;
   projectType?: ProjectType;
@@ -41,6 +42,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   prompt,
   watermarked = false,
   canSave = false,
+  showSaveButton = canSave,
   roomId,
   movieId,
   projectType,
@@ -209,7 +211,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                     {canSave ? "MASTER CUT" : "10-SECOND SCENE CUT"}
                   </Text>
                 </View>
-                {canSave && (
+                {canSave && showSaveButton && (
                   <TouchableOpacity
                     onPress={handleDownloadVideo}
                     style={[

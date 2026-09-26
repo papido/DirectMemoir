@@ -1989,6 +1989,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     clipUrls?: string[],
     audioUrl?: string | null,
     autoWatermarked = false,
+    isFinalStitch = false,
   ) => {
     if (
       !videoUrl ||
@@ -2014,6 +2015,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       clipUrls: clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
       audioUrl: audioUrl || activeFinalSong,
       autoWatermarked,
+      isFinalStitch,
       onStartSaving: () =>
         setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: true })),
       onFinishSaving: () =>
@@ -3608,21 +3610,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                     {/* Final Stitch Card is not shown for Friends Highlights. */}
                     {!isFriendsHighlights && (() => {
+                      const watermarkedVideo = [
+                        currentMovie.master_watermarked_url,
+                        isPrimaryOnlyMovie
+                          ? selectedRoom?.master_watermarked_url
+                          : null,
+                        activeFinalVideo?.includes("_watermarked")
+                          ? activeFinalVideo
+                          : null,
+                      ].find(isPlayableMasterUrl);
+                      const candidateVideo =
+                        watermarkedVideo || activeFinalVideo;
+
                       const handlePreviewMasterCut = () => {
                         if (!activeFinalVideo) return;
-
-                        const watermarkedVideo = [
-                          currentMovie.master_watermarked_url,
-                          isPrimaryOnlyMovie
-                            ? selectedRoom?.master_watermarked_url
-                            : null,
-                          activeFinalVideo.includes("_watermarked")
-                            ? activeFinalVideo
-                            : null,
-                        ].find(isPlayableMasterUrl);
-
-                        const candidateVideo =
-                          watermarkedVideo || activeFinalVideo;
                         if (!isPlayableMasterUrl(candidateVideo)) {
                           Alert.alert(
                             "Stitch Error",
@@ -3640,6 +3641,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         setPreviewPrompt(null);
                         setPreviewWatermarked(Boolean(watermarkedVideo));
                         setPreviewIsMasterCut(true);
+                      };
+
+                      const handleSaveMasterCut = () => {
+                        const videoUrl = candidateVideo;
+                        if (!videoUrl || !isPlayableMasterUrl(videoUrl)) return;
+                        handleDownloadMovieClip(
+                          videoUrl,
+                          `${currentMovie.title} (Final ${masterCutLabel})`,
+                          Boolean(watermarkedVideo),
+                          watermarkedVideo || null,
+                          currentMovieClips,
+                          activeFinalSong,
+                          false,
+                          true,
+                        );
                       };
 
                       return (
@@ -3759,32 +3775,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   </Text>
                                 </View>
                               </TouchableOpacity>
-                              <View
-                                style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  gap: 6,
-                                  marginTop: 8,
-                                  alignSelf: "center",
-                                  backgroundColor: "rgba(16, 185, 129, 0.12)",
-                                  borderWidth: 1,
-                                  borderColor: "rgba(16, 185, 129, 0.3)",
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 5,
-                                  borderRadius: 12,
-                                }}
-                              >
-                                <Cloud size={13} color="#10B981" />
-                                <Text
-                                  style={{
-                                    fontSize: 12,
-                                    fontWeight: "600",
-                                    color: "#10B981",
-                                  }}
-                                >
-                                  Cloud Storage • No scheduled expiration
-                                </Text>
-                              </View>
                             </>
                           ) : allScenesCompleted ? (
                             <View
@@ -3849,6 +3839,36 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 final stitching
                               </Text>
                             </View>
+                          )}
+
+                          {activeFinalVideo && (
+                            <TouchableOpacity
+                              style={[
+                                styles.carouselMasterSaveButton,
+                                downloadedClipMap[candidateVideo || ""] &&
+                                  styles.carouselMasterSaveButtonSuccess,
+                              ]}
+                              activeOpacity={0.8}
+                              disabled={Boolean(
+                                downloadingClipMap[candidateVideo || ""],
+                              )}
+                              onPress={handleSaveMasterCut}
+                            >
+                              {downloadingClipMap[candidateVideo || ""] ? (
+                                <ActivityIndicator size="small" color="#FFF" />
+                              ) : downloadedClipMap[candidateVideo || ""] ? (
+                                <CheckCircle2 size={15} color="#10B981" />
+                              ) : (
+                                <Download size={15} color="#FFF" />
+                              )}
+                              <Text style={styles.carouselMasterSaveButtonText}>
+                                {downloadingClipMap[candidateVideo || ""]
+                                  ? "Saving..."
+                                  : downloadedClipMap[candidateVideo || ""]
+                                    ? "Saved"
+                                    : "Save Final Stitch"}
+                              </Text>
+                            </TouchableOpacity>
                           )}
 
                           {/* Stitched master cuts have no scheduled expiry. */}
@@ -4374,6 +4394,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           prompt={previewPrompt}
           watermarked={previewWatermarked}
           canSave={previewIsMasterCut}
+          showSaveButton={!previewIsMasterCut}
           roomId={selectedRoom?.id}
           movieId={currentMovie?.id}
           projectType={currentMovie?.project_type}
@@ -5897,6 +5918,31 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: "rgba(16, 185, 129, 0.35)",
     justifyContent: "space-between",
+  },
+  carouselMasterSaveButton: {
+    alignSelf: "center",
+    minHeight: 36,
+    marginTop: 8,
+    marginBottom: 2,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: THEME.radius.full,
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.45)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  carouselMasterSaveButtonSuccess: {
+    borderColor: "#10B981",
+    backgroundColor: "rgba(16, 185, 129, 0.22)",
+  },
+  carouselMasterSaveButtonText: {
+    color: "#FFF",
+    fontSize: 12,
+    fontWeight: "700",
   },
   finalStitchBadge: {
     flexDirection: "row",

@@ -624,6 +624,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   // Auto-extract last-second screenshot (~9.5s) from previous scene if not yet captured
   React.useEffect(() => {
     if (
+      !isFriendsHighlights &&
       currentTurnIndex > 1 &&
       !chainedPrevFrame &&
       prevSceneVideoUrl &&
@@ -680,12 +681,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   }, [
     currentTurnIndex,
     chainedPrevFrame,
+    isFriendsHighlights,
     prevSceneVideoUrl,
     room.id,
     prevSceneIndex,
   ]);
 
   const handleRecapturePrevFrame = async () => {
+    if (isFriendsHighlights) return;
     if (!prevSceneVideoUrl) {
       Alert.alert(
         "No Video",
