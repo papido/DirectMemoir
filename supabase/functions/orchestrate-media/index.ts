@@ -330,6 +330,9 @@ async function generateMedia(req: Request): Promise<Response> {
         snapshotSceneCount >= 1 && snapshotSceneCount <= 6
       ? snapshotSceneCount
       : 3;
+    const sourceVideoExpiresAt =
+      room.video_expires_at ||
+      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     // A clean download is rendered only after the save choice has reserved one
     // credit in generationGuard. It does not replace the watermarked master.
@@ -568,7 +571,7 @@ async function generateMedia(req: Request): Promise<Response> {
                 ? masterVideoUrl
                 : room.master_watermarked_url || null,
               is_watermarked: isWatermarked,
-              video_expires_at: null,
+              video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
               active_claim_scene_index: null,
@@ -593,6 +596,7 @@ async function generateMedia(req: Request): Promise<Response> {
           masterWatermarkedUrl: isWatermarked ? masterVideoUrl : null,
           is_watermarked: isWatermarked,
           restitchesUsed: Math.max(0, stitchCount - 1),
+          videoExpiresAt: sourceVideoExpiresAt,
           allClipUrls,
           status: "completed",
           message: "Master film rendered via Modal FFmpeg",
@@ -964,14 +968,12 @@ async function generateMedia(req: Request): Promise<Response> {
             image_url: imageUrl,
             duration,
             resolution: "768P",
-            aspect_ratio: "16:9",
             prompt_expansion_mode: "balanced",
           }
         : {
             prompt,
             duration,
             resolution: "768P",
-            aspect_ratio: "16:9",
             prompt_expansion_mode: "balanced",
           };
 
@@ -1248,7 +1250,9 @@ async function generateMedia(req: Request): Promise<Response> {
       "https://xglkynabkhbusmgsnnga.supabase.co/storage/v1/object/public/story-media/defaults/sample_scene.mp4";
     let storedVideoUrl = newlyRenderedUrl;
     const generatedAt = new Date().toISOString();
-    const videoExpiresAt = null;
+    const videoExpiresAt = new Date(
+      Date.parse(generatedAt) + 7 * 24 * 60 * 60 * 1000,
+    ).toISOString();
 
     // Store generated clips in R2 before publishing their URL.
     const isRealAiVideo = !forceMock && Boolean(clipVideoUrls[0]);
@@ -1458,7 +1462,7 @@ async function generateMedia(req: Request): Promise<Response> {
               is_watermarked: isWatermarked,
               final_song_url: finalSongUrl,
               last_frame_url: finalLastFrameUrl,
-              video_expires_at: null,
+              video_expires_at: videoExpiresAt,
               video_expired: false,
               final_stitch_at: generatedAt,
               last_scene_rendered_at: generatedAt,

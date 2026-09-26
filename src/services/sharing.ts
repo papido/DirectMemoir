@@ -409,6 +409,9 @@ export interface PromptAndSaveVideoParams {
   clipUrls?: string[];
   audioUrl?: string | null;
   isWatermarked?: boolean;
+  isFinalStitch?: boolean;
+  autoWatermarked?: boolean;
+  onPaywallRequired?: () => void;
   onStartSaving?: () => void;
   onFinishSaving?: () => void;
   onSuccess?: (isWatermarked: boolean) => void;
@@ -478,6 +481,9 @@ export function promptAndSaveVideo({
   clipUrls,
   audioUrl,
   isWatermarked,
+  isFinalStitch = false,
+  autoWatermarked = false,
+  onPaywallRequired,
   onStartSaving,
   onFinishSaving,
   onSuccess,
@@ -543,13 +549,18 @@ export function promptAndSaveVideo({
       const result = await saveVideoToDevice(saveUrl, fileSuffix);
 
       if (result.success) {
-        Alert.alert(
-          "🎬 Saved to Camera Roll!",
-          isWatermarkedChoice
-            ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery for free.`
-            : `Saved "${title}" in high definition without watermark to your photo gallery!\n\n(1 credit used)`,
-          [{ text: "Great" }],
-        );
+        // Scene clean exports should complete immediately and use the inline
+        // Saved state in the preview. Keep the confirmation for final stitches
+        // and free watermarked saves, where the resulting asset may differ.
+        if (isFinalStitch || (isWatermarkedChoice && !autoWatermarked)) {
+          Alert.alert(
+            "🎬 Saved to Camera Roll!",
+            isWatermarkedChoice
+              ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery for free.`
+              : `Saved "${title}" in high definition without watermark to your photo gallery!\n\n(1 credit used)`,
+            [{ text: "Great" }],
+          );
+        }
         onSuccess?.(isWatermarkedChoice);
       } else {
         Alert.alert(
@@ -559,8 +570,14 @@ export function promptAndSaveVideo({
         onError?.(result.error || "Could not save video to photo gallery.");
       }
     } catch (err: any) {
-      Alert.alert("Save Error", err?.message || "Failed to save video.");
-      onError?.(err?.message || "Failed to save video.");
+      const message = err?.message || "Failed to save video.";
+      if (!isWatermarkedChoice && /credit|insufficient/i.test(message)) {
+        onPaywallRequired?.();
+        setTimeout(() => usePaywallStore.getState().openPaywall(), 0);
+        return;
+      }
+      Alert.alert("Save Error", message);
+      onError?.(message);
     } finally {
       onFinishSaving?.();
     }
@@ -571,28 +588,18 @@ export function promptAndSaveVideo({
     const currentCredits = user?.credits_balance ?? 0;
 
     if (currentCredits < 1) {
-      Alert.alert(
-        "🎬 1 Credit Needed to Remove Watermark",
-        `You currently have ${currentCredits} credits. Unlocking the pristine watermark-free master cut costs 1 credit.\n\nWould you like to get credits now, or save with a watermark for free?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Save Watermarked (Free)",
-            style: "default",
-            onPress: () => executeSave(true),
-          },
-          {
-            text: "Get Credits",
-            style: "default",
-            onPress: () => usePaywallStore.getState().openPaywall(),
-          },
-        ],
-      );
+      onPaywallRequired?.();
+      setTimeout(() => usePaywallStore.getState().openPaywall(), 0);
       return;
     }
 
     await executeSave(false);
   };
+
+  if (autoWatermarked) {
+    void executeSave(true);
+    return;
+  }
 
   Alert.alert(
     "🎬 Save Video",

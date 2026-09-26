@@ -34,7 +34,6 @@ import {
 import { AuthScreen } from "./AuthScreen";
 import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
-import { useRoomStore } from "../stores/roomStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { THEME } from "../constants/theme";
 
@@ -68,7 +67,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const changePassword = useAuthStore((s) => s.changePassword);
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
   const openPaywall = usePaywallStore((s) => s.openPaywall);
-  const completedFilms = useRoomStore((s) => s.completedFilms);
 
   const [username, setUsername] = useState(user?.username || "");
   const [selectedAvatar, setSelectedAvatar] = useState(
@@ -319,29 +317,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </Text>
           </View>
 
-          {/* Director Stats Row */}
-          <View style={styles.statsRow}>
-            <View style={styles.statBox}>
-              <Text style={styles.statValue}>{completedFilms.length}</Text>
-              <Text style={styles.statLabel}>Completed Films</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <TouchableOpacity
-              style={styles.statBox}
-              onPress={() => openPaywall()}
-              activeOpacity={0.7}
-            >
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-              >
-                <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-                <Text style={[styles.statValue, { color: "#F59E0B" }]}>
-                  {user?.credits_balance ?? 0}
-                </Text>
-              </View>
-              <Text style={styles.statLabel}>Credits Left</Text>
-            </TouchableOpacity>
-          </View>
         </View>
 
         {/* Studio Credits Card Banner */}
@@ -811,37 +786,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 0.8,
-  },
-  statsRow: {
-    flexDirection: "row",
-    width: "100%",
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.md,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  statBox: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  statDivider: {
-    width: 1,
-    height: "60%",
-    backgroundColor: THEME.colors.border,
-    alignSelf: "center",
-  },
-  statValue: {
-    color: "#FFF",
-    fontSize: 18,
-    fontWeight: "800",
-    marginBottom: 2,
-  },
-  statLabel: {
-    color: THEME.colors.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
   },
   creditsBanner: {
     flexDirection: "row",

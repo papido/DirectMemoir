@@ -127,6 +127,13 @@ test('metering cannot be bypassed by spoofed owner, depleted credits or request 
  assert.equal(f.calls[0][1].p_user_id,user);assert.equal(f.calls[0][1].p_cost,1);
  assert.equal(f.calls[1][1].p_success,true);
 });
+test('an interrupted client can poll the same in-flight generation safely',async()=>{
+ const pending=fixture({reservation:{accepted:false,status:'reserved'}});
+ const response=await pending.send();
+ assert.equal(response.status,202);
+ assert.deepEqual(await response.json(),{status:'in_progress',requestId:job});
+ assert.equal(pending.generated(),0);
+});
 test('all final stitches are free and watermarked; clean exports cost one credit',async()=>{
  const free=fixture();await free.send({isFinal:true,is_watermarked:false});
  assert.equal(free.calls[0][1].p_cost,0);

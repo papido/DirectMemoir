@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
+import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import { useRoomStore } from "../stores/roomStore";
 import { StoryRoom, ProjectType } from "../types";
 import { THEME } from "../constants/theme";
@@ -50,6 +51,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   const [characterBDesc, setCharacterBDesc] = useState("");
   const [characterMode, setCharacterMode] = useState<"text" | "photos">("text");
   const [pickerModalVisible, setPickerModalVisible] = useState(false);
+  const [isCameraVisible, setIsCameraVisible] = useState(false);
 
   const { createRoom, isLoading } = useRoomStore();
 
@@ -83,15 +85,8 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        aspect: [16, 9],
-        quality: 0.85,
-      });
-
-      if (!result.canceled && result.assets && result.assets[0]?.uri) {
-        setReferenceImages((prev) => [...prev, result.assets[0].uri]);
-      }
+      // Let the source-picker modal finish dismissing before opening the camera.
+      setTimeout(() => setIsCameraVisible(true), 300);
     } catch (err: any) {
       console.warn("Camera error:", err);
       Alert.alert("Camera Error", err?.message || "Failed to capture photo.");
@@ -631,6 +626,11 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           </View>
         </View>
       </Modal>
+      <AspectRatioCameraModal
+        visible={isCameraVisible}
+        onClose={() => setIsCameraVisible(false)}
+        onCapture={(uri) => setReferenceImages((prev) => [...prev, uri])}
+      />
     </View>
   );
 };

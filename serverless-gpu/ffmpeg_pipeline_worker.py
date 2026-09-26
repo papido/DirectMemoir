@@ -18,7 +18,7 @@ try:
 
     image = (
         modal.Image.debian_slim(python_version="3.10")
-        .apt_install("ffmpeg", "curl")
+        .apt_install("ffmpeg", "curl", "fonts-dejavu-core")
         .pip_install("fastapi[standard]", "requests>=2.31.0", "supabase>=2.3.0", "pydantic>=2.0.0", "boto3>=1.34.0")
     )
 
@@ -265,13 +265,15 @@ def stitch_master_film(
             # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
             # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
+            # The generation request asks MiniMax for 16:9 scenes. Trim and
+            # re-encode without scale, crop, pad, or sample-aspect filters so
+            # each scene keeps the geometry returned by the video model.
             if project_type == "friends_highlights":
                 norm_cmd = [
                     "ffmpeg", "-y",
                     "-i", clip_path,
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
-                    "-r", "25",
                     "-c:a", "aac",
                     "-ar", "44100",
                     "-ac", "2",
@@ -284,7 +286,6 @@ def stitch_master_film(
                     "-t", "9.0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
-                    "-r", "25",
                     "-c:a", "aac",
                     "-ar", "44100",
                     "-ac", "2",
@@ -298,7 +299,6 @@ def stitch_master_film(
                     "-i", clip_path,
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
-                    "-r", "25",
                     "-c:a", "aac",
                     "-ar", "44100",
                     "-ac", "2",
@@ -312,7 +312,6 @@ def stitch_master_film(
                     "-i", clip_path,
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
-                    "-r", "25",
                     "-c:a", "aac",
                     "-ar", "44100",
                     "-ac", "2",
@@ -346,10 +345,18 @@ def stitch_master_film(
         # 4. Concatenate scenes (with optional burned-in watermark filter)
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
         
-        # Keep the small corner watermark on free stitched exports.
-        watermark_vf = (
-            "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
-        ) if is_watermarked else None
+        # Keep the small corner watermark on free stitched exports without
+        # changing the scenes' dimensions or sample aspect ratio.
+        final_video_filters = []
+        if is_watermarked:
+            final_video_filters.append(
+                "drawtext="
+                "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+                "text='Made by DirectMemoir':fontcolor=white:fontsize=22:"
+                "box=1:boxcolor=black@0.55:boxborderw=9:"
+                "x=w-tw-24:y=h-th-24"
+            )
+        final_video_filter = ",".join(final_video_filters)
 
         concat_cmd = [
             "ffmpeg", "-y",
@@ -360,12 +367,13 @@ def stitch_master_film(
         if audio_path:
             concat_cmd.extend(["-i", audio_path])
 
-        if watermark_vf:
-            concat_cmd.extend(["-vf", watermark_vf])
+        if final_video_filter:
+            concat_cmd.extend(["-vf", final_video_filter])
 
         concat_cmd.extend([
             "-c:v", "libx264",
-            "-pix_fmt", "yuv420p"
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart"
         ])
 
         if audio_path:
@@ -436,7 +444,11 @@ def watermark_standalone_video(
                     f.write(chunk)
 
         watermark_vf = (
-            "drawtext=text='Made with DirectMemoir':fontcolor=white@0.8:fontsize=18:x=w-tw-24:y=h-th-24"
+            "drawtext="
+            "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+            "text='Made by DirectMemoir':fontcolor=white:fontsize=22:"
+            "box=1:boxcolor=black@0.55:boxborderw=9:"
+            "x=w-tw-24:y=h-th-24"
         )
 
         cmd = [
@@ -488,8 +500,14 @@ if app is not None:
             supabase_url = data.get("supabase_url") or os.environ.get("SUPABASE_URL", "")
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
             access_token = data.get("access_token", "")
-            is_watermarked = bool(data.get("is_watermarked", False))
             export_only = bool(data.get("export_only", False))
+            # Every final stitch is a branded preview. Only an explicit export
+            # operation may request a clean copy after credit authorization.
+            is_watermarked = (
+                bool(data.get("is_watermarked", False))
+                if export_only
+                else True
+            )
             preserve_single_scene = bool(data.get("preserve_single_scene", False))
             project_type = data.get("project_type") or "micro_scene"
 

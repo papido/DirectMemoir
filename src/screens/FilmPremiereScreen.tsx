@@ -88,6 +88,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
       clipUrls: room.block_video_urls || [],
       audioUrl: room.final_song_url,
       isWatermarked: Boolean(room.is_watermarked),
+      isFinalStitch: true,
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
       onSuccess: () => {

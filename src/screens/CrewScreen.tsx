@@ -32,7 +32,6 @@ import {
   Clock,
   Volume2,
   Lock,
-  RotateCcw,
   X,
   LogOut,
   Bell,
@@ -64,7 +63,10 @@ import {
 } from "../types";
 import { THEME } from "../constants/theme";
 import { isFrameScreenshot } from "../services/videoFrame";
-import { sceneStorageLabel } from "../utils/videoExpiration";
+import {
+  sceneStorageLabel,
+  sceneVideoExpirationTime,
+} from "../utils/videoExpiration";
 import {
   movieClipUrl,
   movieSceneCount,
@@ -114,8 +116,10 @@ const parsedTime = (value?: string | null): number | null => {
 };
 
 const sceneVideoExpiresAt = (movie: ShortMovieItem): number | null => {
-  const renderedAt = parsedTime(movie.last_scene_rendered_at);
-  return renderedAt === null ? null : renderedAt + 7 * DAY_MS;
+  return sceneVideoExpirationTime({
+    videoExpiresAt: movie.video_expires_at,
+    lastSceneRenderedAt: movie.last_scene_rendered_at,
+  });
 };
 
 const hasFinalStitch = (movie: ShortMovieItem): boolean =>
@@ -123,10 +127,22 @@ const hasFinalStitch = (movie: ShortMovieItem): boolean =>
   isStitchedMasterUrl(movie.final_video_url) ||
   (Boolean(movie.final_stitch_at) && hasVideoUrl(movie.final_video_url));
 
+const hasAllSceneVideos = (movie: ShortMovieItem): boolean => {
+  const sceneCount = movieSceneCount(movie.project_type, movie.scene_count);
+  return Array.from({ length: sceneCount }, (_, index) => {
+    const sceneNumber = index + 1;
+    const turn = movie.turns?.find((item) => item.turn_index === sceneNumber);
+    return Boolean(
+      hasVideoUrl(turn?.clip_video_url) ||
+        hasVideoUrl(turn?.shot_1_video_url) ||
+        hasVideoUrl(movie.block_video_urls?.[index]),
+    );
+  }).every(Boolean);
+};
+
 const canProceedPastMovie = (movie: ShortMovieItem): boolean =>
   hasFinalStitch(movie) ||
-  (movie.project_type === "friends_highlights" &&
-    movie.final_stitch_skipped === true);
+  (movie.project_type === "friends_highlights" && hasAllSceneVideos(movie));
 
 const refreshShortMovieVideos = (
   movie: ShortMovieItem,
@@ -354,7 +370,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   }, [selectedRoom?.id]);
 
   // Scroll Refs
-  const verticalScrollRef = useRef<ScrollView>(null);
   const scenesCarouselScrollRef = useRef<ScrollView>(null);
 
   // Short Movies state
@@ -493,8 +508,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             // retake fails, and never clear another movie's matching scene.
             const resolvedClip = isDupOfB0
               ? null
-              : storeTurnClip || savedTurnClip || sanitizedBlock ||
-                recoverSceneClip(et, turnIdx) || null;
+              : storeTurnClip ||
+                savedTurnClip ||
+                sanitizedBlock ||
+                recoverSceneClip(et, turnIdx) ||
+                null;
             return {
               ...et,
               ...(storeTurn || {}),
@@ -512,9 +530,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               ) {
                 const storeClip = ownClip(st.clip_video_url);
                 const isDupOfB0 =
-                  st.turn_index > 1 &&
-                  storeClip &&
-                  storeClip === b0;
+                  st.turn_index > 1 && storeClip && storeClip === b0;
                 mergedTurns.push({
                   ...st,
                   clip_video_url: isDupOfB0
@@ -1079,7 +1095,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     currentMovie.project_type,
     currentMovie.scene_count,
   );
-  const totalScenesInCarousel = requiredScenes;
+  const sourceSceneExpiry = sceneVideoExpiresAt(currentMovie);
+  const sourceScenesExpired =
+    sourceSceneExpiry !== null && Date.now() >= sourceSceneExpiry;
+  const totalScenesInCarousel = sourceScenesExpired ? 0 : requiredScenes;
   const allScenesCompleted = Array.from(
     { length: requiredScenes },
     (_, i) => i + 1,
@@ -1143,11 +1162,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         activeRoom?.current_block_index ||
         1;
       lastTargetTurnRef.current = activeIdx;
-
-      // Auto-scroll main screen down to video generation workspace
-      setTimeout(() => {
-        verticalScrollRef.current?.scrollToEnd({ animated: true });
-      }, 250);
 
       // Auto-scroll horizontal carousel to the current generating scene (Scene 1, 2, or 3)
       setTimeout(() => {
@@ -1819,6 +1833,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
       if (stitchedUrl) {
         const stitchedAt = new Date().toISOString();
+        const sourceVideoExpiresAt =
+          edgeData.videoExpiresAt ||
+          currentMovie.video_expires_at ||
+          selectedRoom.video_expires_at ||
+          new Date(Date.now() + 7 * DAY_MS).toISOString();
         // 1. Immediately update Zustand activeRoom and userRooms synchronously ONLY if this is the primary room movie
         if (isPrimaryMovie) {
           const stateActiveRoom = useRoomStore.getState().activeRoom;
@@ -1835,7 +1854,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               final_stitch_at: stitchedAt,
               restitches_used: edgeData.restitchesUsed ?? 0,
               final_stitch_skipped: false,
-              video_expires_at: null,
+              video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               status: "completed" as const,
             };
@@ -1867,7 +1886,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
               restitches_used: edgeData.restitchesUsed ?? 0,
-              video_expires_at: null,
+              video_expires_at: sourceVideoExpiresAt,
               empty_since_at: null,
             };
           }
@@ -1903,7 +1922,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : selectedRoom?.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
-              video_expires_at: null,
+              video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               status: "completed",
             });
@@ -1961,30 +1980,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   };
 
-  const handleConfirmRestitch = () => {
-    if (!selectedRoom || isStitching) return;
-    const used = currentMovie.restitches_used;
-    if (used !== undefined && used >= 5) {
-      Alert.alert(
-        "Re-stitch Limit Reached",
-        "This short movie has used all 5 free re-stitches.",
-      );
-      return;
-    }
-    Alert.alert(
-      "Re-stitch Master Cut",
-      `Re-stitch all ${requiredScenes} scenes into a new watermarked master film for free? ${used === undefined ? "Up to 5 re-stitches are allowed per short movie." : `${5 - used} of 5 re-stitches remaining.`}`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Re-stitch (Free)",
-          style: "default",
-          onPress: handleTriggerManualStitch,
-        },
-      ],
-    );
-  };
-
   // Direct video clip download handler for individual 10s scene clips and master stitch
   const handleDownloadMovieClip = (
     videoUrl: string,
@@ -1993,6 +1988,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     watermarkedUrl?: string | null,
     clipUrls?: string[],
     audioUrl?: string | null,
+    autoWatermarked = false,
   ) => {
     if (
       !videoUrl ||
@@ -2017,6 +2013,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       projectType: currentMovie?.project_type,
       clipUrls: clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
       audioUrl: audioUrl || activeFinalSong,
+      autoWatermarked,
       onStartSaving: () =>
         setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: true })),
       onFinishSaving: () =>
@@ -2041,7 +2038,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         isGenerating || isStitching
           ? "Please wait for the current render or stitch to finish."
           : isFriendsHighlights
-            ? "Stitch this Friends Highlights final cut, or tap No Need Stitch to continue without one."
+            ? "Complete all Friends Highlights scenes before creating a new movie."
             : "Generate the current short movie's final stitch before creating a new movie.",
         [{ text: "Got it" }],
       );
@@ -2066,7 +2063,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       Alert.alert(
         "Finish Current Movie",
         isFriendsHighlights
-          ? "Stitch this Friends Highlights final cut, or tap No Need Stitch to continue without one."
+          ? "Complete all Friends Highlights scenes before creating a new movie."
           : "Generate the current short movie's final stitch before creating a new movie.",
         [{ text: "OK" }],
       );
@@ -2288,7 +2285,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 activeOpacity={0.8}
               >
                 {deletingRoomId === room.id ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                  <ActivityIndicator
+                    size="small"
+                    color={THEME.colors.primary}
+                  />
                 ) : (
                   <Text style={styles.roomChipTitle} numberOfLines={2}>
                     {room.title}
@@ -2313,13 +2313,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       </View>
 
       <ScrollView
-        ref={verticalScrollRef}
         style={styles.verticalScrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        bounces={true}
+        bounces={false}
         alwaysBounceVertical={false}
-        scrollEnabled={true}
+        scrollEnabled={false}
         nestedScrollEnabled={true}
         keyboardShouldPersistTaps="handled"
       >
@@ -2543,7 +2542,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <Text style={styles.addShortMovieBtnTextLocked}>
                           {isGenerating || isStitching
                             ? "Rendering..."
-                            : "Finish Final Cut"}
+                            : isFriendsHighlights
+                              ? "Finish Scenes"
+                              : "Finish Final Cut"}
                         </Text>
                       </>
                     )}
@@ -2824,6 +2825,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       const roomDatesApply =
                         currentMovie.id === selectedRoom?.id;
                       const sceneExpiryBadgeText = sceneStorageLabel({
+                        videoExpiresAt:
+                          currentMovie.video_expires_at ||
+                          (roomDatesApply
+                            ? selectedRoom?.video_expires_at
+                            : null),
                         lastSceneRenderedAt:
                           currentMovie.last_scene_rendered_at ||
                           (roomDatesApply
@@ -2882,6 +2888,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 existingTurnForScene?.scene_text,
                               );
 
+                        // Friends Highlights are one-take contributions. A
+                        // completed highlight can be watched, but not reopened
+                        // through a stale retake route.
+                        if (isFriendsMode && isRetake) return;
+
                         const currentCredits =
                           useAuthStore.getState().user?.credits_balance ?? 0;
                         if (isRetake && currentCredits < 1) {
@@ -2929,60 +2940,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           return;
                         }
 
-                        // For Friends Highlights retake, retrieve the past picture previously used for this scene
-                        let storedSceneCharA: string | null = null;
-                        let storedSceneDescA: string = "";
-                        if (isFriendsMode && isRetake) {
-                          try {
-                            const sceneCharKey = `@cinerelay_scene_char_${selectedRoom.id}_${currentMovie.id}_${sceneNum}`;
-                            const rawSceneChar =
-                              await AsyncStorage.getItem(sceneCharKey);
-                            if (rawSceneChar) {
-                              const parsed = JSON.parse(rawSceneChar);
-                              if (parsed.character_a_url)
-                                storedSceneCharA = parsed.character_a_url;
-                              if (parsed.character_a_desc)
-                                storedSceneDescA = parsed.character_a_desc;
-                            }
-                          } catch (_e) {}
-                        }
-
-                        const pastTurnCharA =
-                          existingTurnForScene?.reference_image_urls?.[0] ||
-                          (existingTurnForScene as any)?.character_a_url ||
-                          storedSceneCharA ||
-                          (sceneNum === 1
-                            ? currentMovie.original_character_a_url ||
-                              (!isFrameScreenshot(currentMovie.character_a_url)
-                                ? currentMovie.character_a_url
-                                : null)
-                            : null);
-
                         const isFriendsScene2PlusNew =
-                          isFriendsMode && sceneNum > 1 && !isRetake;
+                          isFriendsMode && sceneNum > 1;
 
                         // Original Lead Character Photo strictly for THIS movie (never bleed from Movie 1 or parent room)
                         const targetCharA = isFriendsScene2PlusNew
                           ? null
-                          : isFriendsMode && isRetake
-                            ? pastTurnCharA || null
-                            : currentMovie.original_character_a_url ||
-                              (!isFrameScreenshot(currentMovie.character_a_url)
-                                ? currentMovie.character_a_url
-                                : null) ||
-                              null;
+                          : currentMovie.original_character_a_url ||
+                            (!isFrameScreenshot(currentMovie.character_a_url)
+                              ? currentMovie.character_a_url
+                              : null) ||
+                            null;
                         const targetCharB = isFriendsScene2PlusNew
                           ? null
                           : currentMovie.character_b_url || null;
                         const targetDescA = isFriendsScene2PlusNew
                           ? ""
-                          : isFriendsMode && isRetake
-                            ? storedSceneDescA ||
-                              (existingTurnForScene as any)?.character_a_desc ||
-                              (sceneNum === 1
-                                ? currentMovie.character_a_desc || ""
-                                : "")
-                            : currentMovie.character_a_desc || "";
+                          : currentMovie.character_a_desc || "";
                         const targetDescB = isFriendsScene2PlusNew
                           ? ""
                           : currentMovie.character_b_desc || "";
@@ -3008,13 +2982,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         // Scene 2 and 3 strictly prioritize the previous scene's extracted last second frame
                         // For Friends Highlights:
                         // - Directing new Scene 2+: starts EMPTY (null)
-                        // - Retaking any scene: keeps the past picture of that scene
                         const effectiveSceneCharA = isFriendsMode
-                          ? isRetake
-                            ? pastTurnCharA || null
-                            : sceneNum === 1
-                              ? targetCharA
-                              : null
+                          ? sceneNum === 1
+                            ? targetCharA
+                            : null
                           : sceneNum > 1
                             ? chainedLastFrame || targetCharA || null
                             : targetCharA || null;
@@ -3128,7 +3099,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               selectedRoom.duration_mode,
                             genre: currentMovie.genre || selectedRoom.genre,
                             original_character_a_url:
-                              isFriendsMode && sceneNum > 1 && !isRetake
+                              isFriendsMode && sceneNum > 1
                                 ? null
                                 : targetCharA,
                             character_a_url: effectiveSceneCharA,
@@ -3198,20 +3169,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       Watch (10s)
                                     </Text>
                                   </TouchableOpacity>
-                                  {isFriendsHighlights && (
-                                    <TouchableOpacity
-                                      style={styles.retakeClipBtn}
-                                      activeOpacity={0.8}
-                                      onPress={() =>
-                                        handleDirectThisScene(true)
-                                      }
-                                    >
-                                      <RotateCcw size={10} color="#CBD5E1" />
-                                      <Text style={styles.retakeClipBtnText}>
-                                        Retake
-                                      </Text>
-                                    </TouchableOpacity>
-                                  )}
                                 </View>
                               ) : (
                                 <View style={styles.generatingClipBadge}>
@@ -3307,11 +3264,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                           {/* Video Generated Area Below Scene Title */}
                           {hasClipVideo ? (
-                            <TouchableOpacity
-                              style={styles.carouselThumbWrap}
-                              activeOpacity={0.9}
-                              onPress={handlePreviewScene}
-                            >
+                            <>
+                              <TouchableOpacity
+                                style={styles.carouselThumbWrap}
+                                activeOpacity={0.9}
+                                onPress={handlePreviewScene}
+                              >
                               {thumbUrl ? (
                                 <Image
                                   source={{ uri: thumbUrl }}
@@ -3359,7 +3317,49 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   Cloud Storage • {sceneExpiryBadgeText}
                                 </Text>
                               </View>
-                            </TouchableOpacity>
+                              </TouchableOpacity>
+                              {isFriendsHighlights && (
+                                <TouchableOpacity
+                                  style={styles.sceneSaveButton}
+                                  activeOpacity={0.8}
+                                  disabled={Boolean(
+                                    downloadingClipMap[resolvedClip!],
+                                  )}
+                                  onPress={() =>
+                                    handleDownloadMovieClip(
+                                      resolvedClip!,
+                                      `${moviePrefix}Scene ${sceneNum}`,
+                                      Boolean(
+                                        turn?.watermarked_clip_url === resolvedClip ||
+                                          resolvedClip?.includes("_watermarked"),
+                                      ),
+                                      turn?.watermarked_clip_url || null,
+                                      [resolvedClip!],
+                                      turn?.audio_segment_url ||
+                                        turn?.shot_1_audio_url ||
+                                        activeFinalSong ||
+                                        null,
+                                      true,
+                                    )
+                                  }
+                                >
+                                  {downloadingClipMap[resolvedClip!] ? (
+                                    <ActivityIndicator size="small" color="#FFF" />
+                                  ) : downloadedClipMap[resolvedClip!] ? (
+                                    <CheckCircle size={14} color="#10B981" />
+                                  ) : (
+                                    <Download size={14} color="#FFF" />
+                                  )}
+                                  <Text style={styles.sceneSaveButtonText}>
+                                    {downloadingClipMap[resolvedClip!]
+                                      ? "Saving..."
+                                      : downloadedClipMap[resolvedClip!]
+                                        ? "Saved"
+                                        : "Save Watermarked"}
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </>
                           ) : isCompleted ? (
                             <View style={styles.carouselRenderingBox}>
                               <ActivityIndicator size="small" color="#F59E0B" />
@@ -3570,36 +3570,28 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             </View>
                           )}
 
-                          {/* Dialogue / Script Excerpt if completed */}
+                          {/* Keep the storage reminder, but don't preview the prompt on the carousel. */}
                           {turn?.scene_text ? (
-                            <>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 6,
+                                marginTop: 6,
+                                paddingHorizontal: 4,
+                              }}
+                            >
+                              <Cloud size={12} color="#94A3B8" />
                               <Text
-                                style={styles.carouselScriptSnippet}
-                                numberOfLines={2}
-                              >
-                                {turn.scene_text}
-                              </Text>
-                              <View
                                 style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  gap: 6,
-                                  marginTop: 6,
-                                  paddingHorizontal: 4,
+                                  fontSize: 11.5,
+                                  fontWeight: "500",
+                                  color: "#94A3B8",
                                 }}
                               >
-                                <Cloud size={12} color="#94A3B8" />
-                                <Text
-                                  style={{
-                                    fontSize: 11.5,
-                                    fontWeight: "500",
-                                    color: "#94A3B8",
-                                  }}
-                                >
-                                  Cloud Storage • {sceneExpiryBadgeText}
-                                </Text>
-                              </View>
-                            </>
+                                Cloud Storage • {sceneExpiryBadgeText}
+                              </Text>
+                            </View>
                           ) : null}
 
                           {isVoiceAttached && (
@@ -3614,8 +3606,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       );
                     })}
 
-                    {/* Final Stitch Card */}
-                    {(() => {
+                    {/* Final Stitch Card is not shown for Friends Highlights. */}
+                    {!isFriendsHighlights && (() => {
                       const handlePreviewMasterCut = () => {
                         if (!activeFinalVideo) return;
 
@@ -3683,26 +3675,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     Ready
                                   </Text>
                                 </View>
-                                {isFriendsHighlights && (
-                                  <TouchableOpacity
-                                    style={styles.restitchBtn}
-                                    activeOpacity={0.8}
-                                    onPress={handleConfirmRestitch}
-                                    disabled={
-                                      isStitching ||
-                                      (currentMovie.restitches_used ?? 0) >= 5
-                                    }
-                                  >
-                                    <RotateCcw size={10} color="#CBD5E1" />
-                                    <Text style={styles.restitchBtnText}>
-                                      Re-stitch
-                                      {currentMovie.restitches_used ===
-                                      undefined
-                                        ? ""
-                                        : ` (${currentMovie.restitches_used}/5)`}
-                                    </Text>
-                                  </TouchableOpacity>
-                                )}
                               </View>
                             ) : (
                               <View style={styles.lockedBadge}>
@@ -4845,7 +4817,7 @@ const styles = StyleSheet.create({
   /* Video Generation Section */
   videoGenSection: {
     gap: 4,
-    paddingBottom: 0,
+    paddingBottom: 10,
   },
   videoGenSectionHeader: {
     flexDirection: "row",
@@ -5139,22 +5111,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
-  retakeClipBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.15)",
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 6,
-    gap: 3,
-  },
-  retakeClipBtnText: {
-    color: "#CBD5E1",
-    fontSize: 10,
-    fontWeight: "600",
-  },
   downloadClipBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -5313,6 +5269,28 @@ const styles = StyleSheet.create({
     backgroundColor: "#000",
     marginBottom: 6,
   },
+  sceneSaveButton: {
+    alignSelf: "center",
+    minWidth: 132,
+    minHeight: 36,
+    marginTop: 2,
+    marginBottom: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: THEME.radius.full,
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.45)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  sceneSaveButtonText: {
+    color: "#FFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
   carouselThumbImg: {
     width: "100%",
     height: "100%",
@@ -5404,12 +5382,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     textAlign: "center",
-  },
-  carouselScriptSnippet: {
-    color: "#E2E8F0",
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 2,
   },
   carouselScrollHintBadge: {
     backgroundColor: "rgba(139, 92, 246, 0.15)",
@@ -5956,22 +5928,6 @@ const styles = StyleSheet.create({
     color: "#10B981",
     fontSize: 9.5,
     fontWeight: "800",
-  },
-  restitchBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.15)",
-    paddingHorizontal: 6,
-    paddingVertical: 2.5,
-    borderRadius: 5,
-    gap: 3,
-  },
-  restitchBtnText: {
-    color: "#CBD5E1",
-    fontSize: 9.5,
-    fontWeight: "600",
   },
   thumbPlayCircleGreen: {
     width: 28,

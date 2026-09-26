@@ -8,13 +8,7 @@ import {
   ScrollView,
   StyleSheet,
 } from "react-native";
-import {
-  Play,
-  X,
-  FileText,
-  Download,
-  CheckCircle2,
-} from "lucide-react-native";
+import { Play, X, FileText, Download, CheckCircle2 } from "lucide-react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
@@ -139,8 +133,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     if (
       !targetUrl ||
       targetUrl === "master_stitched_playlist" ||
-      (!targetUrl.startsWith("http://") &&
-        !targetUrl.startsWith("https://"))
+      (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))
     ) {
       Alert.alert(
         "Download Unavailable",
@@ -159,6 +152,8 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       clipUrls: canSave ? clipUrls : [targetUrl],
       audioUrl,
       isWatermarked: watermarked,
+      isFinalStitch: canSave,
+      onPaywallRequired: handleClose,
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
       onSuccess: () => {
@@ -214,32 +209,34 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                     {canSave ? "MASTER CUT" : "10-SECOND SCENE CUT"}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  onPress={handleDownloadVideo}
-                  style={[
-                    previewStyles.downloadBtn,
-                    savedSuccess && previewStyles.downloadBtnSuccess,
-                  ]}
-                  activeOpacity={0.8}
-                  disabled={isSaving}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  {isSaving ? (
-                    <ActivityIndicator size="small" color="#FFF" />
-                  ) : savedSuccess ? (
-                    <CheckCircle2 size={15} color="#10B981" />
-                  ) : (
-                    <Download size={15} color="#FFF" />
-                  )}
-                  <Text
+                {canSave && (
+                  <TouchableOpacity
+                    onPress={handleDownloadVideo}
                     style={[
-                      previewStyles.downloadBtnText,
-                      savedSuccess && { color: "#10B981" },
+                      previewStyles.downloadBtn,
+                      savedSuccess && previewStyles.downloadBtnSuccess,
                     ]}
+                    activeOpacity={0.8}
+                    disabled={isSaving}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   >
-                    {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
-                  </Text>
-                </TouchableOpacity>
+                    {isSaving ? (
+                      <ActivityIndicator size="small" color="#FFF" />
+                    ) : savedSuccess ? (
+                      <CheckCircle2 size={15} color="#10B981" />
+                    ) : (
+                      <Download size={15} color="#FFF" />
+                    )}
+                    <Text
+                      style={[
+                        previewStyles.downloadBtnText,
+                        savedSuccess && { color: "#10B981" },
+                      ]}
+                    >
+                      {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               <View style={previewStyles.headerRightActions}>
@@ -260,7 +257,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               <VideoView
                 player={player}
                 style={previewStyles.video}
-                contentFit="cover"
+                contentFit="contain"
                 nativeControls={true}
               />
             </View>

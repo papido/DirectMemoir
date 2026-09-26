@@ -1,9 +1,8 @@
-# CineRelay 🎬🍿
+# DirectMemoir 🎬🍿
 
-**CineRelay** is a collaborative turn-based mobile application where friends
-take turns writing a story, lock in a shared musical genre, tempo, and key,
-generate a full soundtrack (via Suno / MiniMax Music), and produce a
-synchronized 30-second short film (via Fal.ai MiniMax API). Friends can be
+**DirectMemoir** is a collaborative turn-based mobile application where friends
+take turns writing a story, and produce a combine 10s friends highlights or
+24-second short film (via Fal.ai MiniMax API). Friends can be
 directly invited to the writers' room via **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
@@ -173,6 +172,16 @@ _(Note: CineRelay includes built-in offline simulation for immediate testing
 without API keys!)_
 
 ### 4. Deploy Supabase Backend
+
+To deploy the Modal FFmpeg worker and `orchestrate-media` together, install the
+Modal CLI (for example, with `brew install modal`), authenticate with Modal and
+the Supabase CLI, then run:
+
+```bash
+npm run deploy:media
+```
+
+The script deploys the worker first, followed by the linked Supabase function.
 
 To apply the database schema, RLS policies, triggers, and functions to your
 Supabase project:

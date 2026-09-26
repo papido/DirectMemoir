@@ -43,7 +43,6 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react-native";
-import * as ImagePicker from "expo-image-picker";
 import {
   useAudioRecorder,
   createAudioPlayer,
@@ -69,6 +68,8 @@ import {
 import { StoryRoom, StoryTurn, ProjectType } from "../types";
 import { THEME } from "../constants/theme";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
+import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
 import { movieSceneCount } from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -95,9 +96,9 @@ export const FRIENDS_HIGHLIGHT_THEMES = [
     camera:
       "Dynamic 360-degree orbiting camera movement around the character, city lights bokeh in background.",
     action: (name: string) =>
-      `${name} leans casually against the rooftop railing, sipping a chilled drink, laughing and enjoying the breathtaking view.`,
+      `${name} leans casually against the rooftop railing, sipping a chilled soda, laughing and enjoying the breathtaking view.`,
     dialogue: (name: string) =>
-      `${name} cheers: "To good times and great memories!"`,
+      `${name} cheerfully speaks: "To good times and great memories!"`,
     sound:
       "Lively city ambience, ambient party laughter, uplifting synthwave melody.",
   },
@@ -176,7 +177,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const isFriendsHighlights =
     (room.project_type || currentProjectType) === "friends_highlights";
-  const maxTurns = movieSceneCount(room.project_type || currentProjectType, room.scene_count);
+  const maxTurns = movieSceneCount(
+    room.project_type || currentProjectType,
+    room.scene_count,
+  );
   const initialTargetIndex = Math.min(
     maxTurns,
     room.target_scene_index && room.target_scene_index >= 1
@@ -216,6 +220,12 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
   const [isSavingChar, setIsSavingChar] = useState(false);
   const [isSwappingChar, setIsSwappingChar] = useState(false);
+  const [isCameraVisible, setIsCameraVisible] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
+  const [isOpeningGallery, setIsOpeningGallery] = useState(false);
+  const mediaLibraryPermissionRef = React.useRef<
+    ImagePicker.MediaLibraryPermissionResponse | undefined
+  >(undefined);
   const [activeSlotForModal, setActiveSlotForModal] = useState<
     "A" | "B" | null
   >(null);
@@ -1209,7 +1219,18 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     setCharModalVisible(true);
   };
 
-  const handlePickFromCamera = async () => {
+  React.useEffect(() => {
+    if (!charModalVisible || mediaLibraryPermissionRef.current) return;
+    ImagePicker.getMediaLibraryPermissionsAsync()
+      .then((permission) => {
+        mediaLibraryPermissionRef.current = permission;
+      })
+      .catch(() => {
+        // The picker can still request permission when the user taps Gallery.
+      });
+  }, [charModalVisible]);
+
+  const handlePickFromCamera = async (facing: "front" | "back") => {
     try {
       let permissionResult = await ImagePicker.getCameraPermissionsAsync();
       if (!permissionResult.granted) {
@@ -1223,28 +1244,43 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        aspect: [16, 9],
-        quality: 0.65,
-      });
-
-      if (!result.canceled && result.assets && result.assets[0]?.uri) {
-        setTempPhotoUri(result.assets[0].uri);
-        setTempDescText("");
+      if (!isFriendsHighlights) {
+        const result = await ImagePicker.launchCameraAsync({
+          allowsEditing: true,
+          aspect: [16, 9],
+          quality: 0.65,
+        });
+        if (!result.canceled && result.assets?.[0]?.uri) {
+          setTempPhotoUri(result.assets[0].uri);
+          setTempDescText("");
+        }
+        return;
       }
+
+      // Dismiss the character modal before presenting another native modal;
+      // iOS can ignore the camera presentation if both are shown together.
+      setCameraFacing(facing);
+      setCharModalVisible(false);
+      setTimeout(() => setIsCameraVisible(true), 300);
     } catch (err: any) {
       console.warn("Camera photo error:", err);
     }
   };
 
   const handlePickFromGallery = async () => {
+    if (isOpeningGallery) return;
+    setIsOpeningGallery(true);
     try {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
       let permissionResult =
-        await ImagePicker.getMediaLibraryPermissionsAsync();
+        mediaLibraryPermissionRef.current ||
+        (await ImagePicker.getMediaLibraryPermissionsAsync());
       if (!permissionResult.granted) {
         permissionResult =
           await ImagePicker.requestMediaLibraryPermissionsAsync();
+        mediaLibraryPermissionRef.current = permissionResult;
       }
       if (!permissionResult.granted) {
         Alert.alert(
@@ -1260,13 +1296,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         aspect: [16, 9],
         quality: 0.65,
       });
-
-      if (!result.canceled && result.assets && result.assets[0]?.uri) {
+      if (!result.canceled && result.assets?.[0]?.uri) {
         setTempPhotoUri(result.assets[0].uri);
         setTempDescText("");
       }
     } catch (err: any) {
       console.warn("Gallery picker error:", err);
+    } finally {
+      setIsOpeningGallery(false);
     }
   };
 
@@ -1992,6 +2029,20 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         />
       )}
 
+      <AspectRatioCameraModal
+        visible={isCameraVisible}
+        facing={cameraFacing}
+        aspectRatio={isFriendsHighlights ? "9:16" : "16:9"}
+        onClose={() => {
+          setIsCameraVisible(false);
+          setTimeout(() => setCharModalVisible(true), 300);
+        }}
+        onCapture={(uri) => {
+          setTempPhotoUri(uri);
+          setTempDescText("");
+        }}
+      />
+
       {/* Unified Character Casting Modal (Photos & Text in 1 Modal) */}
       <Modal
         visible={charModalVisible}
@@ -2034,7 +2085,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                     styles.modalPhotoActionBtn,
                     { borderColor: "rgba(236, 72, 153, 0.4)" },
                   ]}
-                  onPress={handlePickFromCamera}
+                  onPress={() => handlePickFromCamera("front")}
                   activeOpacity={0.8}
                   disabled={isSwappingChar || isSavingChar}
                 >
@@ -2048,7 +2099,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   </View>
                   <View style={styles.modalPhotoTextCol}>
                     <Text style={styles.modalPhotoActionTitle}>
-                      Snap Camera
+                      {isFriendsHighlights ? "Front Camera" : "Snap Camera"}
                     </Text>
                     <Text style={styles.modalPhotoActionSub}>
                       Take live photo
@@ -2061,9 +2112,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                     styles.modalPhotoActionBtn,
                     { borderColor: "rgba(139, 92, 246, 0.4)" },
                   ]}
-                  onPress={handlePickFromGallery}
+                  onPress={
+                    isFriendsHighlights
+                      ? () => handlePickFromCamera("back")
+                      : handlePickFromGallery
+                  }
                   activeOpacity={0.8}
-                  disabled={isSwappingChar || isSavingChar}
+                  disabled={isSwappingChar || isSavingChar || isOpeningGallery}
                 >
                   <View
                     style={[
@@ -2071,14 +2126,24 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                       { backgroundColor: "rgba(139, 92, 246, 0.15)" },
                     ]}
                   >
-                    <ImageIcon size={18} color="#8B5CF6" />
+                    {isOpeningGallery && !isFriendsHighlights ? (
+                      <ActivityIndicator size="small" color="#8B5CF6" />
+                    ) : isFriendsHighlights ? (
+                      <Camera size={18} color="#8B5CF6" />
+                    ) : (
+                      <ImageIcon size={18} color="#8B5CF6" />
+                    )}
                   </View>
                   <View style={styles.modalPhotoTextCol}>
                     <Text style={styles.modalPhotoActionTitle}>
-                      Photo Gallery
+                      {isFriendsHighlights
+                        ? "Back Camera"
+                        : isOpeningGallery
+                          ? "Opening Gallery..."
+                          : "Photo Gallery"}
                     </Text>
                     <Text style={styles.modalPhotoActionSub}>
-                      Upload from album
+                      {isFriendsHighlights ? "Take live photo" : "Upload from album"}
                     </Text>
                   </View>
                 </TouchableOpacity>

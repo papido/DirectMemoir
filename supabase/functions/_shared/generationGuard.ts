@@ -47,6 +47,9 @@ export async function handleMeteredGeneration(req: Request, db: any,
     if (!reservation?.accepted) {
       if (reservation?.status === "succeeded") return reply(200, reservation.response);
       if (reservation?.status === "refunded") return reply(409, { error: "This request failed and was refunded. Start a new attempt." });
+      if (reservation?.status === "reserved") return reply(202, {
+        status: "in_progress", requestId: body.requestId,
+      });
       if (reservation?.status === "insufficient_credits") return reply(402, { error: "Not enough credits" });
       return reply(429, { error: "Generation limit reached or a job is still running. Please try later." });
     }

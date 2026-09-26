@@ -48,14 +48,17 @@ Deno.serve(async (req: Request) => {
     // Query room metadata before deleting objects. The database cron may have
     // already cleared URLs, so dates and room type are the source of truth.
     const now = Date.now();
-    const sevenDaysAgoIso = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const nowIso = new Date(now).toISOString();
     // Both modes use the same 7-day source-clip policy. Master URLs stay intact.
     const { data: expiredRooms, error: fetchError } = await supabase
       .from("story_rooms")
-      .select("id, project_type, last_scene_rendered_at, final_video_url")
+      .select(
+        "id, project_type, last_scene_rendered_at, video_expires_at, final_video_url",
+      )
       .in("project_type", ["micro_scene", "friends_highlights"])
+      .not("video_expires_at", "is", null)
       .not("last_scene_rendered_at", "is", null)
-      .lt("last_scene_rendered_at", sevenDaysAgoIso);
+      .lte("video_expires_at", nowIso);
     if (fetchError) throw fetchError;
 
     if (expiredRooms && expiredRooms.length > 0) {
