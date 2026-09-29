@@ -939,6 +939,15 @@ Action: ${sAction}
 ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` : ""}${finalEnding}`.trim();
   };
 
+  const hasReadableImage = (uri: string): Promise<boolean> =>
+    new Promise((resolve) => {
+      Image.getSize(
+        uri,
+        (width, height) => resolve(width > 0 && height > 0),
+        () => resolve(false),
+      );
+    });
+
   const handleSubmit = async () => {
     // 1. Credit Check: Render/retake requires 1 credit
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
@@ -1016,6 +1025,23 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       return;
     }
 
+    if (isFriendsHighlights) {
+      if (!charA) {
+        Alert.alert(
+          "Photo Required",
+          `Take a Front Camera or Back Camera photo for Friend ${currentTurnIndex} before rendering.`,
+        );
+        return;
+      }
+      if (!(await hasReadableImage(charA))) {
+        Alert.alert(
+          "Invalid Photo",
+          "The selected photo cannot be opened. Remove it and take another photo.",
+        );
+        return;
+      }
+    }
+
     let finalCharA = charA;
     if (
       finalCharA &&
@@ -1028,7 +1054,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         setCharA(finalCharA);
       } catch (err) {
         console.warn("Failed to upload lead character photo on submit:", err);
+        if (isFriendsHighlights) {
+          Alert.alert("Photo Upload Failed", "Please take the photo again and retry.");
+          return;
+        }
       }
+    }
+
+    if (isFriendsHighlights && (!finalCharA?.startsWith("https://") ||
+        !(await hasReadableImage(finalCharA)))) {
+      Alert.alert("Invalid Photo", "The photo is unavailable. Remove it and take another photo.");
+      return;
     }
 
     let finalCharB = charB;
@@ -1360,6 +1396,15 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     const slot = slotOverride || activeSlotForModal;
     if (!slot) return;
     const photoUriToSave = photoUriOverride || tempPhotoUri;
+    if (isFriendsHighlights && slot === "A" && !photoUriToSave) {
+      Alert.alert("Photo Required", "Take a Front Camera or Back Camera photo to continue.");
+      return;
+    }
+    if (isFriendsHighlights && slot === "A" && photoUriToSave &&
+        !(await hasReadableImage(photoUriToSave))) {
+      Alert.alert("Invalid Photo", "The selected photo cannot be opened. Please take another photo.");
+      return;
+    }
     // When a photo is provided, clear appearance text so only the visual photo reference is used
     const trimmed = photoUriToSave ? "" : tempDescText.trim();
     setIsSavingChar(true);
@@ -1377,6 +1422,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           photoUriToSave,
           slot === "A" ? 10 : 20,
         );
+      }
+      if (isFriendsHighlights && slot === "A" &&
+          (!finalPhotoUrl?.startsWith("https://") ||
+            !(await hasReadableImage(finalPhotoUrl)))) {
+        throw new Error("The uploaded photo is unavailable or invalid.");
       }
 
       let updatedCharA = charA;
@@ -1581,7 +1631,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               <Text style={styles.charSectionTitle}>
                 {currentTurnIndex > 1 && !isFriendsHighlights
                   ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
-                  : "Visual Character Reference (Optional)"}
+                  : isFriendsHighlights
+                    ? `Friend ${currentTurnIndex} Photo (Required)`
+                    : "Visual Character Reference (Optional)"}
               </Text>
             </View>
             {currentTurnIndex > 1 &&
@@ -1830,7 +1882,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                     </Text>
                     <Text style={styles.emptyLeadCharSub}>
                       {isFriendsHighlights
-                        ? `Upload photo for Friend ${currentTurnIndex}'s solo highlight (optional)`
+                        ? `A photo is required for Friend ${currentTurnIndex}'s solo highlight`
                         : "Upload photo for consistent AI character generation across 10s scenes"}
                     </Text>
                   </View>

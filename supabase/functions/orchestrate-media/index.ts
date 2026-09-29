@@ -656,16 +656,28 @@ async function generateMedia(req: Request): Promise<Response> {
     startTurnIdx = targetTurnNumber - 1;
     const targetTurn =
       allTurns.find((t: TurnData) => t.turn_index === targetTurnNumber) ||
-      allTurns[allTurns.length - 1];
+      (isFriendsHighlights ? null : allTurns[allTurns.length - 1]);
+    if (!targetTurn) {
+      return Response.json(
+        { error: `Scene ${targetTurnNumber} is unavailable for rendering.` },
+        { status: 400, headers: corsHeaders },
+      );
+    }
     currentBlockTurns = [targetTurn];
 
-    if (currentBlockTurns.length === 0) {
-      return new Response(
-        JSON.stringify({ error: `No turns found for processing` }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
+    const friendsScenePhoto = isFriendsHighlights
+      ? targetTurn.reference_image_urls?.[0] ||
+        (bodyRoom?.target_scene_index === targetTurnNumber
+          ? bodyRoom?.character_a_url
+          : null)
+      : null;
+    if (isFriendsHighlights &&
+        (typeof friendsScenePhoto !== "string" ||
+          !friendsScenePhoto.startsWith("https://") ||
+          /dicebear\.com|unsplash\.com|last_frame|\/frames\/|thumbnail|frame_|extracted|scene_frame/i.test(friendsScenePhoto))) {
+      return Response.json(
+        { error: `Take a valid photo for Friend ${targetTurnNumber} before rendering.` },
+        { status: 400, headers: corsHeaders },
       );
     }
 
@@ -876,7 +888,20 @@ async function generateMedia(req: Request): Promise<Response> {
         firstAuthorAvatar ||
         null;
 
-    const characterA = isRealPhotoUrl(rawCharA) ? rawCharA : null;
+    // Friends Highlights must use the image submitted for this scene. Do not
+    // silently reuse a previous scene's photo or the author's profile avatar.
+    const characterA = isFriendsHighlights
+      ? isRealPhotoUrl(friendsScenePhoto) &&
+          !isFrameScreenshotUrl(friendsScenePhoto)
+        ? friendsScenePhoto
+        : null
+      : isRealPhotoUrl(rawCharA) ? rawCharA : null;
+
+    if (isFriendsHighlights && !characterA) {
+      throw new Error(
+        "Friends Highlights requires a valid reference photo for this scene. Take a photo and try again.",
+      );
+    }
 
     const rawCharB = isFriendsScene2Plus
       ? (typeof bodyRoom?.character_b_url === "string" &&
@@ -984,14 +1009,18 @@ async function generateMedia(req: Request): Promise<Response> {
     const renderFalMinimaxClip = async (params: {
       prompt: string;
       imageUrl: string | null;
+      requireImage?: boolean;
       duration: number;
       label: string;
     }): Promise<string> => {
-      const { prompt, imageUrl, duration, label } = params;
+      const { prompt, imageUrl, requireImage, duration, label } = params;
       const hasImg = Boolean(
         imageUrl &&
         (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")),
       );
+      if (requireImage && !hasImg) {
+        throw new Error("Friends Highlights requires a valid reference photo for image-to-video generation.");
+      }
 
       const endpoint = hasImg
         ? "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/image-to-video"
@@ -1152,10 +1181,6 @@ async function generateMedia(req: Request): Promise<Response> {
             console.log(
               `🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`,
             );
-          } else if (isRealPhotoUrl(authorAvatar)) {
-            sceneStartingImage = authorAvatar;
-            charAnchor =
-              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
           }
         } else {
           if (isRealPhotoUrl(characterA)) {
@@ -1218,6 +1243,7 @@ async function generateMedia(req: Request): Promise<Response> {
         clipUrl = await renderFalMinimaxClip({
           prompt: scenePrompt,
           imageUrl: sceneStartingImage,
+          requireImage: isFriendsHighlights,
           duration: 10,
           label: `Scene ${overallSceneIdx} (10s Lead Cut)`,
         });
