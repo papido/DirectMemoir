@@ -98,6 +98,7 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
             route={route}
             onOpenRoom={onOpenRoom}
             onOpenCreate={() => onOpenCreate('micro_scene')}
+            onOpenProfileModal={onOpenProfileModal}
           />
         )}
       </Tab.Screen>
@@ -114,7 +115,7 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
         }}
       >
         {() => (
-          <ProfileScreen />
+          <ProfileScreen onOpenProfileModal={onOpenProfileModal} />
         )}
       </Tab.Screen>
     </Tab.Navigator>

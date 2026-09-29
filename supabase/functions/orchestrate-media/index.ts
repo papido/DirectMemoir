@@ -90,9 +90,12 @@ async function checkLayer2OpenAiModeration(
 ): Promise<{ passed: boolean; reason?: string; score?: number }> {
   if (!openAiKey) {
     console.warn(
-      "[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 2",
+      "[orchestrate-media] OPENAI_API_KEY missing; blocking Layer 2 moderation",
     );
-    return { passed: true };
+    return {
+      passed: false,
+      reason: "Content moderation is temporarily unavailable. Please try again later.",
+    };
   }
 
   try {
@@ -112,12 +115,20 @@ async function checkLayer2OpenAiModeration(
       console.warn(
         `[orchestrate-media] OpenAI Moderation API responded with HTTP ${res.status}`,
       );
-      return { passed: true };
+      return {
+        passed: false,
+        reason: "Content moderation is temporarily unavailable. Please try again later.",
+      };
     }
 
     const data = await res.json();
     const result = data?.results?.[0];
-    if (!result) return { passed: true };
+    if (!result) {
+      return {
+        passed: false,
+        reason: "Content moderation returned an invalid response. Please try again later.",
+      };
+    }
 
     const scores = result.category_scores || {};
     const sexualScore = Math.max(
@@ -148,7 +159,10 @@ async function checkLayer2OpenAiModeration(
     return { passed: true };
   } catch (err) {
     console.warn("[orchestrate-media] Error in Layer 2 Moderation API:", err);
-    return { passed: true };
+    return {
+      passed: false,
+      reason: "Content moderation is temporarily unavailable. Please try again later.",
+    };
   }
 }
 
@@ -159,9 +173,12 @@ async function checkLayer3LlmSafety(
 ): Promise<{ passed: boolean; reason?: string }> {
   if (!openAiKey) {
     console.warn(
-      "[orchestrate-media] OPENAI_API_KEY missing, bypassing Layer 3",
+      "[orchestrate-media] OPENAI_API_KEY missing; blocking Layer 3 safety review",
     );
-    return { passed: true };
+    return {
+      passed: false,
+      reason: "Content moderation is temporarily unavailable. Please try again later.",
+    };
   }
 
   try {
@@ -204,12 +221,20 @@ Respond ONLY with a valid JSON object matching this schema:
 
     if (!res.ok) {
       console.warn(`[orchestrate-media] LLM safety check HTTP ${res.status}`);
-      return { passed: true };
+      return {
+        passed: false,
+        reason: "Content moderation is temporarily unavailable. Please try again later.",
+      };
     }
 
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
-    if (!content) return { passed: true };
+    if (!content) {
+      return {
+        passed: false,
+        reason: "Content moderation returned an invalid response. Please try again later.",
+      };
+    }
 
     const parsed = JSON.parse(content);
     if (parsed.safe === false) {
@@ -227,7 +252,10 @@ Respond ONLY with a valid JSON object matching this schema:
       "[orchestrate-media] Error in Layer 3 LLM Safety Review:",
       err,
     );
-    return { passed: true };
+    return {
+      passed: false,
+      reason: "Content moderation is temporarily unavailable. Please try again later.",
+    };
   }
 }
 

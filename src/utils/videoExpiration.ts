@@ -14,6 +14,31 @@ function validTime(value?: string | null): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
+type SceneExpirationMetadata = {
+  last_scene_rendered_at?: string | null;
+  video_expires_at?: string | null;
+};
+
+export function latestSceneExpiration(
+  movie: SceneExpirationMetadata,
+  room: SceneExpirationMetadata,
+): SceneExpirationMetadata {
+  const movieRenderedAt = validTime(movie.last_scene_rendered_at);
+  const roomRenderedAt = validTime(room.last_scene_rendered_at);
+  // A newer cached render can precede the next room refresh. Keep its
+  // expiration paired with that render instead of using the older room date.
+  if (movieRenderedAt !== null && (roomRenderedAt === null || movieRenderedAt > roomRenderedAt)) {
+    return {
+      last_scene_rendered_at: movie.last_scene_rendered_at,
+      video_expires_at: movie.video_expires_at,
+    };
+  }
+  return {
+    last_scene_rendered_at: room.last_scene_rendered_at ?? movie.last_scene_rendered_at,
+    video_expires_at: room.video_expires_at ?? movie.video_expires_at,
+  };
+}
+
 export function sceneVideoExpirationTime({
   videoExpiresAt,
   lastSceneRenderedAt,

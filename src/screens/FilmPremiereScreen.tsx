@@ -161,7 +161,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                 ]}
               >
                 <Text style={[styles.tagText, { color: "#10B981" }]}>
-                  24s Micro-Scene
+                  23s Micro-Scene
                 </Text>
               </View>
             )}

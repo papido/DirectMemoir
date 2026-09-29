@@ -2,7 +2,7 @@
 
 **DirectMemoir** is a collaborative turn-based mobile application where friends
 take turns writing a story, and produce a combine 10s friends highlights or
-24-second short film (via Fal.ai MiniMax API). Friends can be
+23-second short film (via Fal.ai MiniMax API). Friends can be
 directly invited to the writers' room via **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
@@ -100,7 +100,7 @@ CineRelay/
 │   │   ├── CreditBadge.tsx                    # Top bar credits badge & paywall opener
 │   │   ├── GenreCard.tsx                      # Musical genre card with BPM & Key preview
 │   │   ├── InviteModal.tsx                    # Direct WhatsApp & iMessage modal
-│   │   ├── MediaSyncPlayer.tsx                # Synchronized 24s video + music + lyrics player
+│   │   ├── MediaSyncPlayer.tsx                # Synchronized video + music + lyrics player
 │   │   └── PaywallModal.tsx                   # RevenueCat credit store & checkout
 │   ├── constants/
 │   │   ├── music.ts                           # Genres, BPM presets, and musical keys
@@ -112,7 +112,7 @@ CineRelay/
 │   │   ├── LobbyScreen.tsx                    # Turn sequence board & invite triggers
 │   │   ├── StoryRoomScreen.tsx                # Turn-based writer's studio & script history
 │   │   ├── GenerationStudioScreen.tsx         # Realtime 4-stage AI production timeline
-│   │   └── FilmPremiereScreen.tsx             # 24s player, credits roll, and social export
+│   │   └── FilmPremiereScreen.tsx             # Short film player, credits roll, and social export
 │   ├── services/
 │   │   ├── supabase.ts                        # Supabase client with AsyncStorage session
 │   │   ├── revenuecat.ts                      # RevenueCat SDK & purchase handling

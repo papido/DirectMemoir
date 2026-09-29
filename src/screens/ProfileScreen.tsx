@@ -1,5 +1,5 @@
-// ProfileScreen: Dedicated Director Profile tab with persona avatar selection, handle edit, credit balance, membership stats, and account settings
-import React, { useState, useEffect } from "react";
+// ProfileScreen: Account settings, credits, membership, and security controls
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -18,7 +18,6 @@ import {
 import * as WebBrowser from "expo-web-browser";
 import {
   User,
-  Check,
   LogOut,
   Zap,
   Sparkles,
@@ -37,44 +36,26 @@ import { usePaywallStore } from "../stores/paywallStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { THEME } from "../constants/theme";
 
-const AVATAR_SEEDS = [
-  "Nolan",
-  "Kubrick",
-  "Tarantino",
-  "Spielberg",
-  "Scorsese",
-  "Greta",
-  "Miyazaki",
-  "Fincher",
-  "Denis",
-  "Chloe",
-];
-
 interface ProfileScreenProps {
   onSwitchAccount?: () => void;
   onOpenFilmVault?: () => void;
+  onOpenProfileModal?: () => void;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onSwitchAccount,
   onOpenFilmVault,
+  onOpenProfileModal,
 }) => {
   const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const session = useAuthStore((s) => s.session);
-  const updateProfile = useAuthStore((s) => s.updateProfile);
   const signOut = useAuthStore((s) => s.signOut);
   const changePassword = useAuthStore((s) => s.changePassword);
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
   const openPaywall = usePaywallStore((s) => s.openPaywall);
 
-  const [username, setUsername] = useState(user?.username || "");
-  const [selectedAvatar, setSelectedAvatar] = useState(
-    user?.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
-  );
   const [isLinkingGuest, setIsLinkingGuest] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
 
   // Change Password Modal state
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
@@ -85,32 +66,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   // Account Deletion Loading state
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      setUsername(user.username);
-      setSelectedAvatar(
-        user.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
-      );
-    }
-  }, [user]);
-
-  const handleSave = async () => {
-    if (!username.trim()) {
-      Alert.alert("Invalid Handle", "Please enter a valid Director handle.");
-      return;
-    }
-    setIsSaving(true);
-    const ok = await updateProfile({
-      username: username.trim(),
-      avatar_url: selectedAvatar,
-    });
-    setIsSaving(false);
-    if (ok) {
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2500);
-    }
-  };
 
   const handleOpenPrivacyPolicy = async () => {
     const url = "https://recipeflow.top";
@@ -275,17 +230,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <View
         style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
       >
-        <View style={styles.headerTitleRow}>
+        <TouchableOpacity
+          style={styles.headerTitleRow}
+          onPress={onOpenProfileModal}
+          activeOpacity={0.7}
+        >
           <View style={styles.profileIconBadge}>
             <User size={18} color={THEME.colors.primary} />
           </View>
           <View style={{ flexShrink: 1 }}>
             <Text style={styles.headerTitle}>Director Studio</Text>
-            <Text style={styles.headerSubtitle}>
-              Manage persona & production assets
-            </Text>
+            <Text style={styles.headerSubtitle}>Account & production settings</Text>
           </View>
-        </View>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -298,11 +255,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <View style={styles.heroProfileCard}>
           <View style={styles.avatarGlowWrap}>
             <Image
-              source={{ uri: selectedAvatar }}
+              source={{
+                uri:
+                  user?.avatar_url ||
+                  "https://api.dicebear.com/7.x/bottts/png?seed=user",
+              }}
               style={styles.avatarPreview}
             />
           </View>
-          <Text style={styles.profileHandle}>@{username || "Director"}</Text>
+          <Text style={styles.profileHandle}>@{user?.username || "Director"}</Text>
 
           <View style={styles.statusBadgeWrap}>
             <ShieldCheck
@@ -340,71 +301,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
           <ChevronRight size={18} color={THEME.colors.textMuted} />
         </TouchableOpacity>
-
-        {/* Persona Customization Card */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>DIRECTOR PERSONA</Text>
-
-          <View style={styles.inputWrap}>
-            <Text style={styles.inputPrefix}>@</Text>
-            <TextInput
-              style={styles.input}
-              value={username}
-              onChangeText={setUsername}
-              placeholder="director_handle"
-              placeholderTextColor={THEME.colors.textDim}
-              autoCapitalize="none"
-              maxLength={20}
-            />
-          </View>
-
-          <Text
-            style={[styles.sectionLabel, { marginTop: 14, marginBottom: 8 }]}
-          >
-            CHOOSE AVATAR
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.avatarScroll}
-            contentContainerStyle={styles.avatarList}
-          >
-            {AVATAR_SEEDS.map((seed) => {
-              const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
-              const isSelected = selectedAvatar === url;
-              return (
-                <TouchableOpacity
-                  key={seed}
-                  style={[
-                    styles.avatarOption,
-                    isSelected && styles.avatarOptionSelected,
-                  ]}
-                  onPress={() => setSelectedAvatar(url)}
-                  activeOpacity={0.8}
-                >
-                  <Image source={{ uri: url }} style={styles.avatarOptionImg} />
-                  {isSelected && (
-                    <View style={styles.selectedCheck}>
-                      <Check size={10} color="#FFF" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          <TouchableOpacity
-            style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
-            onPress={handleSave}
-            disabled={isSaving}
-            activeOpacity={0.8}
-          >
-            <Check size={16} color="#FFF" style={{ marginRight: 6 }} />
-            <Text style={styles.saveBtnText}>
-              {isSaving ? "Saving..." : savedNotice ? "Saved!" : "Save Persona"}
-            </Text>
-          </TouchableOpacity>
-        </View>
 
         {/* Account & Security Section */}
         <View style={styles.settingsGroup}>
@@ -820,95 +716,6 @@ const styles = StyleSheet.create({
   creditsBannerSub: {
     color: THEME.colors.textMuted,
     fontSize: 11,
-  },
-  sectionCard: {
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.lg,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    marginBottom: 16,
-  },
-  sectionLabel: {
-    color: THEME.colors.textMuted,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.8,
-    marginBottom: 8,
-  },
-  inputWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.md,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    paddingHorizontal: 14,
-    height: 46,
-  },
-  inputPrefix: {
-    color: THEME.colors.primaryLight,
-    fontSize: 16,
-    fontWeight: "700",
-    marginRight: 4,
-  },
-  input: {
-    flex: 1,
-    color: "#FFF",
-    fontSize: 15,
-  },
-  avatarScroll: {
-    marginTop: 2,
-    marginBottom: 14,
-  },
-  avatarList: {
-    gap: 10,
-    paddingVertical: 4,
-    paddingHorizontal: 2,
-  },
-  avatarOption: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 2,
-    borderColor: THEME.colors.border,
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  avatarOptionSelected: {
-    borderColor: THEME.colors.primary,
-    backgroundColor: "rgba(139, 92, 246, 0.2)",
-  },
-  avatarOptionImg: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-  },
-  selectedCheck: {
-    position: "absolute",
-    top: -3,
-    right: -3,
-    backgroundColor: THEME.colors.primary,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  saveBtn: {
-    backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.md,
-    height: 42,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveBtnText: {
-    color: "#FFF",
-    fontSize: 14,
-    fontWeight: "700",
   },
   settingsGroup: {
     backgroundColor: THEME.colors.surface,

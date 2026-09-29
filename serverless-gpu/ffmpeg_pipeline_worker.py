@@ -260,8 +260,8 @@ def stitch_master_film(
             local_video_paths.append(clip_path)
 
             # Friends Highlights keeps each complete 10-second scene. Micro-Scene
-            # uses the shorter editorial windows that make its final cut about 24s.
-            # - Scene 1 (idx == 0): 0.0s to 9.0s (-t 9.0) -> 9.0s duration
+            # uses the shorter editorial windows that make its final cut 23s.
+            # - Scene 1 (idx == 0): 0.2s to 8.8s -> 8.6s duration
             # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
             # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
@@ -282,8 +282,9 @@ def stitch_master_film(
             elif idx == 0:
                 norm_cmd = [
                     "ffmpeg", "-y",
+                    "-ss", "0.2",
                     "-i", clip_path,
-                    "-t", "9.0",
+                    "-t", "8.6",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -380,6 +381,11 @@ def stitch_master_film(
             concat_cmd.extend(["-c:a", "aac", "-b:a", "320k"])
         else:
             concat_cmd.extend(["-c:a", "aac"])
+
+        # Keep the Micro-Scene export at its 23-second video runtime even when
+        # the source soundtrack is longer. Friends Highlights length is dynamic.
+        if project_type != "friends_highlights":
+            concat_cmd.extend(["-t", "23.0"])
 
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)

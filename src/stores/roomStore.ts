@@ -10,6 +10,7 @@ import {
 } from "../services/supabase";
 import { extractLastFrameFromVideo } from "../services/videoFrame";
 import { movieSceneCount } from "../utils/movieScenes";
+import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { useAuthStore, generateUUID } from "./authStore";
 import {
   StoryRoom,
@@ -434,15 +435,15 @@ export const useRoomStore = create<RoomState>((set, get) => {
             p_avatar_url: user.avatar_url,
           });
 
-          if (data?.error === "crew_limit_reached" || data?.success === false) {
+          if (data?.error === "crew_limit_reached" || data?.success === false || /crew_limit_reached|maximum limit of 3/i.test(error?.message || "")) {
             set({
               isLoading: false,
-              error: data?.message || "Room is full (Max 6 members)",
+              error: data?.message || `Room is full (Max ${MAX_CREW_MEMBERS} members)`,
             });
             Alert.alert(
               "Crew Full",
               data?.message ||
-                "This room has reached the maximum limit of 6 crew members.",
+                `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
             );
             return false;
           }
@@ -525,21 +526,21 @@ export const useRoomStore = create<RoomState>((set, get) => {
             .maybeSingle();
 
           if (!existingMember) {
-            // Enforce 6-member limit
+            // Enforce the crew limit before attempting the membership write.
             const { count: memberCount } = await supabase
               .from("room_members")
               .select("user_id", { count: "exact", head: true })
               .eq("room_id", targetRoom.id);
 
-            if ((memberCount || 0) >= 6) {
+            if ((memberCount || 0) >= MAX_CREW_MEMBERS) {
               set({
                 isLoading: false,
                 error:
-                  "This room has reached the maximum limit of 6 crew members.",
+                  `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
               });
               Alert.alert(
                 "Crew Limit Reached",
-                "This room has reached the maximum limit of 6 crew members.",
+                `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
               );
               return false;
             }
@@ -599,6 +600,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
             }
           }
         } catch (dbErr) {
+          const dbMessage = dbErr instanceof Error ? dbErr.message : String(dbErr);
+          if (/crew_limit_reached|maximum limit of 3/i.test(dbMessage)) {
+            const message = `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`;
+            set({ isLoading: false, error: message });
+            Alert.alert("Crew Limit Reached", message);
+            return false;
+          }
           console.warn(
             "Direct membership insert warning (using local fallback):",
             dbErr,

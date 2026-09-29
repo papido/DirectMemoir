@@ -468,14 +468,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [shot1Sound, setShot1Sound] = useState("");
   const [shot1AudioUrl, setShot1AudioUrl] = useState<string | null>(null);
 
-  // Shot 2 Directed Inputs (00:05 - 00:10)
-  const [shot2Subject, setShot2Subject] = useState("");
-  const [shot2Camera, setShot2Camera] = useState("");
-  const [shot2Action, setShot2Action] = useState("");
-  const [shot2Dialogue, setShot2Dialogue] = useState("");
-  const [shot2Sound, setShot2Sound] = useState("");
-  const [shot2AudioUrl, setShot2AudioUrl] = useState<string | null>(null);
-
   // Voice recording state
   const [recordingField, setRecordingField] = useState<string | null>(null);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -538,7 +530,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       setShot1Dialogue(theme.dialogue(actorName));
       setShot1Sound(theme.sound);
     } else {
-      // 24s Micro-Scene: 2-Person Standoff (Leo & Mia)
+      // 23s Micro-Scene: 2-Person Standoff (Leo & Mia)
       if (currentTurnIndex === 1) {
         setShot1Subject(
           "Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.",
@@ -854,30 +846,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               prev ? `${prev} ${resultText}` : resultText,
             );
             break;
-          case "s2_subject":
-            setShot2Subject((prev) =>
-              prev ? `${prev} ${resultText}` : resultText,
-            );
-            break;
-          case "s2_camera":
-            setShot2Camera((prev) =>
-              prev ? `${prev} ${resultText}` : resultText,
-            );
-            break;
-          case "s2_action":
-            setShot2Action((prev) =>
-              prev ? `${prev} ${resultText}` : resultText,
-            );
-            break;
-          case "s2_dialogue":
-            setShot2AudioUrl(uploadedUrl);
-            setShot2Dialogue(resultText);
-            break;
-          case "s2_sound":
-            setShot2Sound((prev) =>
-              prev ? `${prev} ${resultText}` : resultText,
-            );
-            break;
           case "mv_prompt":
             setSceneText((prev) =>
               prev ? `${prev} ${resultText}` : resultText,
@@ -935,16 +903,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     );
   };
 
-  const removeVoice = (shotNum: 1 | 2) => {
-    if (shotNum === 1) {
-      setShot1AudioUrl(null);
-      setShot1Dialogue("");
-    } else {
-      setShot2AudioUrl(null);
-      setShot2Dialogue("");
-    }
-  };
-
   const expandCharacterShorthand = (text: string): string => {
     if (!text) return text;
     return text
@@ -968,7 +926,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     const finalEnding =
       isFriendsHighlights || isFinalScene
         ? ""
-        : "\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.";
+        : "\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with only face and upper body cropped, without any sound.";
 
     return `[10-Second Cinematic Scene Directing]
 Subject: ${sSubject}
@@ -1203,12 +1161,6 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       setShot1Dialogue("");
       setShot1Sound("");
       setShot1AudioUrl(null);
-      setShot2Subject("");
-      setShot2Camera("");
-      setShot2Action("");
-      setShot2Dialogue("");
-      setShot2Sound("");
-      setShot2AudioUrl(null);
 
       // Always return back to Film Crew screen after submitting video prompt
       onBack();
@@ -1522,7 +1474,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           <Text style={styles.headerSub}>
             {currentProjectType === "friends_highlights"
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
-              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 24s Micro-Scene`}
+              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 23s Micro-Scene`}
           </Text>
         </View>
         <CreditBadge />
@@ -2146,7 +2098,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                           : "Photo Gallery"}
                     </Text>
                     <Text style={styles.modalPhotoActionSub}>
-                      {isFriendsHighlights ? "Take live photo" : "Upload from album"}
+                      {isFriendsHighlights
+                        ? "Take live photo"
+                        : "Upload from album"}
                     </Text>
                   </View>
                 </TouchableOpacity>

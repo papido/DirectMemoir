@@ -13,14 +13,16 @@ import { inviteViaWhatsApp, inviteViaIMessage, copyInviteLink, copyRoomCode } fr
 import { useAuthStore } from '../stores/authStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
+import { MAX_CREW_MEMBERS } from '../constants/limits';
 
 interface InviteModalProps {
   visible: boolean;
   room: StoryRoom | null;
+  memberCount: number;
   onClose: () => void;
 }
 
-export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose }) => {
+export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, memberCount, onClose }) => {
   const currentUser = useAuthStore((s) => s.user);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -103,12 +105,12 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
 
           {/* Viral Referral Reward Card */}
           {(() => {
-            const currentCrewCount = Math.max(1, room.turn_order?.length || 1);
-            const isCrewFull = currentCrewCount >= 6;
+            const currentCrewCount = Math.max(1, memberCount);
+            const isCrewFull = currentCrewCount >= MAX_CREW_MEMBERS;
 
             return (
               <>
-                {/* 6-Person Crew Capacity Visual Bar */}
+                {/* Crew capacity visual bar */}
                 <View style={{
                   backgroundColor: 'rgba(255, 255, 255, 0.04)',
                   borderRadius: 12,
@@ -121,7 +123,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Users size={14} color={isCrewFull ? "#EF4444" : "#A78BFA"} />
                       <Text style={{ fontSize: 12, fontWeight: '700', color: isCrewFull ? "#EF4444" : "#FFF" }}>
-                        Crew Limit: {currentCrewCount} / 6 Members
+                        Crew Limit: {currentCrewCount} / {MAX_CREW_MEMBERS} Members
                       </Text>
                     </View>
                     <View style={{
@@ -131,14 +133,14 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
                       backgroundColor: isCrewFull ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.15)',
                     }}>
                       <Text style={{ fontSize: 10, fontWeight: '700', color: isCrewFull ? '#EF4444' : '#10B981' }}>
-                        {isCrewFull ? "FULL (0 SEATS LEFT)" : `${6 - currentCrewCount} SEATS LEFT`}
+                        {isCrewFull ? "FULL (0 SEATS LEFT)" : `${MAX_CREW_MEMBERS - currentCrewCount} SEATS LEFT`}
                       </Text>
                     </View>
                   </View>
 
-                  {/* 6-Seat Visual Slots */}
+                  {/* Crew seat slots */}
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    {[0, 1, 2, 3, 4, 5].map((slotIdx) => {
+                    {Array.from({ length: MAX_CREW_MEMBERS }, (_, slotIdx) => {
                       const isOccupied = slotIdx < currentCrewCount;
                       return (
                         <View
@@ -172,7 +174,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
                       ⚠️ Room Has Reached Capacity
                     </Text>
                     <Text style={{ color: "#D1D5DB", fontSize: 11.5, lineHeight: 16 }}>
-                      This crew room has reached the maximum 6-member limit. New directors cannot join until an existing member leaves.
+                      This crew room has reached the maximum {MAX_CREW_MEMBERS}-member limit. New directors cannot join until an existing member leaves.
                     </Text>
                   </View>
                 ) : (
@@ -189,7 +191,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({ visible, room, onClose
                         </View>
                       </View>
                       <Text style={styles.referralSub}>
-                        Get 1 free scene credit instantly for every new friend who joins this room! ({currentCrewCount}/6 Crew)
+                        Get 1 free scene credit instantly for every new friend who joins this room! ({currentCrewCount}/{MAX_CREW_MEMBERS} Crew)
                       </Text>
                     </View>
                   </View>

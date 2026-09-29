@@ -154,7 +154,7 @@ export function formatNudgeMessage(
   const shortCode = (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
-    : "24s Micro-Scene";
+    : "23s Micro-Scene";
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName
     ? `${senderName} is nudging you`

@@ -43,6 +43,28 @@ test("days-left label is calculated from database expiry", () => {
   assert.equal(label, "3 days left");
 });
 
+test("freshly rendered scene retains seven days when the room snapshot is stale", () => {
+  const movie = {
+    last_scene_rendered_at: "2026-09-28T12:00:00.000Z",
+    video_expires_at: "2026-10-05T12:00:00.000Z",
+  };
+  const room = {
+    last_scene_rendered_at: "2026-09-27T08:00:00.000Z",
+    video_expires_at: "2026-10-04T08:00:00.000Z",
+  };
+  const latest = exportsObject.latestSceneExpiration(movie, room);
+  assert.equal(latest.video_expires_at, movie.video_expires_at);
+  assert.equal(
+    exportsObject.sceneStorageLabel({
+      videoExpiresAt: latest.video_expires_at,
+      lastSceneRenderedAt: latest.last_scene_rendered_at,
+      now: Date.parse("2026-09-28T12:01:00.000Z"),
+    }),
+    "7 days left",
+  );
+  assert.equal(exportsObject.latestSceneExpiration(room, movie).video_expires_at, movie.video_expires_at);
+});
+
 test("latest retention migration never deletes storage metadata directly", () => {
   const sql = fs.readFileSync(
     "supabase/migrations/20260926062938_preserve_scene_video_expiration.sql",

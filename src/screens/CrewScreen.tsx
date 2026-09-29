@@ -62,8 +62,10 @@ import {
   RoomMember,
 } from "../types";
 import { THEME } from "../constants/theme";
+import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { isFrameScreenshot } from "../services/videoFrame";
 import {
+  latestSceneExpiration,
   sceneStorageLabel,
   sceneVideoExpirationTime,
 } from "../utils/videoExpiration";
@@ -217,12 +219,14 @@ interface CrewScreenProps {
     originTab?: "HomeTab" | "CrewTab",
   ) => void;
   onOpenCreate: () => void;
+  onOpenProfileModal?: () => void;
 }
 
 export const CrewScreen: React.FC<CrewScreenProps> = ({
   route,
   onOpenRoom,
   onOpenCreate,
+  onOpenProfileModal,
 }) => {
   const insets = useSafeAreaInsets();
   const currentUser = useAuthStore((s) => s.user);
@@ -376,6 +380,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [shortMovies, setShortMovies] = useState<ShortMovieItem[]>([]);
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
   const shortMoviesScrollRef = useRef<ScrollView>(null);
+  const [expirationNow, setExpirationNow] = useState(() => Date.now());
+
+  // Keep carousel retention labels in sync as the remaining duration changes.
+  useEffect(() => {
+    const timer = setInterval(() => setExpirationNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Load and cache short movies for the active crew room
   const loadShortMoviesForRoom = useCallback(async () => {
@@ -611,16 +622,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               (isPrimaryOnlyMovie
                 ? selectedRoom.final_stitch_at || null
                 : null),
-            last_scene_rendered_at:
-              movieItem.last_scene_rendered_at ||
-              (isPrimaryOnlyMovie
-                ? selectedRoom.last_scene_rendered_at || null
-                : null),
-            video_expires_at:
-              movieItem.video_expires_at ||
-              (isPrimaryOnlyMovie
-                ? selectedRoom.video_expires_at || null
-                : null),
+            ...(isThisPrimary
+              ? latestSceneExpiration(movieItem, selectedRoom)
+              : {}),
             character_a_url:
               movieItem.character_a_url !== undefined
                 ? movieItem.character_a_url
@@ -860,7 +864,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   );
 
   // Currently selected short movie
-  const currentMovie: ShortMovieItem = shortMovies.find(
+  const cachedCurrentMovie = shortMovies.find(
     (m) => m.id === selectedMovieId,
   ) ||
     shortMovies[0] || {
@@ -878,8 +882,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       character_a_desc: selectedRoom?.character_a_desc,
       character_b_desc: selectedRoom?.character_b_desc,
       reference_images: selectedRoom?.reference_images,
+      last_scene_rendered_at: selectedRoom?.last_scene_rendered_at,
+      video_expires_at: selectedRoom?.video_expires_at,
       turns: [],
     };
+  const currentMovie: ShortMovieItem =
+    selectedRoom && cachedCurrentMovie.id === selectedRoom.id
+      ? {
+          ...cachedCurrentMovie,
+          ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
+        }
+      : cachedCurrentMovie;
+
+  useEffect(() => {
+    setExpirationNow(Date.now());
+  }, [currentMovie.last_scene_rendered_at]);
+
   const isSelectedMovieActiveRoom = Boolean(
     selectedRoom &&
     currentMovie.id === selectedRoom.id &&
@@ -1097,7 +1115,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   );
   const sourceSceneExpiry = sceneVideoExpiresAt(currentMovie);
   const sourceScenesExpired =
-    sourceSceneExpiry !== null && Date.now() >= sourceSceneExpiry;
+    sourceSceneExpiry !== null && expirationNow >= sourceSceneExpiry;
   const totalScenesInCarousel = sourceScenesExpired ? 0 : requiredScenes;
   const allScenesCompleted = Array.from(
     { length: requiredScenes },
@@ -1119,7 +1137,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   ).length;
   const masterCutLabel = isFriendsHighlights
     ? "All Scenes Master Cut"
-    : "24s Master Cut";
+    : "23s Master Cut";
 
   const isPrimaryOnlyMovie =
     isSelectedMovieActiveRoom && shortMovies.length === 1;
@@ -2240,7 +2258,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       <View
         style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
       >
-        <View style={styles.headerTitleRow}>
+        <TouchableOpacity
+          style={styles.headerTitleRow}
+          onPress={onOpenProfileModal}
+          activeOpacity={0.7}
+        >
           <View style={styles.crewIconBadge}>
             <Users size={18} color={THEME.colors.primary} />
           </View>
@@ -2250,7 +2272,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               Direct together in real-time
             </Text>
           </View>
-        </View>
+        </TouchableOpacity>
         <CreditBadge />
       </View>
 
@@ -2361,7 +2383,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   <Text style={styles.membersSectionTitle}>Crew Members</Text>
                   <View style={styles.memberCountBadge}>
                     <Text style={styles.memberCountText}>
-                      {effectiveTotalCrew} / 6
+                      {effectiveTotalCrew} / {MAX_CREW_MEMBERS}
                     </Text>
                   </View>
                 </View>
@@ -2464,16 +2486,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 <TouchableOpacity
                   style={[
                     styles.inviteDashedCard,
-                    effectiveTotalCrew >= 6 && {
+                    effectiveTotalCrew >= MAX_CREW_MEMBERS && {
                       opacity: 0.5,
                       borderColor: "rgba(255, 255, 255, 0.2)",
                     },
                   ]}
                   onPress={() => {
-                    if (effectiveTotalCrew >= 6) {
+                    if (effectiveTotalCrew >= MAX_CREW_MEMBERS) {
                       Alert.alert(
                         "Crew Limit Reached",
-                        "This crew room has reached the maximum capacity of 6 members.",
+                        `This crew room has reached the maximum capacity of ${MAX_CREW_MEMBERS} members.`,
                       );
                       return;
                     }
@@ -2484,23 +2506,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   <View
                     style={[
                       styles.inviteDashedCircle,
-                      effectiveTotalCrew >= 6 && {
+                      effectiveTotalCrew >= MAX_CREW_MEMBERS && {
                         backgroundColor: "rgba(255, 255, 255, 0.05)",
                       },
                     ]}
                   >
                     <UserPlus
                       size={16}
-                      color={effectiveTotalCrew >= 6 ? "#9CA3AF" : "#A78BFA"}
+                      color={effectiveTotalCrew >= MAX_CREW_MEMBERS ? "#9CA3AF" : "#A78BFA"}
                     />
                   </View>
                   <Text
                     style={[
                       styles.inviteDashedText,
-                      effectiveTotalCrew >= 6 && { color: "#9CA3AF" },
+                      effectiveTotalCrew >= MAX_CREW_MEMBERS && { color: "#9CA3AF" },
                     ]}
                   >
-                    {effectiveTotalCrew >= 6 ? "Full (6/6)" : "Invite"}
+                    {effectiveTotalCrew >= MAX_CREW_MEMBERS ? `Full (${MAX_CREW_MEMBERS}/${MAX_CREW_MEMBERS})` : "Invite"}
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -2824,20 +2846,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           : "";
                       let sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}`;
 
-                      const roomDatesApply =
-                        currentMovie.id === selectedRoom?.id;
                       const sceneExpiryBadgeText = sceneStorageLabel({
-                        videoExpiresAt:
-                          currentMovie.video_expires_at ||
-                          (roomDatesApply
-                            ? selectedRoom?.video_expires_at
-                            : null),
-                        lastSceneRenderedAt:
-                          currentMovie.last_scene_rendered_at ||
-                          (roomDatesApply
-                            ? selectedRoom?.last_scene_rendered_at
-                            : null),
+                        videoExpiresAt: currentMovie.video_expires_at,
+                        lastSceneRenderedAt: currentMovie.last_scene_rendered_at,
                         createdAt: currentMovie.created_at,
+                        now: expirationNow,
                       });
 
                       const handlePreviewScene = () => {
@@ -3804,7 +3817,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 <Text style={styles.startStitchBtnText}>
                                   {isFriendsHighlights
                                     ? "Stitch Final Cut"
-                                    : "Stitch Final Cut (24s)"}
+                                    : "Stitch Final Cut (23s)"}
                                 </Text>
                               </TouchableOpacity>
                               {isFriendsHighlights &&
@@ -4126,7 +4139,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         Micro-Scene
                       </Text>
                       <View style={styles.durationChipCyan}>
-                        <Text style={styles.durationChipTextCyan}>24s</Text>
+                        <Text style={styles.durationChipTextCyan}>23s</Text>
                       </View>
                     </View>
                     <Text style={styles.modalFormatSubText}>
@@ -4182,7 +4195,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     <Text style={styles.modalDirectFirstSceneBtnText}>
                       {directMode === "friends_highlights"
                         ? "Direct First Scene (Friends Highlights)"
-                        : "Direct First Scene (24s Micro-Scene)"}
+                        : "Direct First Scene (23s Micro-Scene)"}
                     </Text>
                     <ArrowRight size={16} color="#FFF" />
                   </>
@@ -4364,6 +4377,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         <InviteModal
           visible={isInviteModalVisible}
           room={selectedRoom}
+          memberCount={effectiveTotalCrew}
           onClose={() => setIsInviteModalVisible(false)}
         />
       )}
@@ -4381,7 +4395,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         />
       )}
 
-      {/* Scene Video Preview Modal & 24s Master Cut */}
+      {/* Scene Video Preview Modal & 23s Master Cut */}
       {previewVideoUrl && (
         <ScenePreviewModal
           key={previewVideoUrl}
