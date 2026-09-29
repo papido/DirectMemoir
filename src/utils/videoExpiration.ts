@@ -1,4 +1,5 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const MASTER_VIDEO_LIFETIME_MS = 90 * DAY_MS;
 
 function remainingLabel(expiresAt: number, now: number): string {
   const remaining = expiresAt - now;
@@ -74,6 +75,14 @@ export function sceneStorageLabel({
   return "Stored for 7 days after generation";
 }
 
-export function masterStorageLabel(): string {
-  return "No scheduled expiration";
+export function masterVideoExpirationTime(finalStitchAt?: string | null): number | null {
+  const stitchedAt = validTime(finalStitchAt);
+  return stitchedAt === null ? null : stitchedAt + MASTER_VIDEO_LIFETIME_MS;
+}
+
+export function masterStorageLabel(finalStitchAt?: string | null, now = Date.now()): string {
+  const expiresAt = masterVideoExpirationTime(finalStitchAt);
+  return expiresAt === null
+    ? "Stored for 90 days after stitching"
+    : remainingLabel(expiresAt, now);
 }

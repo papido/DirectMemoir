@@ -470,6 +470,13 @@ async function generateMedia(req: Request): Promise<Response> {
     // Avoids re-generating any video scene! Directly concatenates existing clips.
     // =========================================================================
     if (isFinal === true) {
+      if (bodyRoom?.project_type === "friends_highlights" ||
+          (bodyRoom?.project_type == null && isFriendsHighlights)) {
+        return Response.json(
+          { error: "Final stitching is available only for Micro-Scene movies." },
+          { status: 400, headers: corsHeaders },
+        );
+      }
       console.log(
         `🎬 [orchestrate-media] Final Stitch Request for room ${roomId}...`,
       );
@@ -585,7 +592,7 @@ async function generateMedia(req: Request): Promise<Response> {
       });
       if (settleError || typeof stitchCount !== "number") throw settleError || new Error("Could not record the stitch");
 
-      // Stitched master cuts have no scheduled expiration in either mode.
+      // The source clip expiry remains separate from the master's 90-day expiry.
       const isPrimaryRoomMovie = movieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
         try {
@@ -1473,7 +1480,7 @@ async function generateMedia(req: Request): Promise<Response> {
         );
       }
 
-      // Stitched master cuts have no scheduled expiration in either mode.
+      // The source clip expiry remains separate from the master's 90-day expiry.
 
       if (isUuid && isPrimaryMovie) {
         try {

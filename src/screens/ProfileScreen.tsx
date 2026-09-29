@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react-native";
 import { AuthScreen } from "./AuthScreen";
+import { CreditBadge } from "../components/CreditBadge";
 import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -227,9 +228,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         />
       </Modal>
       {/* Top Header */}
-      <View
-        style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 54) }]}
-      >
+      <View style={styles.topBar}>
         <TouchableOpacity
           style={styles.headerTitleRow}
           onPress={onOpenProfileModal}
@@ -240,9 +239,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
           <View style={{ flexShrink: 1 }}>
             <Text style={styles.headerTitle}>Director Studio</Text>
-            <Text style={styles.headerSubtitle}>Account & production settings</Text>
+            <Text style={styles.headerSubtitle}>Account settings</Text>
           </View>
         </TouchableOpacity>
+        <CreditBadge />
       </View>
 
       <ScrollView

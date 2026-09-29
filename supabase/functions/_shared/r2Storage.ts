@@ -167,7 +167,8 @@ export async function deleteFromR2AndSupabase(params: StorageDeleteParams): Prom
 
   if (supabase) {
     try {
-      await supabase.storage.from("story-media").remove([cleanKey]);
+      const { error } = await supabase.storage.from("story-media").remove([cleanKey]);
+      if (error) throw error;
       success = true;
     } catch (err) {
       console.warn(`⚠️ [Supabase Storage] Error deleting ${cleanKey}:`, err);
@@ -282,6 +283,42 @@ export async function deleteSceneClips(params: StorageDeletePrefixParams): Promi
       }
     }
   }
+  return deletedCount;
+}
+
+/** Delete stitched master files 90 days after upload, including non-primary movies. */
+export async function deleteExpiredMasterCuts(
+  cutoff: Date,
+  protectedKeys: ReadonlySet<string> = new Set(),
+): Promise<number> {
+  const s3 = getR2Client();
+  if (!s3) throw new Error("R2 credentials are required for master cleanup.");
+  let deletedCount = 0;
+  let continuationToken: string | undefined;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({
+      Bucket: getR2BucketName(),
+      Prefix: "rooms/",
+      ContinuationToken: continuationToken,
+    }));
+    const keys = (page.Contents || [])
+      .filter((object) =>
+        object.Key &&
+        object.LastModified &&
+        object.LastModified <= cutoff &&
+        !protectedKeys.has(object.Key) &&
+        /^rooms\/[^/]+\/(?:movies\/[^/]+\/)?master_film_[^/]+\.mp4$/.test(object.Key)
+      )
+      .map((object) => ({ Key: object.Key! }));
+    if (keys.length > 0) {
+      await s3.send(new DeleteObjectsCommand({
+        Bucket: getR2BucketName(),
+        Delete: { Objects: keys },
+      }));
+      deletedCount += keys.length;
+    }
+    continuationToken = page.NextContinuationToken;
+  } while (continuationToken);
   return deletedCount;
 }
 

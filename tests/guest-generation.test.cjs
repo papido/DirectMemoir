@@ -37,6 +37,7 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
    create policy "legacy member inserts" on public.room_members for insert with check(true);
   `);
   await db.exec(fs.readFileSync('supabase/migrations/20260923085107_secure_guest_generation.sql','utf8'));
+  await db.exec(fs.readFileSync('supabase/migrations/20260929104110_expire_stalled_generation_reservations.sql','utf8'));
   await db.exec('create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user()');
   await db.query(`insert into auth.users(id,raw_user_meta_data) values($1,'{"device_id":"device-a"}'),($2,'{"device_id":"device-a"}')`, [user,other]);
   let balances = (await db.query('select credits_balance from profiles order by id')).rows.map(x=>x.credits_balance);
@@ -72,9 +73,13 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
   assert.equal((await reserve(room,0)).rows[0].result.status,'rate_limited');
 
   await db.query('update generation_limits set daily_requests=10');
-  await db.query("update generation_jobs set status='reserved', cost=1, created_at=now()-interval '3 hours' where id=$1",[other]);
+  await db.query("update generation_jobs set status='reserved', cost=1, created_at=now()-interval '9 minutes' where id=$1",[other]);
   await db.query('update profiles set credits_balance=0 where id=$1',[user]);
+  assert.equal((await reserve(other,1)).rows[0].result.status,'reserved');
+  await db.query("update generation_jobs set created_at=now()-interval '11 minutes' where id=$1",[other]);
   assert.equal((await reserve(room,1)).rows[0].result.accepted,true);
+  assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,0);
+  assert.equal((await reserve(other,1)).rows[0].result.response.code,'generation_timeout_refunded');
   assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,0);
   const perms=(await db.query(`select
     has_function_privilege('authenticated','reserve_generation(uuid,uuid,uuid,int)','EXECUTE') as reserve,
@@ -87,6 +92,52 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
     has_table_privilege('anon','room_members','INSERT') as anon_join_directly,
     has_table_privilege('authenticated','room_members','INSERT') as guest_join_allowed`)).rows[0];
   assert.deepEqual(perms,{reserve:false,refund:false,legacy_grant:false,edit_balance:false,edit_name:true,anon_create_room:false,anon_join_room:false,anon_join_directly:false,guest_join_allowed:true});
+ } finally { await db.close(); }
+});
+
+test('crew limit migration allows five members and blocks the sixth through both join paths', async () => {
+ const db = new PGlite();
+ try {
+  await db.exec(`
+   create role anon; create role authenticated;
+   create schema auth;
+   create function auth.uid() returns uuid language sql as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+   $$;
+   create table public.profiles(id uuid primary key, username text, avatar_url text);
+   create table public.story_rooms(
+    id uuid primary key, legacy_code text, created_at timestamptz default now(),
+    status text default 'lobby', turn_order uuid[] default '{}'
+   );
+   create table public.room_members(
+    room_id uuid not null, user_id uuid not null, unique(room_id, user_id)
+   );
+  `);
+  await db.exec(fs.readFileSync('supabase/migrations/20260928043005_limit_crews_to_three_members.sql','utf8'));
+  await db.exec(fs.readFileSync('supabase/migrations/20260929112213_increase_crew_limit_to_five.sql','utf8'));
+
+  const roomId = '30000000-0000-4000-8000-000000000003';
+  const members = [
+   '10000000-0000-4000-8000-000000000001',
+   '20000000-0000-4000-8000-000000000002',
+   '40000000-0000-4000-8000-000000000004',
+   '50000000-0000-4000-8000-000000000005',
+   '60000000-0000-4000-8000-000000000006',
+  ];
+  const sixth = '70000000-0000-4000-8000-000000000007';
+  await db.query('insert into story_rooms(id) values($1)', [roomId]);
+  for (const memberId of members) {
+   await db.query('insert into room_members(room_id,user_id) values($1,$2)', [roomId, memberId]);
+  }
+  assert.equal((await db.query('select count(*)::int as count from room_members where room_id=$1', [roomId])).rows[0].count, 5);
+
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)", [sixth]);
+  const join = await db.query('select public.join_room_v2($1,$2,null,null) as result', [roomId, sixth]);
+  assert.equal(join.rows[0].result.error, 'crew_limit_reached');
+  await assert.rejects(
+   db.query('insert into room_members(room_id,user_id) values($1,$2)', [roomId, sixth]),
+   /crew_limit_reached: This room has reached the maximum limit of 5 crew members/
+  );
  } finally { await db.close(); }
 });
 
@@ -133,6 +184,41 @@ test('an interrupted client can poll the same in-flight generation safely',async
  assert.equal(response.status,202);
  assert.deepEqual(await response.json(),{status:'in_progress',requestId:job});
  assert.equal(pending.generated(),0);
+});
+test('background generation keeps one reservation and returns its result to a resumed client',async()=>{
+ const backgroundWork=[];
+ const sandbox={exports:{},Request,Response,console:{error(){}},EdgeRuntime:{waitUntil(work){backgroundWork.push(work)}}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_shared/generationGuard.ts','utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+ }).outputText,sandbox);
+ const backgroundGuard=sandbox.exports.handleMeteredGeneration;
+ let releaseRender;
+ const renderDone=new Promise(resolve=>{releaseRender=resolve});
+ let status='new';let generated=0;let settledResponse;
+ const db={auth:{getUser:async()=>({data:{user:{id:user}}})},
+  from:()=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:{id:room,created_by:user}})};return chain},
+  rpc:async(name,args)=>{
+   if(name==='reserve_generation'){
+    if(status==='new'){status='reserved';return{data:{accepted:true}}}
+    return{data:{accepted:false,status,response:settledResponse}}
+   }
+   assert.equal(name,'settle_generation');
+   status=args.p_success?'succeeded':'refunded';settledResponse=args.p_response;
+   return{error:null}
+  }};
+ const send=()=>backgroundGuard(new Request('https://example.invalid',{
+  method:'POST',headers:{Authorization:'Bearer token'},body:JSON.stringify({requestId:job,roomId:room})
+ }),db,async()=>{generated++;await renderDone;return Response.json({success:true,blockVideoUrl:'https://example.invalid/scene.mp4'})});
+ const initial=await send();
+ assert.equal(initial.status,202);
+ assert.equal(backgroundWork.length,1);
+ assert.equal((await send()).status,202);
+ assert.equal(generated,1);
+ releaseRender();await backgroundWork[0];
+ const completed=await send();
+ assert.equal(completed.status,200);
+ assert.equal((await completed.json()).blockVideoUrl,'https://example.invalid/scene.mp4');
+ assert.equal(generated,1);
 });
 test('all final stitches are free and watermarked; clean exports cost one credit',async()=>{
  const free=fixture();await free.send({isFinal:true,is_watermarked:false});

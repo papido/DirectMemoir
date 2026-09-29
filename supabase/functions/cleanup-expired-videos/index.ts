@@ -3,11 +3,29 @@
 // Supabase Deno Edge Function: cleanup-expired-videos
 // Enforces lifecycle policies across Cloudflare R2 and Supabase Storage:
 // 1. Source scene clips in both modes: deleted 7 days after the latest generation.
-// 2. Stitched master cuts in both modes have no scheduled expiration.
-// 3. Deletes source clips from Cloudflare R2 and Supabase Storage.
+// 2. Stitched master cuts expire 90 days after stitching.
+// 3. Deletes expired media from Cloudflare R2 and Supabase Storage.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { deleteSceneClips, isR2Configured } from "../_shared/r2Storage.ts";
+import {
+  deleteExpiredMasterCuts,
+  deleteFromR2AndSupabase,
+  deleteSceneClips,
+  isR2Configured,
+} from "../_shared/r2Storage.ts";
+
+const MASTER_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+
+function masterKeyFromUrl(value: unknown, roomId: string): string | null {
+  if (typeof value !== "string" || !/^https?:\/\//.test(value)) return null;
+  try {
+    const pathname = decodeURIComponent(new URL(value).pathname);
+    const match = pathname.match(/(?:^|\/)(rooms\/[^/]+\/(?:movies\/[^/]+\/)?master_film_[^/]+\.mp4)$/);
+    return match?.[1]?.startsWith(`rooms/${roomId}/`) ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -49,7 +67,7 @@ Deno.serve(async (req: Request) => {
     // already cleared URLs, so dates and room type are the source of truth.
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
-    // Both modes use the same 7-day source-clip policy. Master URLs stay intact.
+    // Both modes use the same 7-day source-clip policy.
     const { data: expiredRooms, error: fetchError } = await supabase
       .from("story_rooms")
       .select(
@@ -92,11 +110,68 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const masterCutoff = new Date(now - MASTER_LIFETIME_MS);
+    const { data: undatedMasters, error: undatedError } = await supabase
+      .from("story_rooms")
+      .select("id, master_video_url")
+      .in("project_type", ["micro_scene", "friends_highlights"])
+      .is("final_stitch_at", null)
+      .not("master_video_url", "is", null);
+    if (undatedError) throw undatedError;
+    const protectedKeys = new Set<string>();
+    for (const room of undatedMasters || []) {
+      const key = masterKeyFromUrl(room.master_video_url, room.id);
+      if (!key) continue;
+      protectedKeys.add(key);
+      const { error } = await supabase.from("story_rooms")
+        .update({ final_stitch_at: new Date(now).toISOString() })
+        .eq("id", room.id)
+        .is("final_stitch_at", null);
+      if (error) throw error;
+    }
+
+    const { data: expiredMasters, error: masterFetchError } = await supabase
+      .from("story_rooms")
+      .select("id, final_video_url, master_video_url, master_watermarked_url")
+      .in("project_type", ["micro_scene", "friends_highlights"])
+      .not("final_stitch_at", "is", null)
+      .lte("final_stitch_at", masterCutoff.toISOString());
+    if (masterFetchError) throw masterFetchError;
+
+    // R2 object dates cover additional short movies whose metadata lives on
+    // the user's device rather than in story_rooms.
+    const deletedMasterCount = await deleteExpiredMasterCuts(masterCutoff, protectedKeys);
+    for (const room of expiredMasters || []) {
+      const keys = new Set(
+        [room.final_video_url, room.master_video_url, room.master_watermarked_url]
+          .map((url) => masterKeyFromUrl(url, room.id))
+          .filter((key): key is string => Boolean(key)),
+      );
+      for (const key of keys) {
+        if (!await deleteFromR2AndSupabase({ key, supabase })) {
+          throw new Error(`Could not delete expired master ${key}`);
+        }
+      }
+      const { error: clearError } = await supabase
+        .from("story_rooms")
+        .update({
+          final_video_url: masterKeyFromUrl(room.final_video_url, room.id)
+            ? null : room.final_video_url,
+          master_video_url: null,
+          master_watermarked_url: null,
+          final_stitch_at: null,
+        })
+        .eq("id", room.id);
+      if (clearError) throw clearError;
+      deletedPaths.push(`rooms/${room.id} (90-day master)`);
+    }
+
     return new Response(
       JSON.stringify({
         success: true,
         purgedCount: deletedPaths.length,
         purgedPaths: deletedPaths,
+        deletedMasterCount,
         timestamp: new Date().toISOString(),
       }),
       {

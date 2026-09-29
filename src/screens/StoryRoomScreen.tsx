@@ -195,7 +195,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     turns.some(
       (t) =>
         t.turn_index === initialTargetIndex &&
-        Boolean(t.clip_video_url || t.scene_text),
+        Boolean(t.clip_video_url),
     );
   const isFriendsScene2PlusNew =
     isFriendsHighlights && initialTargetIndex > 1 && !isInitialRetake;
@@ -222,6 +222,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isSwappingChar, setIsSwappingChar] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
+  const cameraOpenedFromCharacterModalRef = React.useRef(false);
   const [isOpeningGallery, setIsOpeningGallery] = useState(false);
   const mediaLibraryPermissionRef = React.useRef<
     ImagePicker.MediaLibraryPermissionResponse | undefined
@@ -254,7 +255,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       );
       const isTargetRetake =
         (room as any).is_retake ??
-        Boolean(existingTurn?.clip_video_url || existingTurn?.scene_text);
+        Boolean(existingTurn?.clip_video_url);
       const isTargetFriendsScene2PlusNew =
         isFriendsHighlights && targetSceneIdx > 1 && !isTargetRetake;
 
@@ -270,8 +271,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           const rawScene = await AsyncStorage.getItem(sceneCharKey);
           if (rawScene && isMounted) {
             const parsed = JSON.parse(rawScene);
-            if (parsed.character_a_url) {
-              setCharA(parsed.character_a_url);
+            if ("character_a_url" in parsed) {
+              setCharA(parsed.character_a_url || null);
               loadedFromStorage = true;
             }
             if (parsed.character_a_desc) {
@@ -317,6 +318,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
               (!isFrameScreenshot(parsed.character_a_url)
                 ? parsed.character_a_url
                 : null);
+            if (isFriendsHighlights && "character_a_url" in parsed) {
+              setCharA(resolvedA || null);
+            }
             if (resolvedA) {
               setCharA(resolvedA);
               loadedFromStorage = true;
@@ -489,7 +493,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         turns.some(
           (t) =>
             t.turn_index === room.target_scene_index &&
-            Boolean(t.clip_video_url || t.scene_text),
+            Boolean(t.clip_video_url),
         );
       if (isFriendsHighlights && room.target_scene_index > 1 && !isTurnRetake) {
         setCharA(null);
@@ -1051,7 +1055,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     const effectiveCharA =
       !isFriendsHighlights && currentTurnIndex > 1 && chainedPrevFrame
         ? chainedPrevFrame
-        : isFriendsScene2PlusDirect
+        : isFriendsHighlights
           ? finalCharA || null
           : finalCharA ||
             room.original_character_a_url ||
@@ -1087,9 +1091,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
       const originalA =
         currentTurnIndex === 1
-          ? finalCharA ||
-            existingChars.original_character_a_url ||
-            room.original_character_a_url
+          ? isFriendsHighlights
+            ? finalCharA
+            : finalCharA ||
+              existingChars.original_character_a_url ||
+              room.original_character_a_url
           : existingChars.original_character_a_url ||
             room.original_character_a_url ||
             (!isFrameScreenshot(finalCharA) ? finalCharA : null);
@@ -1214,8 +1220,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
       // Dismiss the character modal before presenting another native modal;
       // iOS can ignore the camera presentation if both are shown together.
+      cameraOpenedFromCharacterModalRef.current = charModalVisible;
       setCameraFacing(facing);
-      setCharModalVisible(false);
+      if (charModalVisible) setCharModalVisible(false);
       setTimeout(() => setIsCameraVisible(true), 300);
     } catch (err: any) {
       console.warn("Camera photo error:", err);
@@ -1262,10 +1269,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleRemovePhoto = async () => {
-    if (!activeSlotForModal) return;
-    const slot = activeSlotForModal;
+  const handleRemovePhoto = async (
+    slot: "A" | "B" | null = activeSlotForModal,
+  ) => {
+    if (!slot) return;
     setTempPhotoUri(null);
+    const shouldUpdateMovieLead = !isFriendsHighlights || currentTurnIndex === 1;
 
     try {
       let updatedCharA = charA;
@@ -1284,6 +1293,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
       // Persist to movie-specific storage
       const movieCharData = {
+        ...(slot === "A" && shouldUpdateMovieLead
+          ? { original_character_a_url: null }
+          : {}),
         character_a_url: updatedCharA,
         character_b_url: updatedCharB,
         character_a_desc: descA,
@@ -1291,28 +1303,40 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         reference_images: updatedRefs,
       };
 
+      if (shouldUpdateMovieLead) {
+        await AsyncStorage.setItem(
+          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+          JSON.stringify(movieCharData),
+        );
+      }
+
       await AsyncStorage.setItem(
-        `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+        `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
         JSON.stringify(movieCharData),
       );
 
       // Sync into @cinerelay_short_movies_${room.id}
-      try {
-        const moviesKey = `@cinerelay_short_movies_${room.id}`;
-        const storedMovies = await AsyncStorage.getItem(moviesKey);
-        if (storedMovies) {
-          const list: any[] = JSON.parse(storedMovies);
-          const idx = list.findIndex((m) => m.id === activeMovieId);
-          if (idx >= 0) {
-            list[idx] = { ...list[idx], ...movieCharData };
-            await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+      if (shouldUpdateMovieLead) {
+        try {
+          const moviesKey = `@cinerelay_short_movies_${room.id}`;
+          const storedMovies = await AsyncStorage.getItem(moviesKey);
+          if (storedMovies) {
+            const list: any[] = JSON.parse(storedMovies);
+            const idx = list.findIndex((m) => m.id === activeMovieId);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], ...movieCharData };
+              await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
+            }
           }
+        } catch (err) {
+          console.warn("Failed to update short movie list on remove photo:", err);
         }
-      } catch (err) {
-        console.warn("Failed to update short movie list on remove photo:", err);
       }
 
       await updateRoom(room.id, {
+        ...(slot === "A" && shouldUpdateMovieLead
+          ? { original_character_a_url: null }
+          : {}),
         character_a_url: updatedCharA,
         character_b_url: updatedCharB,
         reference_images: updatedRefs,
@@ -1329,10 +1353,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     setCharModalVisible(false);
   };
 
-  const handleSaveCharacterDetails = async () => {
-    if (!activeSlotForModal) return;
-    const slot = activeSlotForModal;
-    const photoUriToSave = tempPhotoUri;
+  const handleSaveCharacterDetails = async (
+    photoUriOverride?: string,
+    slotOverride?: "A" | "B",
+  ) => {
+    const slot = slotOverride || activeSlotForModal;
+    if (!slot) return;
+    const photoUriToSave = photoUriOverride || tempPhotoUri;
     // When a photo is provided, clear appearance text so only the visual photo reference is used
     const trimmed = photoUriToSave ? "" : tempDescText.trim();
     setIsSavingChar(true);
@@ -1695,6 +1722,64 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 </View>
               )}
             </TouchableOpacity>
+          ) : isFriendsHighlights ? (
+            charA ? (
+              <View style={[styles.modalSelectedPhotoCard, styles.friendsSelectedPhotoCard]}>
+                <Image source={{ uri: charA }} style={styles.modalSelectedThumb} />
+                <View style={styles.modalSelectedInfo}>
+                  <View style={styles.modalSelectedBadgeRow}>
+                    <CheckCircle size={13} color="#10B981" />
+                    <Text style={styles.modalSelectedBadgeText}>Photo Selected</Text>
+                  </View>
+                  <Text style={styles.modalSelectedSubText}>
+                    Reference photo ready for Friend {currentTurnIndex}.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.modalRemovePhotoBtn}
+                  onPress={() => handleRemovePhoto("A")}
+                  disabled={isSavingChar}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove selected photo"
+                >
+                  <Trash2 size={15} color="#EF4444" />
+                  <Text style={styles.modalRemovePhotoText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={[styles.modalPhotoActionsRow, styles.friendsCameraActionsRow]}>
+                {(["front", "back"] as const).map((facing) => (
+                  <TouchableOpacity
+                    key={facing}
+                    style={[
+                      styles.modalPhotoActionBtn,
+                      {
+                        borderColor: facing === "front"
+                          ? "rgba(236, 72, 153, 0.4)"
+                          : "rgba(139, 92, 246, 0.4)",
+                      },
+                    ]}
+                    onPress={() => handlePickFromCamera(facing)}
+                    disabled={isSavingChar || isCameraVisible}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                  >
+                    <View style={[
+                      styles.modalPhotoIconBox,
+                      { backgroundColor: facing === "front"
+                          ? "rgba(236, 72, 153, 0.15)"
+                          : "rgba(139, 92, 246, 0.15)" },
+                    ]}>
+                      <Camera size={18} color={facing === "front" ? "#EC4899" : "#8B5CF6"} />
+                    </View>
+                    <Text style={styles.modalPhotoActionTitle}>
+                      {facing === "front" ? "Front Camera" : "Back Camera"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )
           ) : (
             /* SCENE 1: Lead Character Photo Input */
             <TouchableOpacity
@@ -1945,9 +2030,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           </View>
 
           <TouchableOpacity
-            style={[styles.submitBtn, isLoading && styles.disabledSubmitBtn]}
+            style={[
+              styles.submitBtn,
+              (isLoading || isSavingChar) && styles.disabledSubmitBtn,
+            ]}
             onPress={handleSubmit}
-            disabled={isLoading}
+            disabled={isLoading || isSavingChar}
             activeOpacity={0.8}
           >
             {isLoading ? (
@@ -1990,11 +2078,18 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         aspectRatio={isFriendsHighlights ? "9:16" : "16:9"}
         onClose={() => {
           setIsCameraVisible(false);
-          setTimeout(() => setCharModalVisible(true), 300);
+          if (cameraOpenedFromCharacterModalRef.current) {
+            setTimeout(() => setCharModalVisible(true), 300);
+          }
         }}
         onCapture={(uri) => {
-          setTempPhotoUri(uri);
-          setTempDescText("");
+          if (cameraOpenedFromCharacterModalRef.current) {
+            setTempPhotoUri(uri);
+            setTempDescText("");
+          } else {
+            setCharA(uri);
+            void handleSaveCharacterDetails(uri, "A");
+          }
         }}
       />
 
@@ -2126,7 +2221,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   </View>
                   <TouchableOpacity
                     style={styles.modalRemovePhotoBtn}
-                    onPress={handleRemovePhoto}
+                    onPress={() => handleRemovePhoto()}
                     activeOpacity={0.7}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   >
@@ -2225,7 +2320,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                     { flex: 1, alignItems: "center" },
                     isSavingChar && { opacity: 0.7 },
                   ]}
-                  onPress={handleSaveCharacterDetails}
+                  onPress={() => handleSaveCharacterDetails()}
                   activeOpacity={0.8}
                   disabled={isSavingChar}
                 >
@@ -3247,6 +3342,9 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 16,
   },
+  friendsCameraActionsRow: {
+    marginBottom: 0,
+  },
   modalPhotoActionBtn: {
     flex: 1,
     flexDirection: "row",
@@ -3299,6 +3397,9 @@ const styles = StyleSheet.create({
     borderColor: "rgba(16, 185, 129, 0.3)",
     marginBottom: 16,
     gap: 10,
+  },
+  friendsSelectedPhotoCard: {
+    marginBottom: 0,
   },
   modalSelectedThumb: {
     width: 54,

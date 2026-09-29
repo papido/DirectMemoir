@@ -45,6 +45,9 @@ if (Platform.OS !== "web") {
 
 const GENERATION_RECOVERY_TIMEOUT_MS = 15 * 60 * 1000;
 const GENERATION_POLL_INTERVAL_MS = 3_000;
+const GENERATION_REQUEST_WAKE_MS = 60_000;
+export const GENERATION_PENDING_LIFETIME_MS = 2 * 60 * 60 * 1000;
+export const GENERATION_PENDING_PREFIX = "@cinerelay_pending_generation_";
 
 const delay = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -71,10 +74,49 @@ export const isFunctionsFetchError = (error: unknown): boolean => {
   return Boolean(
     candidate &&
       (candidate.name === "FunctionsFetchError" ||
-        /failed to send a request to the edge function/i.test(
+        candidate.name === "AbortError" ||
+        /failed to send a request to the edge function|network request failed|fetch failed/i.test(
           candidate.message || "",
         )),
   );
+};
+
+// A native request may never settle after the app has been suspended. On
+// foreground return (or a long foreground wait), retry with the same request
+// ID so the server returns the existing job instead of starting another one.
+const invokeGenerationAttempt = async (body: Record<string, unknown>, token: string) => {
+  let wasBackgrounded = AppState.currentState !== "active";
+  let resolveResumed: (value: { kind: "resumed" }) => void = () => {};
+  const resumed = new Promise<{ kind: "resumed" }>((resolve) => {
+    resolveResumed = resolve;
+  });
+  const subscription = Platform.OS === "web"
+    ? null
+    : AppState.addEventListener("change", (state) => {
+      if (state !== "active") wasBackgrounded = true;
+      else if (wasBackgrounded) resolveResumed({ kind: "resumed" });
+    });
+  let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  const timedOut = new Promise<{ kind: "timed_out" }>((resolve) => {
+    wakeTimer = setTimeout(
+      () => resolve({ kind: "timed_out" }),
+      GENERATION_REQUEST_WAKE_MS,
+    );
+  });
+  try {
+    const outcome = await Promise.race([
+      supabase.functions.invoke("orchestrate-media", {
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+      }).then((result) => ({ kind: "response" as const, result })),
+      resumed,
+      timedOut,
+    ]);
+    return { ...outcome, wasBackgrounded };
+  } finally {
+    subscription?.remove();
+    if (wakeTimer) clearTimeout(wakeTimer);
+  }
 };
 
 /** Upload a local reference image to R2 for use in generated scenes. */
@@ -106,12 +148,79 @@ export async function invokeOrchestrateMedia(
       return (c === "x" ? r : (r & 3) | 8).toString(16);
     },
   );
-  const recoveryDeadline = Date.now() + GENERATION_RECOVERY_TIMEOUT_MS;
-  const targetMovieId = movieId || room?.movie_id;
+  let recoveryDeadline = Date.now() + GENERATION_RECOVERY_TIMEOUT_MS;
+  let wasBackgroundedDuringJob = AppState.currentState !== "active";
+  const appStateSubscription = Platform.OS === "web"
+    ? null
+    : AppState.addEventListener("change", (state) => {
+      if (state !== "active") wasBackgroundedDuringJob = true;
+      else if (wasBackgroundedDuringJob) {
+        recoveryDeadline = Date.now() + GENERATION_RECOVERY_TIMEOUT_MS;
+        wasBackgroundedDuringJob = false;
+      }
+    });
+  const targetMovieId = movieId || room?.movie_id || roomId;
+  const sceneIndex = turnIndex || room?.target_scene_index || turns?.length || 1;
+  const pendingKey = `${GENERATION_PENDING_PREFIX}${roomId}_${targetMovieId}_${sceneIndex}_${isFinal ? "stitch" : "scene"}`;
+  let startedAt = Date.now();
+  let currentUserId: string | undefined;
+  try {
+    currentUserId = (await supabase.auth.getSession()).data.session?.user.id;
+  } catch (error) {
+    appStateSubscription?.remove();
+    throw error;
+  }
+  let requestBody: Record<string, unknown> = {
+    requestId,
+    roomId,
+    movieId: targetMovieId,
+    blockIndex,
+    forceMock,
+    turnIndex,
+    room,
+    turns,
+    isFinal,
+    is_watermarked:
+      room?.is_watermarked !== undefined ? room.is_watermarked : true,
+  };
 
   try {
-    while (Date.now() < recoveryDeadline) {
+    const saved = await AsyncStorage.getItem(pendingKey);
+    if (saved) {
+      let pending: any;
+      try {
+        pending = JSON.parse(saved);
+      } catch {
+        await AsyncStorage.removeItem(pendingKey);
+      }
+      if (
+        typeof pending?.startedAt === "number" &&
+        Date.now() - pending.startedAt < GENERATION_PENDING_LIFETIME_MS &&
+        pending.userId === currentUserId &&
+        typeof pending?.body?.requestId === "string" &&
+        pending.body.roomId === roomId &&
+        pending.body.movieId === targetMovieId
+      ) {
+        requestBody = pending.body;
+        startedAt = pending.startedAt;
+      } else if (pending) {
+        await AsyncStorage.removeItem(pendingKey);
+      }
+    }
+    await AsyncStorage.setItem(pendingKey, JSON.stringify({
+      startedAt,
+      userId: currentUserId,
+      sceneIndex,
+      body: requestBody,
+    }));
+  } catch (storageError) {
+    console.warn("Could not restore pending generation:", storageError);
+  }
+
+  try {
+    while (true) {
       await waitForForeground();
+      if (Date.now() >= recoveryDeadline) break;
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -122,24 +231,19 @@ export async function invokeOrchestrateMedia(
       let data: any;
       let error: any;
       try {
-        const result = await supabase.functions.invoke("orchestrate-media", {
-          headers: { Authorization: `Bearer ${session.access_token}` },
-          body: {
-            requestId,
-            roomId,
-            movieId: targetMovieId,
-            blockIndex,
-            forceMock,
-            turnIndex,
-            room,
-            turns,
-            isFinal,
-            is_watermarked:
-              room?.is_watermarked !== undefined ? room.is_watermarked : true,
-          },
-        });
-        data = result.data;
-        error = result.error;
+        const attempt = await invokeGenerationAttempt(
+          requestBody,
+          session.access_token,
+        );
+        if (attempt.wasBackgrounded) {
+          recoveryDeadline = Date.now() + GENERATION_RECOVERY_TIMEOUT_MS;
+        }
+        if (attempt.kind === "resumed") {
+          continue;
+        }
+        if (attempt.kind === "timed_out") continue;
+        data = attempt.result.data;
+        error = attempt.result.error;
       } catch (transportError) {
         if (
           isFunctionsFetchError(transportError) &&
@@ -181,6 +285,9 @@ export async function invokeOrchestrateMedia(
                 (violationErr as any).contentViolation = jsonBody;
                 throw violationErr;
               }
+              if (jsonBody?.code === "generation_timeout_refunded") {
+                (error as any).isGenerationTimeout = true;
+              }
               if (typeof jsonBody?.error === "string") {
                 error.message = jsonBody.error;
               }
@@ -199,16 +306,38 @@ export async function invokeOrchestrateMedia(
       }
 
       const { useAuthStore } = await import("../stores/authStore");
-      await useAuthStore.getState().refreshProfile();
+      try {
+        await useAuthStore.getState().refreshProfile();
+      } catch (profileError) {
+        console.warn("Could not refresh credits after generation:", profileError);
+      }
+      await AsyncStorage.removeItem(pendingKey).catch((storageError) =>
+        console.warn("Could not clear completed generation:", storageError)
+      );
       return data;
     }
 
-    throw new Error(
+    const pendingError = new Error(
       "Video generation is still processing. Reopen this room shortly to refresh the result.",
     );
+    (pendingError as any).keepPending = true;
+    throw pendingError;
   } catch (err: any) {
+    if (
+      isFunctionsFetchError(err) ||
+      /generation is awaiting confirmation/i.test(err?.message || "")
+    ) {
+      err.keepPending = true;
+    }
+    if (!err?.keepPending) {
+      await AsyncStorage.removeItem(pendingKey).catch((storageError) =>
+        console.warn("Could not clear failed generation:", storageError)
+      );
+    }
     console.error("🔴 [orchestrate-media] Edge function invoke error:", err);
     throw err;
+  } finally {
+    appStateSubscription?.remove();
   }
 }
 

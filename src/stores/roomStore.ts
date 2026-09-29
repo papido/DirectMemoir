@@ -435,7 +435,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             p_avatar_url: user.avatar_url,
           });
 
-          if (data?.error === "crew_limit_reached" || data?.success === false || /crew_limit_reached|maximum limit of 3/i.test(error?.message || "")) {
+          if (data?.error === "crew_limit_reached" || data?.success === false || /crew_limit_reached|maximum limit of \d+/i.test(error?.message || "")) {
             set({
               isLoading: false,
               error: data?.message || `Room is full (Max ${MAX_CREW_MEMBERS} members)`,
@@ -601,7 +601,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         } catch (dbErr) {
           const dbMessage = dbErr instanceof Error ? dbErr.message : String(dbErr);
-          if (/crew_limit_reached|maximum limit of 3/i.test(dbMessage)) {
+          if (/crew_limit_reached|maximum limit of \d+/i.test(dbMessage)) {
             const message = `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`;
             set({ isLoading: false, error: message });
             Alert.alert("Crew Limit Reached", message);
@@ -909,9 +909,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
               ),
             }));
 
-            if (updated.status === "generating_media" && !get().isGenerating) {
-              get().startMediaGeneration(roomId);
-            }
           },
         )
         .on(
@@ -1685,7 +1682,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
         });
 
         // Reload the server reservation/refund result.
-        await useAuthStore.getState().refreshProfile();
+        try {
+          await useAuthStore.getState().refreshProfile();
+        } catch (profileError) {
+          console.warn("Could not refresh credits after render failure:", profileError);
+        }
 
         if (err?.isContentViolation || err?.contentViolation) {
           const info = err.contentViolation || {};
@@ -1714,11 +1715,21 @@ export const useRoomStore = create<RoomState>((set, get) => {
             `Content Flagged (${info.layerName || "Safety Filter"})`,
             `${info.reason || err.message}\n\nPlease revise your scene prompt to remove any profanity, sexual content, or suggestive physical contact.`,
           );
+        } else if (err?.keepPending) {
+          Alert.alert(
+            "Render Status Pending",
+            "We could not confirm this render yet. Reopen this room shortly to check the same job without another charge.",
+          );
+        } else if (err?.isGenerationTimeout) {
+          Alert.alert(
+            "Video Render Timed Out",
+            err?.message || "The render timed out and your credit was refunded. You can try this scene again.",
+          );
         } else {
           Alert.alert(
-            "Video Generation Canceled",
+            "Video Generation Failed",
             err?.message ||
-              "fal-ai/minimax video generation failed. Generation canceled.",
+              "The video could not be generated. Please try this scene again.",
           );
         }
       }

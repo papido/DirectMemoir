@@ -1,1 +1,1 @@
-export const MAX_CREW_MEMBERS = 3;
+export const MAX_CREW_MEMBERS = 5;

@@ -46,29 +46,46 @@ export async function handleMeteredGeneration(req: Request, db: any,
     if (error) throw error;
     if (!reservation?.accepted) {
       if (reservation?.status === "succeeded") return reply(200, reservation.response);
-      if (reservation?.status === "refunded") return reply(409, { error: "This request failed and was refunded. Start a new attempt." });
+      if (reservation?.status === "refunded") return reply(409,
+        reservation.response || { error: "This request failed and was refunded. Start a new attempt." });
       if (reservation?.status === "reserved") return reply(202, {
         status: "in_progress", requestId: body.requestId,
       });
       if (reservation?.status === "insufficient_credits") return reply(402, { error: "Not enough credits" });
       return reply(429, { error: "Generation limit reached or a job is still running. Please try later." });
     }
-    let result: Response;
-    try {
-      result = await generate(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(body) }));
-    } catch {
-      result = reply(500, { error: "Generation failed" });
+    const finishGeneration = async (): Promise<Response> => {
+      let result: Response;
+      try {
+        result = await generate(new Request(req.url, {
+          method: "POST", headers: req.headers, body: JSON.stringify(body),
+        }));
+      } catch (error) {
+        console.error("Generation failed", body.requestId, error);
+        result = reply(500, { error: "Generation failed" });
+      }
+      const response = await result.clone().json().catch(() => ({ error: "Invalid generation response" }));
+      const { error: settlementError } = await db.rpc("settle_generation", {
+        p_request_id: body.requestId, p_success: result.ok && response.success === true, p_response: response,
+      });
+      if (settlementError) {
+        console.error("Generation settlement requires reconciliation", body.requestId, settlementError);
+        // Keep the reservation; never issue a speculative refund after a successful render.
+        return reply(503, { error: "Generation is awaiting confirmation. Do not retry yet.", requestId: body.requestId });
+      }
+      return result;
+    };
+
+    const edgeRuntime = (globalThis as typeof globalThis & {
+      EdgeRuntime?: { waitUntil: (work: Promise<unknown>) => void };
+    }).EdgeRuntime;
+    if (edgeRuntime?.waitUntil) {
+      edgeRuntime.waitUntil(finishGeneration().catch((error) => {
+        console.error("Background generation failed", body.requestId, error);
+      }));
+      return reply(202, { status: "in_progress", requestId: body.requestId });
     }
-    const response = await result.clone().json().catch(() => ({ error: "Invalid generation response" }));
-    const { error: settlementError } = await db.rpc("settle_generation", {
-      p_request_id: body.requestId, p_success: result.ok && response.success === true, p_response: response,
-    });
-    if (settlementError) {
-      console.error("Generation settlement requires reconciliation", body.requestId, settlementError);
-      // Keep the reservation; never issue a speculative refund after a successful render.
-      return reply(503, { error: "Generation is awaiting confirmation. Do not retry yet.", requestId: body.requestId });
-    }
-    return result;
+    return await finishGeneration();
   } catch (error) {
     console.error("Generation admission failed", error);
     return reply(500, { error: "Unable to authorize generation" });

@@ -40,7 +40,7 @@ import { useAuthStore } from "../stores/authStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
 import { usePaywallStore } from "../stores/paywallStore";
-import { masterStorageLabel } from "../utils/videoExpiration";
+import { masterStorageLabel, masterVideoExpirationTime } from "../utils/videoExpiration";
 
 interface FilmPremiereScreenProps {
   room: StoryRoom;
@@ -57,7 +57,10 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const videoSource = room.video_expired
+  const masterExpired =
+    room.final_stitch_at != null &&
+    (masterVideoExpirationTime(room.final_stitch_at) ?? Infinity) <= Date.now();
+  const videoSource = room.video_expired || masterExpired
     ? null
     : room.master_video_url || room.final_video_url || null;
   const audioSource =
@@ -71,7 +74,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
     if (!urlToSave) {
       Alert.alert(
         "Video Unavailable",
-        room.video_expired
+        room.video_expired || masterExpired
           ? "This video's storage period has ended."
           : "The video is still rendering. Please try again in a moment.",
       );
@@ -312,7 +315,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           {/* Cloud Storage Lifecycle Banner */}
           {(() => {
             if (!videoSource) return null;
-            const storageLabel = masterStorageLabel();
+            const storageLabel = masterStorageLabel(room.final_stitch_at);
 
             return (
               <View
@@ -329,7 +332,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                   <Text style={{ fontWeight: "700", color: "#10B981" }}>
                     Master Cut • {storageLabel}: {" "}
                   </Text>
-                  You can save this film to your camera roll whenever you like.
+                  Save this film to your camera roll before storage time ends.
                 </Text>
               </View>
             );
