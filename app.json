@@ -17,6 +17,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.directmemoir.app",
       "appleTeamId": "L9UQ55GAYZ",
+      "usesAppleSignIn": true,
       "infoPlist": {
         "UIBackgroundModes": ["audio"],
         "NSMicrophoneUsageDescription": "DirectMemoir needs microphone access for voice-assisted turn recording.",
