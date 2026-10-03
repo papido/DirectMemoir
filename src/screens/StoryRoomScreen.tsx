@@ -954,14 +954,6 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     });
 
   const handleSubmit = async () => {
-    if (isFriendsHighlights) {
-      Alert.alert(
-        "Friends Highlights Is Paused",
-        "Video generation is currently available for Micro-Scene movies only. Existing clips remain available to watch and export.",
-      );
-      return;
-    }
-
     // 1. Credit Check: Render/retake requires 1 credit
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
     if (currentCredits < 1) {
@@ -1038,24 +1030,26 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       return;
     }
 
-    if (isFriendsHighlights) {
-      if (!leadPhoto) {
-        Alert.alert(
-          "Photo Required",
-          `Take a Front Camera or Back Camera photo for Friend ${currentTurnIndex} before rendering.`,
-        );
-        return;
-      }
-      if (!(await hasReadableImage(leadPhoto))) {
-        Alert.alert(
-          "Invalid Photo",
-          "The selected photo cannot be opened. Remove it and take another photo.",
-        );
-        return;
-      }
+    const photoForScene =
+      !isFriendsHighlights && currentTurnIndex > 1
+        ? chainedPrevFrame || leadPhoto
+        : leadPhoto;
+    if (!photoForScene) {
+      Alert.alert(
+        "Photo Required",
+        "Upload a photo in Visual Character Reference before rendering this scene.",
+      );
+      return;
+    }
+    if (!(await hasReadableImage(photoForScene))) {
+      Alert.alert(
+        "Invalid Photo",
+        "The selected photo cannot be opened. Choose another photo before rendering.",
+      );
+      return;
     }
 
-    let finalCharA = leadPhoto;
+    let finalCharA = photoForScene;
     if (
       finalCharA &&
       (finalCharA.startsWith("file://") ||
@@ -1067,18 +1061,15 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         setCharA(finalCharA);
       } catch (err) {
         console.warn("Failed to upload lead character photo on submit:", err);
-        if (isFriendsHighlights) {
-          Alert.alert(
-            "Photo Upload Failed",
-            "Please take the photo again and retry.",
-          );
-          return;
-        }
+        Alert.alert(
+          "Photo Upload Failed",
+          "Please choose the photo again and retry.",
+        );
+        return;
       }
     }
 
     if (
-      isFriendsHighlights &&
       (!finalCharA?.startsWith("https://") ||
         !(await hasReadableImage(finalCharA)))
     ) {
