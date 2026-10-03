@@ -63,6 +63,7 @@ import {
   RoomMember,
 } from "../types";
 import { THEME } from "../constants/theme";
+import { defaultDirectorAvatarUrl } from "../constants/avatar";
 import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { isFrameScreenshot } from "../services/videoFrame";
 import {
@@ -2337,7 +2338,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           activeOpacity={0.7}
         >
           <View style={styles.crewIconBadge}>
-            <Users size={18} color={THEME.colors.primary} />
+            <Image
+              source={{
+                uri: currentUser?.avatar_url ||
+                  defaultDirectorAvatarUrl(currentUser?.id),
+              }}
+              style={styles.crewTopBarAvatar}
+            />
           </View>
           <View style={{ flexShrink: 1 }}>
             <Text style={styles.headerTitle}>Film Crew</Text>
@@ -4430,6 +4437,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: 1,
     borderColor: "rgba(139, 92, 246, 0.3)",
+  },
+  crewTopBarAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
   },
   headerTitle: {
     color: "#FFF",

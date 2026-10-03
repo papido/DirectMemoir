@@ -17,7 +17,6 @@ import {
 } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import {
-  User,
   LogOut,
   Zap,
   Sparkles,
@@ -316,7 +315,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           activeOpacity={0.7}
         >
           <View style={styles.profileIconBadge}>
-            <User size={18} color={THEME.colors.primary} />
+            <Image
+              source={{
+                uri: user?.avatar_url || defaultDirectorAvatarUrl(user?.id),
+              }}
+              style={styles.profileTopBarAvatar}
+            />
           </View>
           <View style={{ flexShrink: 1 }}>
             <Text style={styles.headerTitle}>Director Studio</Text>
@@ -380,6 +384,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <Pencil size={17} color={THEME.colors.textMuted} />
             </TouchableOpacity>
           </View>
+
+          {session?.user?.email ? (
+            <Text style={styles.profileEmail} numberOfLines={1}>
+              {session.user.email}
+            </Text>
+          ) : null}
 
           <View style={styles.statusBadgeWrap}>
             <ShieldCheck
@@ -787,6 +797,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(139, 92, 246, 0.3)",
   },
+  profileTopBarAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+  },
   headerTitle: {
     color: "#FFF",
     fontSize: 18,
@@ -885,7 +900,15 @@ const styles = StyleSheet.create({
     alignItems: "baseline",
     justifyContent: "center",
     gap: 7,
-    marginBottom: 7,
+    marginBottom: 0,
+  },
+  profileEmail: {
+    color: THEME.colors.textMuted,
+    fontSize: 12,
+    textAlign: "center",
+    marginTop: -2,
+    marginBottom: 8,
+    maxWidth: "100%",
   },
   editHandleButton: {
     width: 28,
