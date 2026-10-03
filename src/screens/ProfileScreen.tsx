@@ -347,9 +347,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               }}
               style={styles.avatarPreview}
             />
-            {isUploadingPhoto && (
+            {(isUploadingPhoto || isRemovingPhoto) && (
               <View pointerEvents="none" style={styles.avatarUploadingOverlay}>
                 <ActivityIndicator size="large" color="#FFF" />
+                <Text style={styles.avatarUploadingText}>
+                  {isRemovingPhoto ? "Deleting..." : "Uploading..."}
+                </Text>
               </View>
             )}
           </TouchableOpacity>
@@ -863,6 +866,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(0, 0, 0, 0.58)",
+  },
+  avatarUploadingText: {
+    color: "#FFF",
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 4,
   },
   profileHandle: {
     color: "#FFF",

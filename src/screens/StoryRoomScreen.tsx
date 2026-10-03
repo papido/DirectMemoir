@@ -70,6 +70,7 @@ import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
 import { movieSceneCount } from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 
 // Rotating cinematic themes for 1-person solo showcase in Friends Highlights
 export const FRIENDS_HIGHLIGHT_THEMES = [
@@ -222,6 +223,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     isFriendsScene2PlusNew ? "" : room.character_b_desc || "",
   );
   const [isSavingChar, setIsSavingChar] = useState(false);
+  const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
   const [isOpeningGallery, setIsOpeningGallery] = useState(false);
@@ -509,6 +511,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     currentTurnIndex === 1 && directorPhoto
       ? directorPhoto
       : charA;
+  const hasDirectorPhoto = Boolean(directorPhoto);
   const isMyTurn =
     !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
   const activeFriendsTheme = isFriendsHighlights
@@ -1309,12 +1312,88 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
+  const handleRemoveVisualPhoto = async () => {
+    const photoUrl = leadPhoto;
+    if (!photoUrl || isSavingChar) return;
+    setIsSavingChar(true);
+    setIsRemovingVisualPhoto(true);
+    try {
+      if (currentUser?.avatar_url === photoUrl) {
+        const removed = await removeDirectorPhoto();
+        if (!removed) throw new Error("Could not remove the Director photo.");
+      } else {
+        const updatedRefs = [...(room.reference_images || [])].map((url) =>
+          url === photoUrl ? "" : url,
+        );
+        const updates: Partial<StoryRoom> = {
+          character_a_url:
+            charA === photoUrl || room.character_a_url === photoUrl
+              ? null
+              : room.character_a_url,
+          reference_images: updatedRefs,
+        };
+        if (room.original_character_a_url === photoUrl) {
+          updates.original_character_a_url = null;
+        }
+        await updateRoom(room.id, updates);
+
+        const clearPhoto = (record: any) => {
+          if (!record || typeof record !== "object") return record;
+          const cleaned = { ...record };
+          if (cleaned.character_a_url === photoUrl) cleaned.character_a_url = null;
+          if (cleaned.original_character_a_url === photoUrl) {
+            cleaned.original_character_a_url = null;
+          }
+          if (Array.isArray(cleaned.reference_images)) {
+            cleaned.reference_images = cleaned.reference_images.map((url: string) =>
+              url === photoUrl ? "" : url,
+            );
+          }
+          return cleaned;
+        };
+        const keys = [
+          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+          `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
+          `@cinerelay_short_movies_${room.id}`,
+        ];
+        await Promise.all(
+          keys.map(async (key) => {
+            const raw = await AsyncStorage.getItem(key);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            const cleaned = Array.isArray(parsed)
+              ? parsed.map(clearPhoto)
+              : clearPhoto(parsed);
+            if (JSON.stringify(cleaned) !== JSON.stringify(parsed)) {
+              await AsyncStorage.setItem(key, JSON.stringify(cleaned));
+            }
+          }),
+        );
+      }
+      setCharA(null);
+    } catch (error) {
+      console.warn("Failed to remove visual character photo:", error);
+      Alert.alert("Could Not Remove Photo", "Please try again.");
+    } finally {
+      setIsSavingChar(false);
+      setIsRemovingVisualPhoto(false);
+    }
+  };
+
   const handleChangePhoto = () => {
-    Alert.alert("Change Photo", "Choose how to select a replacement photo.", [
+    const options: NonNullable<Parameters<typeof Alert.alert>[2]> = [
       { text: "Snap Camera", onPress: () => void handlePickFromCamera("front") },
       { text: "Photo Gallery", onPress: () => void handlePickFromGallery() },
-      { text: "Cancel", style: "cancel" },
-    ]);
+    ];
+    if (leadPhoto) {
+      options.push({
+        text: "Remove Photo",
+        style: "destructive",
+        onPress: () => void handleRemoveVisualPhoto(),
+      });
+    }
+    options.push({ text: "Cancel", style: "cancel" });
+    Alert.alert("Change Photo", "Choose how to update your photo.", options);
   };
 
   const handleSaveCharacterDetails = async (
@@ -1744,7 +1823,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 {isSavingChar ? (
                   <View style={styles.photoUploadingStatus}>
                     <ActivityIndicator size="small" color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>Uploading...</Text>
+                    <Text style={styles.modalChangePhotoText}>
+                      {isRemovingVisualPhoto ? "Deleting..." : "Uploading..."}
+                    </Text>
                   </View>
                 ) : (
                   <TouchableOpacity
@@ -1830,7 +1911,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 {isSavingChar ? (
                   <View style={styles.photoUploadingStatus}>
                     <ActivityIndicator size="small" color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>Uploading...</Text>
+                    <Text style={styles.modalChangePhotoText}>
+                      {isRemovingVisualPhoto ? "Deleting..." : "Uploading..."}
+                    </Text>
                   </View>
                 ) : (
                   <TouchableOpacity
@@ -1848,42 +1931,53 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             </View>
           ) : (
             <View style={styles.singleLeadCharCard}>
-              {isSavingChar ? (
-                <View style={styles.photoUploadingStatus}>
-                  <ActivityIndicator size="small" color="#06B6D4" />
-                  <Text style={styles.modalChangePhotoText}>Uploading photo...</Text>
-                </View>
-              ) : (
               <View style={styles.leadCharPhotoActions}>
-                <TouchableOpacity
-                  style={styles.leadCharPhotoActionBtn}
-                  onPress={() => handlePickFromCamera("front")}
-                  disabled={isSavingChar || isCameraVisible}
-                  activeOpacity={0.8}
-                >
-                  <Camera size={19} color="#EC4899" />
-                  <Text style={styles.leadCharPhotoActionText}>
-                    Snap Camera
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.leadCharPhotoActionBtn}
-                  onPress={handlePickFromGallery}
-                  disabled={isSavingChar || isOpeningGallery}
-                  activeOpacity={0.8}
-                >
-                  {isOpeningGallery ? (
-                    <ActivityIndicator size="small" color="#8B5CF6" />
-                  ) : (
-                    <ImageIcon size={19} color="#8B5CF6" />
-                  )}
-                  <Text style={styles.leadCharPhotoActionText}>
-                    {isOpeningGallery ? "Opening..." : "Photo Gallery"}
-                  </Text>
-                </TouchableOpacity>
+                {isSavingChar ? (
+                  <View style={styles.leadPhotoUploadingStatus}>
+                    <ActivityIndicator size="small" color="#06B6D4" />
+                    <Text style={styles.modalChangePhotoText}>
+                      {isRemovingVisualPhoto ? "Deleting..." : "Uploading photo..."}
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      style={styles.leadCharPhotoActionBtn}
+                      onPress={() => handlePickFromCamera("front")}
+                      disabled={isSavingChar || isCameraVisible}
+                      activeOpacity={0.8}
+                    >
+                      <Camera size={19} color="#EC4899" />
+                      <Text style={styles.leadCharPhotoActionText}>
+                        Snap Camera
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.leadCharPhotoActionBtn}
+                      onPress={handlePickFromGallery}
+                      disabled={isSavingChar || isOpeningGallery}
+                      activeOpacity={0.8}
+                    >
+                      {isOpeningGallery ? (
+                        <ActivityIndicator size="small" color="#8B5CF6" />
+                      ) : (
+                        <ImageIcon size={19} color="#8B5CF6" />
+                      )}
+                      <Text style={styles.leadCharPhotoActionText}>
+                        {isOpeningGallery ? "Opening..." : "Photo Gallery"}
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
-              )}
             </View>
+          )}
+          {!(currentTurnIndex > 1 && !isFriendsHighlights) && (
+            <Text style={styles.visualCharacterPhotoHint}>
+              {hasDirectorPhoto
+                ? "Your selected photo is your Director avatar and your Scene visual reference."
+                : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
+            </Text>
           )}
         </View>
 
@@ -2352,6 +2446,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 8,
   },
+  visualCharacterPhotoHint: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+    textAlign: "center",
+    marginHorizontal: 8,
+    marginTop: 8,
+  },
   charHeaderLeft: {
     flexDirection: "row",
     alignItems: "center",
@@ -2385,6 +2487,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
     margin: 10,
+  },
+  leadPhotoUploadingStatus: {
+    flex: 1,
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
   leadCharPhotoActionBtn: {
     flex: 1,
