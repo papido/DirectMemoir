@@ -2494,10 +2494,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       <Image
                         source={{
                           uri:
-                            adminProfile?.avatar_url ||
-                            (isAdminSelf
-                              ? currentUser?.avatar_url
-                              : undefined) ||
+                            (isAdminSelf ? currentUser?.avatar_url : adminProfile?.avatar_url) ||
                             `https://api.dicebear.com/7.x/bottts/png?seed=${adminMember.user_id || "admin"}`,
                         }}
                         style={styles.memberAvatarImg}
@@ -2534,10 +2531,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <Image
                           source={{
                             uri:
-                              m.profile?.avatar_url ||
-                              (isDirectorSelf
-                                ? currentUser?.avatar_url
-                                : undefined) ||
+                              (isDirectorSelf ? currentUser?.avatar_url : m.profile?.avatar_url) ||
                               `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id || idx}`,
                           }}
                           style={styles.memberAvatarImg}

@@ -16,6 +16,7 @@ const mediaKinds: Record<string, { contentType: string; extension: string }> = {
   reference: { contentType: "image/jpeg", extension: "jpg" },
   frame: { contentType: "image/jpeg", extension: "jpg" },
   voice: { contentType: "audio/m4a", extension: "m4a" },
+  avatar: { contentType: "image/jpeg", extension: "jpg" },
 };
 
 Deno.serve(async (req) => {
@@ -37,9 +38,13 @@ Deno.serve(async (req) => {
       typeof kind !== "string" || !Object.hasOwn(mediaKinds, kind)) {
       return new Response("Invalid upload request", { status: 400, headers: corsHeaders });
     }
-    const { data: room, error: roomError } = await supabase
-      .from("story_rooms").select("created_by").eq("id", roomId).maybeSingle();
-    if (roomError || (!room && kind !== "reference")) {
+    const { data: room, error: roomError } = kind === "avatar"
+      ? { data: null, error: null }
+      : await supabase.from("story_rooms").select("created_by").eq("id", roomId).maybeSingle();
+    if (kind === "avatar" && roomId !== user.id) {
+      return new Response("Forbidden", { status: 403, headers: corsHeaders });
+    }
+    if (roomError || (!room && kind !== "reference" && kind !== "avatar")) {
       return new Response("Room not found", { status: 404, headers: corsHeaders });
     }
     if (room && room.created_by !== user.id) {
@@ -51,10 +56,10 @@ Deno.serve(async (req) => {
     const r2 = getR2Client();
     if (!r2) throw new Error("R2 is not configured");
     const media = mediaKinds[kind];
-    const prefix = kind === "reference" ? "reference-images" : kind === "frame" ? "frames" : "voice-audio";
+    const prefix = kind === "avatar" ? "profile-avatars" : kind === "reference" ? "reference-images" : kind === "frame" ? "frames" : "voice-audio";
     // Room creation uploads reference photos before its database row exists.
     // Keep those draft objects inside the authenticated user's own namespace.
-    const location = room ? roomId : `drafts/${user.id}/${roomId}`;
+    const location = kind === "avatar" ? user.id : room ? roomId : `drafts/${user.id}/${roomId}`;
     const key = `${prefix}/${location}/${crypto.randomUUID()}.${media.extension}`;
     const uploadUrl = await getSignedUrl(r2, new PutObjectCommand({
       Bucket: getR2BucketName(), Key: key, ContentType: media.contentType,

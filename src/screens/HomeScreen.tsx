@@ -33,6 +33,7 @@ import { CreditBadge } from "../components/CreditBadge";
 import { inviteViaWhatsApp, inviteViaIMessage } from "../services/sharing";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
+import { defaultDirectorAvatarUrl } from "../constants/avatar";
 
 interface HomeScreenProps {
   onOpenCreate: () => void;
@@ -206,7 +207,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             source={{
               uri:
                 user?.avatar_url ||
-                "https://api.dicebear.com/7.x/bottts/png?seed=user",
+                defaultDirectorAvatarUrl(user?.id),
             }}
             style={styles.avatar}
           />

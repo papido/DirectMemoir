@@ -1,5 +1,5 @@
 // ProfileScreen: Account settings, credits, membership, and security controls
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -29,6 +29,7 @@ import {
   ExternalLink,
   Lock,
   X,
+  Pencil,
 } from "lucide-react-native";
 import { AuthScreen } from "./AuthScreen";
 import { CreditBadge } from "../components/CreditBadge";
@@ -36,6 +37,9 @@ import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { THEME } from "../constants/theme";
+import { defaultDirectorAvatarUrl } from "../constants/avatar";
+import { DirectorAvatarPhotoActions } from "../components/DirectorAvatarPhotoActions";
+import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 
 interface ProfileScreenProps {
   onSwitchAccount?: () => void;
@@ -51,6 +55,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const session = useAuthStore((s) => s.session);
+  const updateProfile = useAuthStore((s) => s.updateProfile);
   const signOut = useAuthStore((s) => s.signOut);
   const changePassword = useAuthStore((s) => s.changePassword);
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
@@ -67,6 +72,82 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   // Account Deletion Loading state
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isRemovingPhoto, setIsRemovingPhoto] = useState(false);
+  const [isHandleModalOpen, setIsHandleModalOpen] = useState(false);
+  const [editedHandle, setEditedHandle] = useState("");
+  const [isSavingHandle, setIsSavingHandle] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const photoPickerRef = useRef<
+    ((source: "camera" | "gallery") => void) | null
+  >(null);
+
+  const hasProfilePhoto = Boolean(
+    user?.avatar_url && !user.avatar_url.includes("dicebear.com"),
+  );
+  const handleRemoveProfilePhoto = async () => {
+    if (isRemovingPhoto) return;
+    setIsRemovingPhoto(true);
+    try {
+      const removed = await removeDirectorPhoto();
+      if (!removed) {
+        Alert.alert("Could Not Remove Photo", "Please try again.");
+        return;
+      }
+    } catch (error) {
+      console.warn(
+        "Failed to clear removed photo from character references:",
+        error,
+      );
+      Alert.alert(
+        "Photo Removed",
+        "Your profile photo was removed, but a saved scene reference could not be updated. Please reopen the room and check the visual character reference.",
+      );
+    } finally {
+      setIsRemovingPhoto(false);
+    }
+  };
+
+  const handleSaveHandle = async () => {
+    const handle = editedHandle.trim();
+    if (!handle) {
+      Alert.alert("Invalid Handle", "Please enter a valid Director handle.");
+      return;
+    }
+    setIsSavingHandle(true);
+    try {
+      const saved = await updateProfile({ username: handle });
+      if (saved) setIsHandleModalOpen(false);
+      else
+        Alert.alert(
+          "Update Failed",
+          "Could not save your Director handle. Please try again.",
+        );
+    } finally {
+      setIsSavingHandle(false);
+    }
+  };
+
+  const handleChooseProfilePhoto = () => {
+    const options: Parameters<typeof Alert.alert>[2] = [
+      {
+        text: "Snap Camera",
+        onPress: () => photoPickerRef.current?.("camera"),
+      },
+      {
+        text: "Photo Gallery",
+        onPress: () => photoPickerRef.current?.("gallery"),
+      },
+    ];
+    if (hasProfilePhoto) {
+      options.push({
+        text: "Remove Photo",
+        style: "destructive",
+        onPress: () => void handleRemoveProfilePhoto(),
+      });
+    }
+    options.push({ text: "Cancel", style: "cancel" });
+    Alert.alert("Change Photo", "Choose how to update your photo.", options);
+  };
 
   const handleOpenPrivacyPolicy = async () => {
     const url = "https://recipeflow.top";
@@ -253,17 +334,49 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       >
         {/* Profile Card Hero */}
         <View style={styles.heroProfileCard}>
-          <View style={styles.avatarGlowWrap}>
+          <TouchableOpacity
+            style={styles.avatarGlowWrap}
+            onPress={handleChooseProfilePhoto}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Change Director photo"
+          >
             <Image
               source={{
-                uri:
-                  user?.avatar_url ||
-                  "https://api.dicebear.com/7.x/bottts/png?seed=user",
+                uri: user?.avatar_url || defaultDirectorAvatarUrl(user?.id),
               }}
               style={styles.avatarPreview}
             />
+            {isUploadingPhoto && (
+              <View pointerEvents="none" style={styles.avatarUploadingOverlay}>
+                <ActivityIndicator size="large" color="#FFF" />
+              </View>
+            )}
+          </TouchableOpacity>
+          <DirectorAvatarPhotoActions
+            hidden
+            onPickerReady={(pickPhoto) => {
+              photoPickerRef.current = pickPhoto;
+            }}
+            onBusyChange={setIsUploadingPhoto}
+          />
+          <View style={styles.profileHandleRow}>
+            <Text style={styles.profileHandle} numberOfLines={1}>
+              @{user?.username || "Director"}
+            </Text>
+            <TouchableOpacity
+              style={styles.editHandleButton}
+              onPress={() => {
+                setEditedHandle(user?.username || "");
+                setIsHandleModalOpen(true);
+              }}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Edit Director handle"
+            >
+              <Pencil size={17} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
           </View>
-          <Text style={styles.profileHandle}>@{user?.username || "Director"}</Text>
 
           <View style={styles.statusBadgeWrap}>
             <ShieldCheck
@@ -277,6 +390,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 : "GUEST DIRECTOR"}
             </Text>
           </View>
+
+          <Text style={styles.profilePhotoHint}>
+            {hasProfilePhoto
+              ? "Your selected photo is your Director avatar and your Scene visual reference."
+              : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
+          </Text>
+          <TouchableOpacity
+            onPress={handleChooseProfilePhoto}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Change profile photo"
+          >
+            <Text style={styles.changeProfilePhotoText}>Change Photo</Text>
+          </TouchableOpacity>
 
         </View>
 
@@ -446,6 +573,71 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </TouchableOpacity>
         </View>
       )}
+
+      <Modal
+        visible={isHandleModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsHandleModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={styles.modalDialog}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Director Handle</Text>
+              <TouchableOpacity
+                onPress={() => setIsHandleModalOpen(false)}
+                disabled={isSavingHandle}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <X size={20} color={THEME.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalSubtitle}>
+              Choose the name shown on your profile.
+            </Text>
+            <View style={styles.modalInputWrap}>
+              <Text style={styles.handleAtSign}>@</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={editedHandle}
+                onChangeText={setEditedHandle}
+                placeholder="Director"
+                placeholderTextColor={THEME.colors.textDim}
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={30}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleSaveHandle()}
+              />
+            </View>
+            <View style={styles.modalActionsRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setIsHandleModalOpen(false)}
+                activeOpacity={0.8}
+                disabled={isSavingHandle}
+              >
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalSubmitBtn}
+                onPress={() => void handleSaveHandle()}
+                activeOpacity={0.8}
+                disabled={isSavingHandle}
+              >
+                {isSavingHandle ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.modalSubmitBtnText}>Save Handle</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Change Password Modal */}
       <Modal
@@ -641,6 +833,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
     padding: 20,
+    paddingBottom: 12,
     alignItems: "center",
     borderWidth: 1,
     borderColor: THEME.colors.border,
@@ -660,11 +853,39 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     borderColor: THEME.colors.primary,
   },
+  avatarUploadingOverlay: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.58)",
+  },
   profileHandle: {
     color: "#FFF",
     fontSize: 19,
     fontWeight: "800",
-    marginBottom: 6,
+    maxWidth: "88%",
+    marginBottom: 8,
+  },
+  profileHandleRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "center",
+    gap: 7,
+    marginBottom: 7,
+  },
+  editHandleButton: {
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    transform: [{ translateY: 2 }],
   },
   statusBadgeWrap: {
     flexDirection: "row",
@@ -675,13 +896,29 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.full,
     borderWidth: 1,
     borderColor: "rgba(6, 182, 212, 0.25)",
-    marginBottom: 16,
+    marginBottom: 8,
   },
   statusBadgeText: {
     color: THEME.colors.accentCyan,
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 0.8,
+  },
+  changeProfilePhotoText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+    marginTop: 1,
+    marginBottom: 4,
+  },
+  profilePhotoHint: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    textAlign: "center",
+    lineHeight: 15,
+    marginHorizontal: 12,
+    marginBottom: 4,
   },
   creditsBanner: {
     flexDirection: "row",
@@ -871,6 +1108,11 @@ const styles = StyleSheet.create({
     flex: 1,
     color: "#FFF",
     fontSize: 14,
+  },
+  handleAtSign: {
+    color: THEME.colors.textMuted,
+    fontSize: 15,
+    marginRight: 8,
   },
   modalActionsRow: {
     flexDirection: "row",

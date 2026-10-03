@@ -7,12 +7,12 @@ import {
   TouchableOpacity,
   StyleSheet,
   Image,
-  ScrollView,
   Alert,
   Animated,
   PanResponder,
   Dimensions,
   Linking,
+  ActivityIndicator,
 } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import {
@@ -21,11 +21,13 @@ import {
   LogOut,
   User,
   Shield,
-  Trash2,
   ExternalLink,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { THEME } from "../constants/theme";
+import { defaultDirectorAvatarUrl } from "../constants/avatar";
+import { DirectorAvatarPhotoActions } from "./DirectorAvatarPhotoActions";
+import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 
 const SCREEN_HEIGHT = Dimensions.get("window").height;
 
@@ -34,19 +36,6 @@ interface DirectorProfileModalProps {
   onClose: () => void;
   onSwitchAccount?: () => void;
 }
-
-const AVATAR_SEEDS = [
-  "Nolan",
-  "Kubrick",
-  "Tarantino",
-  "Spielberg",
-  "Scorsese",
-  "Greta",
-  "Miyazaki",
-  "Fincher",
-  "Denis",
-  "Chloe",
-];
 
 export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   visible = true,
@@ -60,10 +49,15 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
 
   const [username, setUsername] = useState(user?.username || "");
-  const [selectedAvatar, setSelectedAvatar] = useState(
-    user?.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
-  );
   const [isSaving, setIsSaving] = useState(false);
+  const [isRemovingPhoto, setIsRemovingPhoto] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const photoPickerRef = useRef<
+    ((source: "camera" | "gallery") => void) | null
+  >(null);
+  const hasDirectorPhoto = Boolean(
+    user?.avatar_url && !user.avatar_url.includes("dicebear.com"),
+  );
 
   // Animation values: backdrop fades in, sheet slides up from bottom
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -73,11 +67,8 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setSelectedAvatar(
-        user.avatar_url || "https://api.dicebear.com/7.x/bottts/png?seed=Nolan",
-      );
     }
-  }, [user]);
+  }, [user?.username]);
 
   useEffect(() => {
     if (visible) {
@@ -159,12 +150,55 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
       return;
     }
     setIsSaving(true);
-    await updateProfile({
+    const saved = await updateProfile({
       username: username.trim(),
-      avatar_url: selectedAvatar,
     });
     setIsSaving(false);
-    animateDismiss();
+    if (saved) animateDismiss();
+    else
+      Alert.alert(
+        "Update Failed",
+        "Could not save your Director handle. Please try again.",
+      );
+  };
+
+  const handleChoosePhoto = () => {
+    const options: NonNullable<Parameters<typeof Alert.alert>[2]> = [
+      {
+        text: "Snap Camera",
+        onPress: () => photoPickerRef.current?.("camera"),
+      },
+      {
+        text: "Photo Gallery",
+        onPress: () => photoPickerRef.current?.("gallery"),
+      },
+    ];
+    if (hasDirectorPhoto) {
+      options.push({
+        text: "Remove Photo",
+        style: "destructive",
+        onPress: () => void handleRemovePhoto(),
+      });
+    }
+    options.push({ text: "Cancel", style: "cancel" });
+    Alert.alert("Change Photo", "Choose how to update your photo.", options);
+  };
+
+  const handleRemovePhoto = async () => {
+    if (isRemovingPhoto) return;
+    setIsRemovingPhoto(true);
+    try {
+      const removed = await removeDirectorPhoto();
+      if (!removed) Alert.alert("Could Not Remove Photo", "Please try again.");
+    } catch (error) {
+      console.warn("Failed to remove Director photo:", error);
+      Alert.alert(
+        "Photo Removed",
+        "Your profile photo was removed, but a saved scene reference could not be updated. Please reopen the room and check the visual character reference.",
+      );
+    } finally {
+      setIsRemovingPhoto(false);
+    }
   };
 
   const handleOpenPrivacyPolicy = async () => {
@@ -279,25 +313,69 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
           <View style={styles.scrollContent}>
             {/* Centered Avatar Preview */}
             <View style={styles.previewSection}>
-              <View style={styles.avatarGlowWrap}>
+              <TouchableOpacity
+                style={styles.avatarGlowWrap}
+                onPress={handleChoosePhoto}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Change Director photo"
+              >
                 <Image
-                  source={{ uri: selectedAvatar }}
+                  source={{
+                    uri: user?.avatar_url || defaultDirectorAvatarUrl(user?.id),
+                  }}
                   style={styles.avatarPreview}
                 />
-              </View>
+                {isUploadingPhoto && (
+                  <View
+                    pointerEvents="none"
+                    style={styles.avatarUploadingOverlay}
+                  >
+                    <ActivityIndicator size="large" color="#FFF" />
+                  </View>
+                )}
+              </TouchableOpacity>
               <Text style={styles.previewHandle}>
                 @{username || "Director"}
               </Text>
               <View style={styles.badgeWrap}>
                 <Text style={styles.accountTypeBadge}>
-                  {session?.user && !session.user.is_anonymous ? "AUTHENTICATED DIRECTOR" : "GUEST DIRECTOR"}
+                  {session?.user && !session.user.is_anonymous
+                    ? "AUTHENTICATED DIRECTOR"
+                    : "GUEST DIRECTOR"}
                 </Text>
               </View>
             </View>
 
+            <View style={styles.photoSection}>
+              <DirectorAvatarPhotoActions
+                hidden
+                onPickerReady={(pickPhoto) => {
+                  photoPickerRef.current = pickPhoto;
+                }}
+                onBusyChange={setIsUploadingPhoto}
+              />
+              <Text style={styles.photoHint}>
+                {hasDirectorPhoto
+                  ? "Your selected photo is your Director avatar and your Scene visual reference."
+                  : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
+              </Text>
+              <TouchableOpacity
+                onPress={handleChoosePhoto}
+                accessibilityRole="button"
+                accessibilityLabel="Change Director photo"
+              >
+                <Text style={styles.changePhotoText}>Change Photo</Text>
+              </TouchableOpacity>
+            </View>
+
             {session?.user?.is_anonymous && (
-              <TouchableOpacity onPress={() => animateDismiss(() => onSwitchAccount?.())}>
-                <Text style={styles.accountTypeBadge}>Save guest account — link email, Apple or Google</Text>
+              <TouchableOpacity
+                onPress={() => animateDismiss(() => onSwitchAccount?.())}
+              >
+                <Text style={styles.accountTypeBadge}>
+                  Save guest account — link email, Apple or Google
+                </Text>
               </TouchableOpacity>
             )}
             {/* Centered Input Card */}
@@ -315,43 +393,6 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
                   maxLength={20}
                 />
               </View>
-            </View>
-
-            {/* Choose Persona Avatar Card */}
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionLabel}>CHOOSE CINEMA AVATAR</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.avatarScroll}
-                contentContainerStyle={styles.avatarList}
-              >
-                {AVATAR_SEEDS.map((seed) => {
-                  const url = `https://api.dicebear.com/7.x/bottts/png?seed=${seed}`;
-                  const isSelected = selectedAvatar === url;
-                  return (
-                    <TouchableOpacity
-                      key={seed}
-                      style={[
-                        styles.avatarOption,
-                        isSelected && styles.avatarOptionSelected,
-                      ]}
-                      onPress={() => setSelectedAvatar(url)}
-                      activeOpacity={0.8}
-                    >
-                      <Image
-                        source={{ uri: url }}
-                        style={styles.avatarOptionImg}
-                      />
-                      {isSelected && (
-                        <View style={styles.selectedCheck}>
-                          <Check size={10} color="#FFF" />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
             </View>
 
             {/* Action Buttons */}
@@ -465,6 +506,17 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     borderColor: THEME.colors.primary,
   },
+  avatarUploadingOverlay: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.58)",
+  },
   previewHandle: {
     color: "#FFF",
     fontSize: 18,
@@ -526,46 +578,19 @@ const styles = StyleSheet.create({
     color: "#FFF",
     fontSize: 15,
   },
-  avatarScroll: {
+  photoSection: { width: "100%", marginBottom: 16 },
+  photoHint: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    textAlign: "center",
     marginTop: 8,
   },
-  avatarList: {
-    gap: 10,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingHorizontal: 4,
-    alignItems: "center",
-  },
-  avatarOption: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 2,
-    borderColor: THEME.colors.border,
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  avatarOptionSelected: {
-    borderColor: THEME.colors.primary,
-    backgroundColor: "rgba(139, 92, 246, 0.2)",
-  },
-  avatarOptionImg: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-  },
-  selectedCheck: {
-    position: "absolute",
-    top: -3,
-    right: -3,
-    backgroundColor: THEME.colors.primary,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
+  changePhotoText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+    marginTop: 8,
   },
   saveBtn: {
     width: "100%",

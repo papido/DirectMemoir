@@ -448,23 +448,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const newProfile: UserProfile = {
       ...user,
       ...(updates.username ? { username: updates.username } : {}),
-      ...(updates.avatar_url ? { avatar_url: updates.avatar_url } : {}),
+      ...(updates.avatar_url !== undefined ? { avatar_url: updates.avatar_url } : {}),
     };
-
-    set({ user: newProfile });
 
     if (session?.user) {
       try {
-        await supabase
+        const { data, error } = await supabase
           .from("profiles")
           .update(updates)
-          .eq("id", session.user.id);
+          .eq("id", session.user.id)
+          .select("id")
+          .single();
+        if (error || !data) throw error || new Error("Profile was not updated");
       } catch (err) {
         console.warn("Failed to update remote profile:", err);
+        return false;
       }
     } else {
       await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(newProfile));
     }
+    set({ user: newProfile });
     return true;
   },
 

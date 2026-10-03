@@ -1,5 +1,5 @@
 // StoryRoomScreen: Collaborative Turn-Based Scene Writing Studio with Character Continuity & Swapping
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -29,7 +29,6 @@ import {
   Camera,
   Mic,
   Square,
-  Trash2,
   Volume2,
   Eye,
   EyeOff,
@@ -163,6 +162,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onBack,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
+  const updateProfile = useAuthStore((s) => s.updateProfile);
   const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } =
     useRoomStore();
   const [sceneText, setSceneText] = useState("");
@@ -203,6 +203,15 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       ? room.character_a_url
       : null;
   const [charA, setCharA] = useState<string | null>(rawInitA);
+  const previousAvatarUrl = React.useRef(currentUser?.avatar_url);
+  useEffect(() => {
+    const previousUrl = previousAvatarUrl.current;
+    const currentUrl = currentUser?.avatar_url;
+    if (previousUrl && !currentUrl && charA === previousUrl) {
+      setCharA(null);
+    }
+    previousAvatarUrl.current = currentUrl;
+  }, [currentUser?.avatar_url, charA]);
   const [charB, setCharB] = useState<string | null>(
     isFriendsScene2PlusNew ? null : room.character_b_url || null,
   );
@@ -492,6 +501,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   }, [room.target_scene_index, isFriendsHighlights, turns]);
 
   const currentTurnIndex = activeSceneIndex;
+  const directorPhoto = currentUser?.avatar_url?.startsWith("https://") &&
+    !currentUser.avatar_url.includes("dicebear.com")
+      ? currentUser.avatar_url
+      : null;
+  const leadPhoto =
+    currentTurnIndex === 1 && directorPhoto
+      ? directorPhoto
+      : charA;
   const isMyTurn =
     !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
   const activeFriendsTheme = isFriendsHighlights
@@ -1019,14 +1036,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
 
     if (isFriendsHighlights) {
-      if (!charA) {
+      if (!leadPhoto) {
         Alert.alert(
           "Photo Required",
           `Take a Front Camera or Back Camera photo for Friend ${currentTurnIndex} before rendering.`,
         );
         return;
       }
-      if (!(await hasReadableImage(charA))) {
+      if (!(await hasReadableImage(leadPhoto))) {
         Alert.alert(
           "Invalid Photo",
           "The selected photo cannot be opened. Remove it and take another photo.",
@@ -1035,7 +1052,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       }
     }
 
-    let finalCharA = charA;
+    let finalCharA = leadPhoto;
     if (
       finalCharA &&
       (finalCharA.startsWith("file://") ||
@@ -1292,81 +1309,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleRemovePhoto = async (slot: "A" | "B" = "A") => {
-    const shouldUpdateMovieLead =
-      !isFriendsHighlights || currentTurnIndex === 1;
-
-    try {
-      let updatedCharA = charA;
-      let updatedCharB = charB;
-      const updatedRefs = [...(room.reference_images || [])];
-
-      if (slot === "A") {
-        updatedCharA = null;
-        setCharA(null);
-        if (updatedRefs.length > 0) updatedRefs[0] = "";
-      } else {
-        updatedCharB = null;
-        setCharB(null);
-        if (updatedRefs.length > 1) updatedRefs[1] = "";
-      }
-
-      // Persist to movie-specific storage
-      const movieCharData = {
-        ...(slot === "A" && shouldUpdateMovieLead
-          ? { original_character_a_url: null }
-          : {}),
-        character_a_url: updatedCharA,
-        character_b_url: updatedCharB,
-        character_a_desc: descA,
-        character_b_desc: descB,
-        reference_images: updatedRefs,
-      };
-
-      if (shouldUpdateMovieLead) {
-        await AsyncStorage.setItem(
-          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
-          JSON.stringify(movieCharData),
-        );
-      }
-
-      await AsyncStorage.setItem(
-        `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
-        JSON.stringify(movieCharData),
-      );
-
-      // Sync into @cinerelay_short_movies_${room.id}
-      if (shouldUpdateMovieLead) {
-        try {
-          const moviesKey = `@cinerelay_short_movies_${room.id}`;
-          const storedMovies = await AsyncStorage.getItem(moviesKey);
-          if (storedMovies) {
-            const list: any[] = JSON.parse(storedMovies);
-            const idx = list.findIndex((m) => m.id === activeMovieId);
-            if (idx >= 0) {
-              list[idx] = { ...list[idx], ...movieCharData };
-              await AsyncStorage.setItem(moviesKey, JSON.stringify(list));
-            }
-          }
-        } catch (err) {
-          console.warn(
-            "Failed to update short movie list on remove photo:",
-            err,
-          );
-        }
-      }
-
-      await updateRoom(room.id, {
-        ...(slot === "A" && shouldUpdateMovieLead
-          ? { original_character_a_url: null }
-          : {}),
-        character_a_url: updatedCharA,
-        character_b_url: updatedCharB,
-        reference_images: updatedRefs,
-      });
-    } catch (err: any) {
-      console.warn("Failed to immediately remove photo:", err);
-    }
+  const handleChangePhoto = () => {
+    Alert.alert("Change Photo", "Choose how to select a replacement photo.", [
+      { text: "Snap Camera", onPress: () => void handlePickFromCamera("front") },
+      { text: "Photo Gallery", onPress: () => void handlePickFromGallery() },
+      { text: "Cancel", style: "cancel" },
+    ]);
   };
 
   const handleSaveCharacterDetails = async (
@@ -1417,6 +1365,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           !(await hasReadableImage(finalPhotoUrl)))
       ) {
         throw new Error("The uploaded photo is unavailable or invalid.");
+      }
+
+      if (slot === "A" && finalPhotoUrl !== currentUser?.avatar_url) {
+        if (!(await updateProfile({ avatar_url: finalPhotoUrl }))) {
+          throw new Error("Could not save the photo to your Director profile.");
+        }
       }
 
       let updatedCharA = charA;
@@ -1763,7 +1717,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               )}
             </TouchableOpacity>
           ) : isFriendsHighlights ? (
-            charA ? (
+            leadPhoto ? (
               <View
                 style={[
                   styles.modalSelectedPhotoCard,
@@ -1771,31 +1725,39 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 ]}
               >
                 <Image
-                  source={{ uri: charA }}
+                  source={{ uri: leadPhoto }}
                   style={styles.modalSelectedThumb}
                 />
                 <View style={styles.modalSelectedInfo}>
                   <View style={styles.modalSelectedBadgeRow}>
                     <CheckCircle size={13} color="#10B981" />
                     <Text style={styles.modalSelectedBadgeText}>
-                      Photo Selected
+                      {charA ? "Photo Selected" : "Director Photo Selected"}
                     </Text>
                   </View>
                   <Text style={styles.modalSelectedSubText}>
-                    Reference photo ready for Friend {currentTurnIndex}.
+                    {charA
+                      ? `Reference photo ready for Friend ${currentTurnIndex}.`
+                      : "Your uploaded Director photo is ready for this scene."}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  style={styles.modalRemovePhotoBtn}
-                  onPress={() => handleRemovePhoto("A")}
-                  disabled={isSavingChar}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel="Remove selected photo"
-                >
-                  <Trash2 size={15} color="#EF4444" />
-                  <Text style={styles.modalRemovePhotoText}>Remove</Text>
-                </TouchableOpacity>
+                {isSavingChar ? (
+                  <View style={styles.photoUploadingStatus}>
+                    <ActivityIndicator size="small" color="#06B6D4" />
+                    <Text style={styles.modalChangePhotoText}>Uploading...</Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.modalChangePhotoBtn}
+                    onPress={handleChangePhoto}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Change selected photo"
+                  >
+                    <ImagePlus size={15} color="#06B6D4" />
+                    <Text style={styles.modalChangePhotoText}>Change Photo</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               <View
@@ -1845,11 +1807,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               </View>
             )
           ) : /* SCENE 1: Lead Character Photo Input */
-          charA ? (
+          leadPhoto ? (
             <View style={styles.singleLeadCharCard}>
               <View style={styles.leadCharActiveRow}>
                 <Image
-                  source={{ uri: charA }}
+                  source={{ uri: leadPhoto }}
                   style={styles.leadCharActiveThumb}
                   resizeMode="cover"
                 />
@@ -1857,28 +1819,41 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   <View style={styles.modalSelectedBadgeRow}>
                     <CheckCircle size={15} color="#10B981" />
                     <Text style={styles.modalSelectedBadgeText}>
-                      Photo Selected
+                      {charA ? "Photo Selected" : "Director Photo Selected"}
                     </Text>
                   </View>
                   <Text style={styles.modalSelectedSubText}>
-                    Reference photo ready. Tap Remove to delete this image.
+                    {charA ? "Reference photo ready. Choose Change Photo to replace it."
+                      : "Your uploaded Director photo is ready as this scene's reference."}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  style={styles.modalRemovePhotoBtn}
-                  onPress={() => handleRemovePhoto("A")}
-                  disabled={isSavingChar}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel="Remove selected photo"
-                >
-                  <Trash2 size={15} color="#EF4444" />
-                  <Text style={styles.modalRemovePhotoText}>Remove</Text>
-                </TouchableOpacity>
+                {isSavingChar ? (
+                  <View style={styles.photoUploadingStatus}>
+                    <ActivityIndicator size="small" color="#06B6D4" />
+                    <Text style={styles.modalChangePhotoText}>Uploading...</Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.modalChangePhotoBtn}
+                    onPress={handleChangePhoto}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Change selected photo"
+                  >
+                    <ImagePlus size={15} color="#06B6D4" />
+                    <Text style={styles.modalChangePhotoText}>Change Photo</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           ) : (
             <View style={styles.singleLeadCharCard}>
+              {isSavingChar ? (
+                <View style={styles.photoUploadingStatus}>
+                  <ActivityIndicator size="small" color="#06B6D4" />
+                  <Text style={styles.modalChangePhotoText}>Uploading photo...</Text>
+                </View>
+              ) : (
               <View style={styles.leadCharPhotoActions}>
                 <TouchableOpacity
                   style={styles.leadCharPhotoActionBtn}
@@ -1907,6 +1882,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   </Text>
                 </TouchableOpacity>
               </View>
+              )}
             </View>
           )}
         </View>
@@ -3266,20 +3242,28 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 14,
   },
-  modalRemovePhotoBtn: {
+  modalChangePhotoBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "rgba(239, 68, 68, 0.12)",
+    backgroundColor: "rgba(6, 182, 212, 0.1)",
     paddingVertical: 5,
     paddingHorizontal: 8,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.3)",
+    borderColor: "rgba(6, 182, 212, 0.3)",
     marginRight: 8,
   },
-  modalRemovePhotoText: {
-    color: "#EF4444",
+  photoUploadingStatus: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 8,
+    marginRight: 8,
+  },
+  modalChangePhotoText: {
+    color: "#06B6D4",
     fontSize: 11,
     fontWeight: "700",
   },

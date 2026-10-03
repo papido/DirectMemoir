@@ -179,6 +179,7 @@ the Supabase CLI, then run:
 
 ```bash
 npm run deploy:media
+npx supabase functions deploy r2-upload-url --use-api --project-ref xglkynabkhbusmgsnnga
 ```
 
 The script deploys the worker first, followed by the linked Supabase function.

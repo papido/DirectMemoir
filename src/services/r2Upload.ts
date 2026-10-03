@@ -1,7 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-type MediaKind = "reference" | "frame" | "voice";
+type MediaKind = "reference" | "frame" | "voice" | "avatar";
 
 function decodeBase64(input: string): Uint8Array {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
