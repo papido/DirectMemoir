@@ -16,7 +16,6 @@ import {
   StoryRoom,
   StoryTurn,
   RoomMember,
-  ProjectType,
   DurationMode,
 } from "../types";
 
@@ -48,8 +47,6 @@ interface RoomState {
     referenceImages?: string[],
     characterADesc?: string,
     characterBDesc?: string,
-    projectType?: ProjectType,
-    audioTrackId?: string | null,
   ) => Promise<StoryRoom | null>;
   joinRoomById: (roomId: string) => Promise<boolean>;
   loadRoomDetails: (roomId: string) => Promise<void>;
@@ -273,7 +270,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
       referenceImages = [],
       characterADesc,
       characterBDesc,
-      projectType = "micro_scene",
     ) => {
       const user = useAuthStore.getState().user;
       if (!user) return null;
@@ -308,7 +304,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               p_bpm: bpm,
               p_musical_key: musicalKey,
               p_user_id: user.id,
-              p_project_type: projectType,
+              p_project_type: "micro_scene",
               p_duration_mode: durationMode,
               p_reference_images: uploadedImageUrls,
               p_character_a_desc: characterADesc?.trim() || null,
@@ -344,7 +340,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             character_b_url: uploadedImageUrls[1] || null,
             character_a_desc: characterADesc?.trim() || null,
             character_b_desc: characterBDesc?.trim() || null,
-            project_type: projectType,
+            project_type: "micro_scene" as const,
             duration_mode: durationMode,
           };
 

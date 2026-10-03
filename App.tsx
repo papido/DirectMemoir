@@ -25,13 +25,13 @@ import { MainTabNavigator } from "./src/navigation/MainTabNavigator";
 import { DirectorProfileModal } from "./src/components/DirectorProfileModal";
 import { PaywallModal } from "./src/components/PaywallModal";
 import { usePaywallStore } from "./src/stores/paywallStore";
-import { StoryRoom, ProjectType } from "./src/types";
+import { StoryRoom } from "./src/types";
 import { THEME } from "./src/constants/theme";
 
 export type RootStackParamList = {
   MainTabs: undefined;
   Home: undefined;
-  CreateRoom: { initialProjectType?: ProjectType } | undefined;
+  CreateRoom: undefined;
   Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
   StoryRoom: { room: StoryRoom; originTab?: "HomeTab" | "CrewTab" };
   FilmPremiere: { room: StoryRoom };
@@ -183,11 +183,7 @@ export default function App() {
             <Stack.Screen name="MainTabs">
               {({ navigation }) => (
                 <MainTabNavigator
-                  onOpenCreate={(mode) => {
-                    navigation.navigate("CreateRoom", {
-                      initialProjectType: mode || "micro_scene",
-                    });
-                  }}
+                  onOpenCreate={() => navigation.navigate("CreateRoom")}
                   onOpenRoom={(room, directToStory, originTab) => {
                     if (directToStory) {
                       navigation.navigate("StoryRoom", { room, originTab });
@@ -215,14 +211,8 @@ export default function App() {
             </Stack.Screen>
 
             <Stack.Screen name="CreateRoom">
-              {({
-                route,
-                navigation,
-              }: NativeStackScreenProps<RootStackParamList, "CreateRoom">) => (
+              {({ navigation }: NativeStackScreenProps<RootStackParamList, "CreateRoom">) => (
                 <CreateRoomScreen
-                  initialProjectType={
-                    route.params?.initialProjectType || "micro_scene"
-                  }
                   onBack={() => navigation.goBack()}
                   onRoomCreated={(room) => {
                     navigation.replace("Lobby", { room });
@@ -290,9 +280,7 @@ export default function App() {
                   }}
                   onNewFilm={() => {
                     resetActiveRoom();
-                    navigation.navigate("CreateRoom", {
-                      initialProjectType: "micro_scene",
-                    });
+                    navigation.navigate("CreateRoom");
                   }}
                 />
               )}

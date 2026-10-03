@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Image,
@@ -25,7 +24,6 @@ import {
   Music,
   Edit3,
   UserCheck,
-  UserPlus,
   RefreshCw,
   Scissors,
   Camera,
@@ -193,9 +191,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const isInitialRetake =
     (room as any).is_retake ??
     turns.some(
-      (t) =>
-        t.turn_index === initialTargetIndex &&
-        Boolean(t.clip_video_url),
+      (t) => t.turn_index === initialTargetIndex && Boolean(t.clip_video_url),
     );
   const isFriendsScene2PlusNew =
     isFriendsHighlights && initialTargetIndex > 1 && !isInitialRetake;
@@ -216,21 +212,13 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [descB, setDescB] = useState<string>(
     isFriendsScene2PlusNew ? "" : room.character_b_desc || "",
   );
-  const [tempDescText, setTempDescText] = useState<string>("");
-  const [tempPhotoUri, setTempPhotoUri] = useState<string | null>(null);
   const [isSavingChar, setIsSavingChar] = useState(false);
-  const [isSwappingChar, setIsSwappingChar] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
-  const cameraOpenedFromCharacterModalRef = React.useRef(false);
   const [isOpeningGallery, setIsOpeningGallery] = useState(false);
   const mediaLibraryPermissionRef = React.useRef<
     ImagePicker.MediaLibraryPermissionResponse | undefined
   >(undefined);
-  const [activeSlotForModal, setActiveSlotForModal] = useState<
-    "A" | "B" | null
-  >(null);
-  const [charModalVisible, setCharModalVisible] = useState(false);
 
   const activeMovieId = room.movie_id || room.id;
 
@@ -254,8 +242,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         (t) => t.turn_index === targetSceneIdx,
       );
       const isTargetRetake =
-        (room as any).is_retake ??
-        Boolean(existingTurn?.clip_video_url);
+        (room as any).is_retake ?? Boolean(existingTurn?.clip_video_url);
       const isTargetFriendsScene2PlusNew =
         isFriendsHighlights && targetSceneIdx > 1 && !isTargetRetake;
 
@@ -500,8 +487,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         setCharB(null);
         setDescA("");
         setDescB("");
-        setTempPhotoUri(null);
-        setTempDescText("");
       }
     }
   }, [room.target_scene_index, isFriendsHighlights, turns]);
@@ -949,6 +934,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     });
 
   const handleSubmit = async () => {
+    if (isFriendsHighlights) {
+      Alert.alert(
+        "Friends Highlights Is Paused",
+        "Video generation is currently available for Micro-Scene movies only. Existing clips remain available to watch and export.",
+      );
+      return;
+    }
+
     // 1. Credit Check: Render/retake requires 1 credit
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
     if (currentCredits < 1) {
@@ -1055,15 +1048,24 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       } catch (err) {
         console.warn("Failed to upload lead character photo on submit:", err);
         if (isFriendsHighlights) {
-          Alert.alert("Photo Upload Failed", "Please take the photo again and retry.");
+          Alert.alert(
+            "Photo Upload Failed",
+            "Please take the photo again and retry.",
+          );
           return;
         }
       }
     }
 
-    if (isFriendsHighlights && (!finalCharA?.startsWith("https://") ||
-        !(await hasReadableImage(finalCharA)))) {
-      Alert.alert("Invalid Photo", "The photo is unavailable. Remove it and take another photo.");
+    if (
+      isFriendsHighlights &&
+      (!finalCharA?.startsWith("https://") ||
+        !(await hasReadableImage(finalCharA)))
+    ) {
+      Alert.alert(
+        "Invalid Photo",
+        "The photo is unavailable. Remove it and take another photo.",
+      );
       return;
     }
 
@@ -1209,15 +1211,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleOpenCharacterModal = (slot: "A" | "B") => {
-    setActiveSlotForModal(slot);
-    setTempDescText(slot === "A" ? descA : descB);
-    setTempPhotoUri(slot === "A" ? charA : charB);
-    setCharModalVisible(true);
-  };
-
   React.useEffect(() => {
-    if (!charModalVisible || mediaLibraryPermissionRef.current) return;
+    if (mediaLibraryPermissionRef.current) return;
     ImagePicker.getMediaLibraryPermissionsAsync()
       .then((permission) => {
         mediaLibraryPermissionRef.current = permission;
@@ -1225,7 +1220,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       .catch(() => {
         // The picker can still request permission when the user taps Gallery.
       });
-  }, [charModalVisible]);
+  }, []);
 
   const handlePickFromCamera = async (facing: "front" | "back") => {
     try {
@@ -1243,22 +1238,16 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
       if (!isFriendsHighlights) {
         const result = await ImagePicker.launchCameraAsync({
-          allowsEditing: true,
-          aspect: [16, 9],
+          allowsEditing: false,
           quality: 0.65,
         });
         if (!result.canceled && result.assets?.[0]?.uri) {
-          setTempPhotoUri(result.assets[0].uri);
-          setTempDescText("");
+          void handleSaveCharacterDetails(result.assets[0].uri, "A");
         }
         return;
       }
 
-      // Dismiss the character modal before presenting another native modal;
-      // iOS can ignore the camera presentation if both are shown together.
-      cameraOpenedFromCharacterModalRef.current = charModalVisible;
       setCameraFacing(facing);
-      if (charModalVisible) setCharModalVisible(false);
       setTimeout(() => setIsCameraVisible(true), 300);
     } catch (err: any) {
       console.warn("Camera photo error:", err);
@@ -1278,8 +1267,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       if (!permissionResult.granted) {
         permissionResult =
           await ImagePicker.requestMediaLibraryPermissionsAsync();
-        mediaLibraryPermissionRef.current = permissionResult;
       }
+      mediaLibraryPermissionRef.current = permissionResult;
       if (!permissionResult.granted) {
         Alert.alert(
           "Permission Required",
@@ -1290,13 +1279,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [16, 9],
+        allowsEditing: false,
         quality: 0.65,
       });
       if (!result.canceled && result.assets?.[0]?.uri) {
-        setTempPhotoUri(result.assets[0].uri);
-        setTempDescText("");
+        void handleSaveCharacterDetails(result.assets[0].uri, "A");
       }
     } catch (err: any) {
       console.warn("Gallery picker error:", err);
@@ -1305,12 +1292,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleRemovePhoto = async (
-    slot: "A" | "B" | null = activeSlotForModal,
-  ) => {
-    if (!slot) return;
-    setTempPhotoUri(null);
-    const shouldUpdateMovieLead = !isFriendsHighlights || currentTurnIndex === 1;
+  const handleRemovePhoto = async (slot: "A" | "B" = "A") => {
+    const shouldUpdateMovieLead =
+      !isFriendsHighlights || currentTurnIndex === 1;
 
     try {
       let updatedCharA = charA;
@@ -1365,7 +1349,10 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             }
           }
         } catch (err) {
-          console.warn("Failed to update short movie list on remove photo:", err);
+          console.warn(
+            "Failed to update short movie list on remove photo:",
+            err,
+          );
         }
       }
 
@@ -1382,31 +1369,31 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
   };
 
-  const handleDismissWithoutSaving = () => {
-    // Dismiss modal and discard unsaved edits / snaps
-    setTempPhotoUri(null);
-    setTempDescText("");
-    setCharModalVisible(false);
-  };
-
   const handleSaveCharacterDetails = async (
-    photoUriOverride?: string,
-    slotOverride?: "A" | "B",
+    photoUriToSave: string,
+    slot: "A" | "B" = "A",
   ) => {
-    const slot = slotOverride || activeSlotForModal;
-    if (!slot) return;
-    const photoUriToSave = photoUriOverride || tempPhotoUri;
     if (isFriendsHighlights && slot === "A" && !photoUriToSave) {
-      Alert.alert("Photo Required", "Take a Front Camera or Back Camera photo to continue.");
+      Alert.alert(
+        "Photo Required",
+        "Take a Front Camera or Back Camera photo to continue.",
+      );
       return;
     }
-    if (isFriendsHighlights && slot === "A" && photoUriToSave &&
-        !(await hasReadableImage(photoUriToSave))) {
-      Alert.alert("Invalid Photo", "The selected photo cannot be opened. Please take another photo.");
+    if (
+      isFriendsHighlights &&
+      slot === "A" &&
+      photoUriToSave &&
+      !(await hasReadableImage(photoUriToSave))
+    ) {
+      Alert.alert(
+        "Invalid Photo",
+        "The selected photo cannot be opened. Please take another photo.",
+      );
       return;
     }
     // When a photo is provided, clear appearance text so only the visual photo reference is used
-    const trimmed = photoUriToSave ? "" : tempDescText.trim();
+    const trimmed = "";
     setIsSavingChar(true);
 
     try {
@@ -1423,9 +1410,12 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           slot === "A" ? 10 : 20,
         );
       }
-      if (isFriendsHighlights && slot === "A" &&
-          (!finalPhotoUrl?.startsWith("https://") ||
-            !(await hasReadableImage(finalPhotoUrl)))) {
+      if (
+        isFriendsHighlights &&
+        slot === "A" &&
+        (!finalPhotoUrl?.startsWith("https://") ||
+          !(await hasReadableImage(finalPhotoUrl)))
+      ) {
         throw new Error("The uploaded photo is unavailable or invalid.");
       }
 
@@ -1524,8 +1514,6 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         character_b_url: updatedCharB,
         reference_images: updatedRefs,
       });
-
-      setCharModalVisible(false);
     } catch (err: any) {
       console.warn("Failed to save character details:", err);
       Alert.alert(
@@ -1633,7 +1621,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
                   : isFriendsHighlights
                     ? `Friend ${currentTurnIndex} Photo (Required)`
-                    : "Visual Character Reference (Optional)"}
+                    : "Visual Character Reference"}
               </Text>
             </View>
             {currentTurnIndex > 1 &&
@@ -1776,12 +1764,22 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             </TouchableOpacity>
           ) : isFriendsHighlights ? (
             charA ? (
-              <View style={[styles.modalSelectedPhotoCard, styles.friendsSelectedPhotoCard]}>
-                <Image source={{ uri: charA }} style={styles.modalSelectedThumb} />
+              <View
+                style={[
+                  styles.modalSelectedPhotoCard,
+                  styles.friendsSelectedPhotoCard,
+                ]}
+              >
+                <Image
+                  source={{ uri: charA }}
+                  style={styles.modalSelectedThumb}
+                />
                 <View style={styles.modalSelectedInfo}>
                   <View style={styles.modalSelectedBadgeRow}>
                     <CheckCircle size={13} color="#10B981" />
-                    <Text style={styles.modalSelectedBadgeText}>Photo Selected</Text>
+                    <Text style={styles.modalSelectedBadgeText}>
+                      Photo Selected
+                    </Text>
                   </View>
                   <Text style={styles.modalSelectedSubText}>
                     Reference photo ready for Friend {currentTurnIndex}.
@@ -1800,16 +1798,22 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 </TouchableOpacity>
               </View>
             ) : (
-              <View style={[styles.modalPhotoActionsRow, styles.friendsCameraActionsRow]}>
+              <View
+                style={[
+                  styles.modalPhotoActionsRow,
+                  styles.friendsCameraActionsRow,
+                ]}
+              >
                 {(["front", "back"] as const).map((facing) => (
                   <TouchableOpacity
                     key={facing}
                     style={[
                       styles.modalPhotoActionBtn,
                       {
-                        borderColor: facing === "front"
-                          ? "rgba(236, 72, 153, 0.4)"
-                          : "rgba(139, 92, 246, 0.4)",
+                        borderColor:
+                          facing === "front"
+                            ? "rgba(236, 72, 153, 0.4)"
+                            : "rgba(139, 92, 246, 0.4)",
                       },
                     ]}
                     onPress={() => handlePickFromCamera(facing)}
@@ -1817,13 +1821,21 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                     activeOpacity={0.8}
                     accessibilityRole="button"
                   >
-                    <View style={[
-                      styles.modalPhotoIconBox,
-                      { backgroundColor: facing === "front"
-                          ? "rgba(236, 72, 153, 0.15)"
-                          : "rgba(139, 92, 246, 0.15)" },
-                    ]}>
-                      <Camera size={18} color={facing === "front" ? "#EC4899" : "#8B5CF6"} />
+                    <View
+                      style={[
+                        styles.modalPhotoIconBox,
+                        {
+                          backgroundColor:
+                            facing === "front"
+                              ? "rgba(236, 72, 153, 0.15)"
+                              : "rgba(139, 92, 246, 0.15)",
+                        },
+                      ]}
+                    >
+                      <Camera
+                        size={18}
+                        color={facing === "front" ? "#EC4899" : "#8B5CF6"}
+                      />
                     </View>
                     <Text style={styles.modalPhotoActionTitle}>
                       {facing === "front" ? "Front Camera" : "Back Camera"}
@@ -1832,63 +1844,70 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 ))}
               </View>
             )
+          ) : /* SCENE 1: Lead Character Photo Input */
+          charA ? (
+            <View style={styles.singleLeadCharCard}>
+              <View style={styles.leadCharActiveRow}>
+                <Image
+                  source={{ uri: charA }}
+                  style={styles.leadCharActiveThumb}
+                  resizeMode="cover"
+                />
+                <View style={styles.leadCharActiveInfo}>
+                  <View style={styles.modalSelectedBadgeRow}>
+                    <CheckCircle size={15} color="#10B981" />
+                    <Text style={styles.modalSelectedBadgeText}>
+                      Photo Selected
+                    </Text>
+                  </View>
+                  <Text style={styles.modalSelectedSubText}>
+                    Reference photo ready. Tap Remove to delete this image.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.modalRemovePhotoBtn}
+                  onPress={() => handleRemovePhoto("A")}
+                  disabled={isSavingChar}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove selected photo"
+                >
+                  <Trash2 size={15} color="#EF4444" />
+                  <Text style={styles.modalRemovePhotoText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           ) : (
-            /* SCENE 1: Lead Character Photo Input */
-            <TouchableOpacity
-              style={styles.singleLeadCharCard}
-              onPress={() => handleOpenCharacterModal("A")}
-              activeOpacity={0.85}
-            >
-              {charA ? (
-                <View style={styles.leadCharActiveRow}>
-                  <Image
-                    source={{ uri: charA }}
-                    style={styles.leadCharActiveThumb}
-                    resizeMode="cover"
-                  />
-                  <View style={styles.leadCharActiveInfo}>
-                    <View style={styles.leadCharBadgeRow}>
-                      <View style={styles.leadCharPill}>
-                        <Text style={styles.leadCharPillText}>
-                          {isFriendsHighlights && currentTurnIndex > 1
-                            ? `FRIEND ${currentTurnIndex} (LEAD)`
-                            : "LEAD CHARACTER"}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.leadCharDescPreview} numberOfLines={2}>
-                      {descA
-                        ? descA
-                        : "Photo attached. Used as starting visual reference for continuous 10s scene generation."}
-                    </Text>
-                    <View style={styles.leadCharActionHintRow}>
-                      <Edit3 size={11} color="#EC4899" />
-                      <Text style={styles.leadCharActionHintText}>
-                        Tap to edit photo or appearance
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.emptyLeadCharWrap}>
-                  <View style={styles.emptyLeadCharIconCircle}>
-                    <UserPlus size={20} color="#EC4899" />
-                  </View>
-                  <View style={styles.emptyLeadCharTextCol}>
-                    <Text style={styles.emptyLeadCharTitle}>
-                      {isFriendsHighlights && currentTurnIndex > 1
-                        ? `Add Friend ${currentTurnIndex} Photo`
-                        : "Add Lead Character Photo"}
-                    </Text>
-                    <Text style={styles.emptyLeadCharSub}>
-                      {isFriendsHighlights
-                        ? `A photo is required for Friend ${currentTurnIndex}'s solo highlight`
-                        : "Upload photo for consistent AI character generation across 10s scenes"}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </TouchableOpacity>
+            <View style={styles.singleLeadCharCard}>
+              <View style={styles.leadCharPhotoActions}>
+                <TouchableOpacity
+                  style={styles.leadCharPhotoActionBtn}
+                  onPress={() => handlePickFromCamera("front")}
+                  disabled={isSavingChar || isCameraVisible}
+                  activeOpacity={0.8}
+                >
+                  <Camera size={19} color="#EC4899" />
+                  <Text style={styles.leadCharPhotoActionText}>
+                    Snap Camera
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.leadCharPhotoActionBtn}
+                  onPress={handlePickFromGallery}
+                  disabled={isSavingChar || isOpeningGallery}
+                  activeOpacity={0.8}
+                >
+                  {isOpeningGallery ? (
+                    <ActivityIndicator size="small" color="#8B5CF6" />
+                  ) : (
+                    <ImageIcon size={19} color="#8B5CF6" />
+                  )}
+                  <Text style={styles.leadCharPhotoActionText}>
+                    {isOpeningGallery ? "Opening..." : "Photo Gallery"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
         </View>
 
@@ -2130,265 +2149,11 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         aspectRatio={isFriendsHighlights ? "9:16" : "16:9"}
         onClose={() => {
           setIsCameraVisible(false);
-          if (cameraOpenedFromCharacterModalRef.current) {
-            setTimeout(() => setCharModalVisible(true), 300);
-          }
         }}
         onCapture={(uri) => {
-          if (cameraOpenedFromCharacterModalRef.current) {
-            setTempPhotoUri(uri);
-            setTempDescText("");
-          } else {
-            setCharA(uri);
-            void handleSaveCharacterDetails(uri, "A");
-          }
+          void handleSaveCharacterDetails(uri, "A");
         }}
       />
-
-      {/* Unified Character Casting Modal (Photos & Text in 1 Modal) */}
-      <Modal
-        visible={charModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={handleDismissWithoutSaving}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.sourcePickerCard}>
-            <View style={styles.pickerHeader}>
-              <View style={styles.pickerHeaderTitleRow}>
-                <UserCheck size={18} color="#EC4899" />
-                <Text style={styles.pickerTitle}>
-                  Lead Character(s) Reference
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={handleDismissWithoutSaving}
-                style={styles.closeBtn}
-              >
-                <X size={18} color={THEME.colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {/* Photo Upload Options */}
-              <Text style={styles.modalSectionLabel}>
-                1. REFERENCE PHOTO (CAMERA OR GALLERY)
-              </Text>
-
-              <View style={styles.modalPhotoActionsRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalPhotoActionBtn,
-                    { borderColor: "rgba(236, 72, 153, 0.4)" },
-                  ]}
-                  onPress={() => handlePickFromCamera("front")}
-                  activeOpacity={0.8}
-                  disabled={isSwappingChar || isSavingChar}
-                >
-                  <View
-                    style={[
-                      styles.modalPhotoIconBox,
-                      { backgroundColor: "rgba(236, 72, 153, 0.15)" },
-                    ]}
-                  >
-                    <Camera size={18} color="#EC4899" />
-                  </View>
-                  <View style={styles.modalPhotoTextCol}>
-                    <Text style={styles.modalPhotoActionTitle}>
-                      {isFriendsHighlights ? "Front Camera" : "Snap Camera"}
-                    </Text>
-                    <Text style={styles.modalPhotoActionSub}>
-                      Take live photo
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.modalPhotoActionBtn,
-                    { borderColor: "rgba(139, 92, 246, 0.4)" },
-                  ]}
-                  onPress={
-                    isFriendsHighlights
-                      ? () => handlePickFromCamera("back")
-                      : handlePickFromGallery
-                  }
-                  activeOpacity={0.8}
-                  disabled={isSwappingChar || isSavingChar || isOpeningGallery}
-                >
-                  <View
-                    style={[
-                      styles.modalPhotoIconBox,
-                      { backgroundColor: "rgba(139, 92, 246, 0.15)" },
-                    ]}
-                  >
-                    {isOpeningGallery && !isFriendsHighlights ? (
-                      <ActivityIndicator size="small" color="#8B5CF6" />
-                    ) : isFriendsHighlights ? (
-                      <Camera size={18} color="#8B5CF6" />
-                    ) : (
-                      <ImageIcon size={18} color="#8B5CF6" />
-                    )}
-                  </View>
-                  <View style={styles.modalPhotoTextCol}>
-                    <Text style={styles.modalPhotoActionTitle}>
-                      {isFriendsHighlights
-                        ? "Back Camera"
-                        : isOpeningGallery
-                          ? "Opening Gallery..."
-                          : "Photo Gallery"}
-                    </Text>
-                    <Text style={styles.modalPhotoActionSub}>
-                      {isFriendsHighlights
-                        ? "Take live photo"
-                        : "Upload from album"}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-
-              {/* Photo Preview Indicator (Shows user has snapped or uploaded) */}
-              {tempPhotoUri ? (
-                <View style={styles.modalSelectedPhotoCard}>
-                  <Image
-                    source={{ uri: tempPhotoUri }}
-                    style={styles.modalSelectedThumb}
-                  />
-                  <View style={styles.modalSelectedInfo}>
-                    <View style={styles.modalSelectedBadgeRow}>
-                      <CheckCircle size={13} color="#10B981" />
-                      <Text style={styles.modalSelectedBadgeText}>
-                        Photo Selected
-                      </Text>
-                    </View>
-                    <Text style={styles.modalSelectedSubText}>
-                      Reference photo ready. Tap Remove to delete this image.
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.modalRemovePhotoBtn}
-                    onPress={() => handleRemovePhoto()}
-                    activeOpacity={0.7}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Trash2 size={15} color="#EF4444" />
-                    <Text style={styles.modalRemovePhotoText}>Remove</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-
-              {/* Text Description */}
-              <View style={styles.modalTextHeaderRow}>
-                <Text style={styles.modalSectionLabel}>
-                  2. DESCRIBE APPEARANCE (1/2 pax)
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.fillHintBtn,
-                    Boolean(tempPhotoUri) && styles.fillHintBtnDisabled,
-                  ]}
-                  onPress={() => {
-                    if (tempPhotoUri) return;
-                    setTempDescText(
-                      "Lead Character, tall athletic build, sharp jawline, short dark styled hair, wearing a tailored charcoal black jacket, intense focused eyes.",
-                    );
-                  }}
-                  activeOpacity={tempPhotoUri ? 1 : 0.7}
-                  disabled={Boolean(tempPhotoUri)}
-                >
-                  <Sparkles
-                    size={11}
-                    color={tempPhotoUri ? THEME.colors.textDim : "#FACC15"}
-                  />
-                  <Text
-                    style={[
-                      styles.fillHintBtnText,
-                      Boolean(tempPhotoUri) && styles.fillHintBtnTextDisabled,
-                    ]}
-                  >
-                    Fill Hints
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <TextInput
-                style={[
-                  styles.charDescModalInput,
-                  Boolean(tempPhotoUri) && styles.charDescModalInputDisabled,
-                ]}
-                placeholder={
-                  tempPhotoUri
-                    ? "Appearance locked to uploaded reference photo. Remove photo to describe manually."
-                    : "e.g. Lead Character, tall athletic build, short dark hair, wearing a tailored jacket, intense focused eyes."
-                }
-                placeholderTextColor={THEME.colors.textDim}
-                value={tempDescText}
-                onChangeText={setTempDescText}
-                editable={!tempPhotoUri}
-                multiline
-                numberOfLines={4}
-                textAlignVertical="top"
-                keyboardAppearance="dark"
-              />
-
-              {/* Keyboard Microphone Voice Dictation Tip */}
-              {!tempPhotoUri && (
-                <View style={[styles.keyboardMicTipBanner]}>
-                  <View style={styles.keyboardMicTipIconBadge}>
-                    <Mic size={13} color="#38BDF8" />
-                  </View>
-                  <Text style={styles.keyboardMicTipText}>
-                    <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
-                    Use the microphone on your keyboard to speak and dictate
-                    directly into the text box.
-                  </Text>
-                </View>
-              )}
-
-              {/* In-Modal Notice when photo reference is active */}
-              {tempPhotoUri ? (
-                <View style={styles.modalNoticeBanner}>
-                  <AlertCircle size={15} color="#10B981" />
-                  <Text
-                    style={[styles.modalNoticeBannerText, { color: "#6EE7B7" }]}
-                  >
-                    Photo reference is active. Appearance description and hints
-                    are locked to your uploaded photo. Remove the photo above if
-                    you wish to describe appearance with text.
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.modalActionsRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalSaveBtn,
-                    { flex: 1, alignItems: "center" },
-                    isSavingChar && { opacity: 0.7 },
-                  ]}
-                  onPress={() => handleSaveCharacterDetails()}
-                  activeOpacity={0.8}
-                  disabled={isSavingChar}
-                >
-                  {isSavingChar ? (
-                    <ActivityIndicator size="small" color="#FFF" />
-                  ) : (
-                    <Text style={styles.modalSaveBtnText}>
-                      Save & Apply Prompt
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
 
       {/* Full-Screen Frame Preview Modal for Chained Last Frame */}
       <Modal
@@ -2638,7 +2403,30 @@ const styles = StyleSheet.create({
     borderRadius: THEME.radius.md,
     borderWidth: 1.5,
     borderColor: "rgba(236, 72, 153, 0.35)",
-    padding: 12,
+    padding: 0,
+  },
+  leadCharPhotoActions: {
+    flexDirection: "row",
+    gap: 8,
+    margin: 10,
+  },
+  leadCharPhotoActionBtn: {
+    flex: 1,
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingHorizontal: 8,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.surfaceSubtle,
+  },
+  leadCharPhotoActionText: {
+    color: "#FFF",
+    fontSize: 12,
+    fontWeight: "700",
   },
   leadCharActiveRow: {
     flexDirection: "row",
@@ -3488,6 +3276,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     borderColor: "rgba(239, 68, 68, 0.3)",
+    marginRight: 8,
   },
   modalRemovePhotoText: {
     color: "#EF4444",

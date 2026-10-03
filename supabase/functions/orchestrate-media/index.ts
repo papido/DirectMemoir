@@ -319,6 +319,7 @@ async function generateMedia(req: Request): Promise<Response> {
         console.warn("[orchestrate-media] DB room fetch exception:", e);
       }
     }
+    const storedProjectType = room?.project_type;
 
     // Merge with client-provided room data (client payload contains active movie settings)
     if (bodyRoom) {
@@ -429,6 +430,16 @@ async function generateMedia(req: Request): Promise<Response> {
         return Response.json({ error: "Could not prepare the video. Any reserved credit was refunded." }, { status: 502, headers: corsHeaders });
       }
       return Response.json({ success: true, exportUrl }, { headers: corsHeaders });
+    }
+
+    if (storedProjectType === "friends_highlights" ||
+        room.project_type === "friends_highlights") {
+      return Response.json(
+        {
+          error: "Video generation is available only for Micro-Scene movies. Existing Friends Highlights clips can still be watched and exported.",
+        },
+        { status: 410, headers: corsHeaders },
+      );
     }
 
     // 2. Fetch Turns (strictly prioritize client payload turns for the active movie being directed)

@@ -192,7 +192,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
               </View>
               <Text style={styles.mainTitle}>Get Film Credits</Text>
               <Text style={styles.mainSub}>
-                1 Credit = 10s Scene Generation, Retake, or Friends Highlight.
+                1 Credit = 10s Scene Generation or Retake.
                 Master stitch is free with watermark or 1 credit for clean HD
                 export.
               </Text>

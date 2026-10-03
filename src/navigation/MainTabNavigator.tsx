@@ -6,19 +6,19 @@ import { Home, Users, User } from 'lucide-react-native';
 import { HomeScreen } from '../screens/HomeScreen';
 import { CrewScreen } from '../screens/CrewScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
-import { StoryRoom, ProjectType } from '../types';
+import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
 
 export type MainTabParamList = {
   HomeTab: undefined;
-  CrewTab: { initialMode?: ProjectType; openCreate?: boolean; selectedRoomId?: string } | undefined;
+  CrewTab: { openCreate?: boolean; createRequestId?: number; selectedRoomId?: string } | undefined;
   ProfileTab: undefined;
 };
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 interface MainTabNavigatorProps {
-  onOpenCreate: (mode?: ProjectType) => void;
+  onOpenCreate: () => void;
   onOpenRoom: (room: StoryRoom, directToStory?: boolean, originTab?: 'HomeTab' | 'CrewTab') => void;
   onOpenPremiere: (room: StoryRoom) => void;
   onOpenProfileModal?: () => void;
@@ -69,8 +69,8 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
         {({ navigation }) => (
           <HomeScreen
             onOpenCreate={onOpenCreate}
-            onOpenCrew={(mode) => {
-              navigation.navigate('CrewTab', { initialMode: mode });
+            onOpenCrew={(openCreate) => {
+              navigation.navigate('CrewTab', { openCreate, createRequestId: Date.now() });
             }}
             onOpenCrewRoom={(roomId) => {
               navigation.navigate('CrewTab', { selectedRoomId: roomId });
@@ -97,7 +97,7 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
           <CrewScreen
             route={route}
             onOpenRoom={onOpenRoom}
-            onOpenCreate={() => onOpenCreate('micro_scene')}
+            onOpenCreate={onOpenCreate}
             onOpenProfileModal={onOpenProfileModal}
           />
         )}

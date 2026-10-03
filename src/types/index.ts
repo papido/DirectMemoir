@@ -2,6 +2,7 @@
 
 export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'completed';
 
+// Keep the legacy value so saved Friends Highlights movies remain readable.
 export type ProjectType = 'friends_highlights' | 'micro_scene';
 
 export type DurationMode = '30s';

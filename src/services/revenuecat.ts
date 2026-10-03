@@ -57,7 +57,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
     id: "pack_pocket",
     identifier: preferredCreditProductId(4),
     title: "Pocket Pack (4 Credits)",
-    subtitle: "1 Full Clean Film OR 4 Friends Highlights",
+    subtitle: "1 Full Clean Film",
     credits: 4,
     priceString: "$1.99",
     popular: false,

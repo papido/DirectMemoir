@@ -58,7 +58,6 @@ import { ScenePreviewModal } from "../components/ScenePreviewModal";
 import {
   StoryRoom,
   StoryTurn,
-  ProjectType,
   DurationMode,
   ShortMovieItem,
   RoomMember,
@@ -223,8 +222,8 @@ const emptyShortMovieExpiresAt = (movie: ShortMovieItem): number | null => {
 interface CrewScreenProps {
   route?: {
     params?: {
-      initialMode?: ProjectType;
       openCreate?: boolean;
+      createRequestId?: number;
       selectedRoomId?: string;
     };
   };
@@ -337,7 +336,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // New room modal inputs
   const [newRoomTitle, setNewRoomTitle] = useState("");
-  const [newRoomMode, setNewRoomMode] = useState<ProjectType>("micro_scene");
   const [isSubmittingNewRoom, setIsSubmittingNewRoom] = useState(false);
 
   // Scene preview modal state
@@ -1832,47 +1830,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     );
   };
 
-  // Direct First Scene Mode Choice (Friends Highlights vs Micro-Scene)
-  const [directMode, setDirectMode] = useState<ProjectType>(
-    route?.params?.initialMode ||
-      selectedRoom?.project_type ||
-      "friends_highlights",
-  );
-
-  // Track initialMode received from navigation
-  const lastParamModeRef = useRef<ProjectType | null>(null);
+  // Open the room form for each new request from Home.
+  const lastCreateRequestRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (
-      route?.params?.initialMode &&
-      route.params.initialMode !== lastParamModeRef.current
+      route?.params?.openCreate &&
+      route.params.createRequestId &&
+      route.params.createRequestId !== lastCreateRequestRef.current
     ) {
-      lastParamModeRef.current = route.params.initialMode;
-      const mode = route.params.initialMode;
-      setDirectMode(mode);
-      setNewRoomMode(mode);
-      if (userRooms.length === 0 || route.params.openCreate) {
-        setIsCreateModalOpen(true);
-      }
+      lastCreateRequestRef.current = route.params.createRequestId;
+      setIsCreateModalOpen(true);
     }
-  }, [route?.params?.initialMode, route?.params?.openCreate, userRooms.length]);
-
-  // Sync mode with selected room when selectedRoom changes
-  const prevRoomIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (selectedRoom) {
-      if (selectedRoom.id !== prevRoomIdRef.current) {
-        prevRoomIdRef.current = selectedRoom.id;
-        if (!route?.params?.initialMode) {
-          setDirectMode(selectedRoom.project_type || "micro_scene");
-        }
-      }
-    }
-  }, [
-    selectedRoom?.id,
-    selectedRoom?.project_type,
-    route?.params?.initialMode,
-  ]);
+  }, [route?.params?.createRequestId, route?.params?.openCreate]);
 
   // Every final stitch is a free watermarked preview. Clean exports are chosen at Save.
   const handleTriggerManualStitch = async () => {
@@ -2215,11 +2185,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
 
     const trimmedTitle = sceneTitleInput.trim();
-    const sceneTitle =
-      trimmedTitle ||
-      (directMode === "friends_highlights"
-        ? `Friends Highlights ${shortMovies.length + 1}`
-        : `Micro-Scene ${shortMovies.length + 1}`);
+    const sceneTitle = trimmedTitle || `Micro-Scene ${shortMovies.length + 1}`;
 
     let updatedMovies: ShortMovieItem[];
     let activeMovieId: string;
@@ -2229,8 +2195,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     const newMovie: ShortMovieItem = {
       id: activeMovieId,
       title: sceneTitle,
-      project_type: directMode,
-      scene_count: directMode === "friends_highlights" ? effectiveTotalCrew : 3,
+      project_type: "micro_scene",
+      scene_count: 3,
       duration_mode: "30s",
       genre: selectedRoom.genre || "Cinematic",
       created_at: new Date().toISOString(),
@@ -2267,7 +2233,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       movie_id: activeMovieId,
       target_scene_index: 1, // Explicitly target Scene 1 for a new movie!
       current_scene_title: sceneTitle,
-      project_type: directMode,
+      project_type: "micro_scene",
       scene_count: newMovie.scene_count,
       duration_mode: "30s",
       genre: selectedRoom.genre || "Cinematic",
@@ -2288,7 +2254,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     try {
       const isOnlyMovie = shortMovies.length === 0;
       await updateRoom(selectedRoom.id, {
-        project_type: directMode,
+        project_type: "micro_scene",
         duration_mode: "30s",
         genre: updatedRoom.genre,
         status: "in_progress",
@@ -2341,7 +2307,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         [],
         undefined,
         undefined,
-        newRoomMode,
       );
 
       if (created) {
@@ -2994,6 +2959,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       const handleDirectThisScene = async (
                         isExplicitRetake?: boolean,
                       ) => {
+                        const isFriendsMode =
+                          (currentMovie.project_type ||
+                            selectedRoom.project_type) === "friends_highlights";
+                        if (isFriendsMode) {
+                          Alert.alert(
+                            "Friends Highlights Is Paused",
+                            "Video generation is currently available for Micro-Scene movies only. Existing clips remain available to watch and export.",
+                          );
+                          return;
+                        }
+
                         if (
                           sceneNum === 1 &&
                           (shortMovies.length === 0 || !currentMovie.title)
@@ -3002,9 +2978,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           return;
                         }
 
-                        const isFriendsMode =
-                          (currentMovie.project_type ||
-                            selectedRoom.project_type) === "friends_highlights";
                         const existingTurnForScene =
                           activeTurns.find((t) => t.turn_index === sceneNum) ||
                           (Array.isArray(currentMovie.turns)
@@ -4147,17 +4120,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 <View
                   style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
                 >
-                  <Sparkles
-                    size={18}
-                    color={
-                      directMode === "friends_highlights"
-                        ? "#F59E0B"
-                        : "#06B6D4"
-                    }
-                  />
-                  <Text style={styles.modalTitle}>
-                    Choose Production Format
-                  </Text>
+                  <Sparkles size={18} color="#06B6D4" />
+                  <Text style={styles.modalTitle}>Direct a Micro-Scene</Text>
                 </View>
                 <TouchableOpacity
                   onPress={handleCloseSceneTitleModal}
@@ -4170,138 +4134,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               </View>
 
               <Text style={styles.modalSub}>
-                Select your production format and enter your scene title to
-                begin directing:
+                Enter your scene title to begin directing:
               </Text>
-
-              {/* Mode Choices: Friends Highlights (Top) vs Micro-Scene (Bottom) */}
-              <View style={styles.modalFormatTabsCol}>
-                {/* Friends Highlights Button ABOVE Micro-Scene */}
-                <TouchableOpacity
-                  style={[
-                    styles.modalFormatTab,
-                    directMode === "friends_highlights" &&
-                      styles.modalFormatTabActiveAmber,
-                  ]}
-                  onPress={() => setDirectMode("friends_highlights")}
-                  activeOpacity={0.8}
-                >
-                  <View
-                    style={[
-                      styles.modalFormatIconBox,
-                      directMode === "friends_highlights" &&
-                        styles.modalFormatIconBoxActiveAmber,
-                    ]}
-                  >
-                    <Sparkles
-                      size={16}
-                      color={
-                        directMode === "friends_highlights"
-                          ? "#F59E0B"
-                          : THEME.colors.textDim
-                      }
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.modalFormatTitle,
-                          directMode === "friends_highlights" &&
-                            styles.modalFormatTitleActiveAmber,
-                        ]}
-                      >
-                        Friends Highlights
-                      </Text>
-                      <View style={styles.durationChipAmber}>
-                        <Text style={styles.durationChipTextAmber}>
-                          Featured
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.modalFormatSubText}>
-                      {effectiveTotalCrew} crew member
-                      {effectiveTotalCrew === 1 ? "" : "s"} •{" "}
-                      {effectiveTotalCrew} scene
-                      {effectiveTotalCrew === 1 ? "" : "s"}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                {/* Micro-Scene Button (Renamed from Normal Scene) */}
-                <TouchableOpacity
-                  style={[
-                    styles.modalFormatTab,
-                    directMode === "micro_scene" &&
-                      styles.modalFormatTabActiveCyan,
-                  ]}
-                  onPress={() => setDirectMode("micro_scene")}
-                  activeOpacity={0.8}
-                >
-                  <View
-                    style={[
-                      styles.modalFormatIconBox,
-                      directMode === "micro_scene" &&
-                        styles.modalFormatIconBoxActiveCyan,
-                    ]}
-                  >
-                    <Film
-                      size={16}
-                      color={
-                        directMode === "micro_scene"
-                          ? "#22D3EE"
-                          : THEME.colors.textDim
-                      }
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.modalFormatTitle,
-                          directMode === "micro_scene" &&
-                            styles.modalFormatTitleActiveCyan,
-                        ]}
-                      >
-                        Micro-Scene
-                      </Text>
-                      <View style={styles.durationChipCyan}>
-                        <Text style={styles.durationChipTextCyan}>23s</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.modalFormatSubText}>
-                      3 continuous scenes • Live voice dialogue
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
 
               {/* Scene Title Input - Placed right ABOVE Direct First Scene button */}
               <Text style={styles.inputLabel}>Scene Title</Text>
               <TextInput
-                style={[
-                  styles.textInput,
-                  directMode === "friends_highlights"
-                    ? styles.textInputFocusAmber
-                    : styles.textInputFocusCyan,
-                ]}
-                placeholder={
-                  directMode === "friends_highlights"
-                    ? "e.g. Squad Weekend Highlights"
-                    : "e.g. The Alleyway Encounter"
-                }
+                style={[styles.textInput, styles.textInputFocusCyan]}
+                placeholder="e.g. The Alleyway Encounter"
                 placeholderTextColor={THEME.colors.textDim}
                 value={sceneTitleInput}
                 onChangeText={setSceneTitleInput}
@@ -4318,9 +4158,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               <TouchableOpacity
                 style={[
                   styles.modalDirectFirstSceneBtn,
-                  directMode === "friends_highlights"
-                    ? styles.modalDirectFirstSceneBtnAmber
-                    : styles.modalDirectFirstSceneBtnCyan,
+                  styles.modalDirectFirstSceneBtnCyan,
                 ]}
                 onPress={handleConfirmDirectFirstScene}
                 disabled={isDirectingScene}
@@ -4332,9 +4170,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   <>
                     <Sparkles size={16} color="#FFF" />
                     <Text style={styles.modalDirectFirstSceneBtnText}>
-                      {directMode === "friends_highlights"
-                        ? "Direct First Scene (Friends Highlights)"
-                        : "Direct First Scene (23s Micro-Scene)"}
+                      Direct First Scene (23s Micro-Scene)
                     </Text>
                     <ArrowRight size={16} color="#FFF" />
                   </>
@@ -5149,17 +4985,6 @@ const styles = StyleSheet.create({
   },
   directChoiceTitleActivePink: {
     color: "#F472B6",
-  },
-  durationChipCyan: {
-    backgroundColor: "rgba(6, 182, 212, 0.2)",
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  durationChipTextCyan: {
-    color: "#22D3EE",
-    fontSize: 9,
-    fontWeight: "800",
   },
   durationChipPink: {
     backgroundColor: "rgba(236, 72, 153, 0.2)",
@@ -6248,69 +6073,6 @@ const styles = StyleSheet.create({
   },
 
   /* Modal Format Tabs */
-  modalFormatTabsCol: {
-    gap: 8,
-    marginBottom: 12,
-  },
-  modalFormatTab: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.03)",
-    borderRadius: THEME.radius.md,
-    padding: 10,
-    borderWidth: 1.5,
-    borderColor: THEME.colors.border,
-    gap: 10,
-  },
-  modalFormatTabActiveCyan: {
-    borderColor: "#06B6D4",
-    backgroundColor: "rgba(6, 182, 212, 0.12)",
-  },
-  modalFormatTabActiveAmber: {
-    borderColor: "#F59E0B",
-    backgroundColor: "rgba(245, 158, 11, 0.12)",
-  },
-  modalFormatIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalFormatIconBoxActiveCyan: {
-    backgroundColor: "rgba(6, 182, 212, 0.2)",
-  },
-  modalFormatIconBoxActiveAmber: {
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
-  },
-  modalFormatTitle: {
-    color: THEME.colors.textMuted,
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  modalFormatTitleActiveCyan: {
-    color: "#22D3EE",
-  },
-  modalFormatTitleActiveAmber: {
-    color: "#FBBF24",
-  },
-  modalFormatSubText: {
-    color: THEME.colors.textDim,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  durationChipAmber: {
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  durationChipTextAmber: {
-    color: "#F59E0B",
-    fontSize: 10,
-    fontWeight: "700",
-  },
   modalDirectFirstSceneBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -6323,9 +6085,6 @@ const styles = StyleSheet.create({
   modalDirectFirstSceneBtnCyan: {
     backgroundColor: "#0891B2",
   },
-  modalDirectFirstSceneBtnAmber: {
-    backgroundColor: "#D97706",
-  },
   modalDirectFirstSceneBtnText: {
     color: "#FFF",
     fontSize: 14,
@@ -6333,9 +6092,6 @@ const styles = StyleSheet.create({
   },
   textInputFocusCyan: {
     borderColor: "rgba(6, 182, 212, 0.5)",
-  },
-  textInputFocusAmber: {
-    borderColor: "rgba(245, 158, 11, 0.5)",
   },
   emptyShortMoviesContainer: {
     paddingVertical: 12,

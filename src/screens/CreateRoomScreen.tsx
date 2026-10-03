@@ -1,7 +1,6 @@
 // CreateRoomScreen: Film Title, Musical Genre, BPM, Key Setup & 1-2 Reference Images (Camera & Gallery)
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Modal,
   View,
   Text,
   TextInput,
@@ -16,7 +15,6 @@ import {
 import {
   Sparkles,
   Film,
-  ImagePlus,
   Trash2,
   Camera,
   ImageIcon,
@@ -24,56 +22,56 @@ import {
   Edit3,
   Clock,
   ArrowLeft,
-  X,
 } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import { useRoomStore } from "../stores/roomStore";
-import { StoryRoom, ProjectType } from "../types";
+import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
 
 interface CreateRoomScreenProps {
-  initialProjectType?: ProjectType;
   onBack: () => void;
   onRoomCreated: (room: StoryRoom) => void;
 }
 
 export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
-  initialProjectType = "micro_scene",
   onBack,
   onRoomCreated,
 }) => {
-  const [projectType, setProjectType] =
-    useState<ProjectType>(initialProjectType);
   const [title, setTitle] = useState("");
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [characterADesc, setCharacterADesc] = useState("");
   const [characterBDesc, setCharacterBDesc] = useState("");
   const [characterMode, setCharacterMode] = useState<"text" | "photos">("text");
-  const [pickerModalVisible, setPickerModalVisible] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
+  const mediaLibraryPermissionRef =
+    useRef<ImagePicker.MediaLibraryPermissionResponse | null>(null);
 
   const { createRoom, isLoading } = useRoomStore();
 
-  React.useEffect(() => {
-    if (initialProjectType) {
-      setProjectType(initialProjectType);
-    }
-  }, [initialProjectType]);
+  useEffect(() => {
+    ImagePicker.getMediaLibraryPermissionsAsync()
+      .then((permission) => {
+        mediaLibraryPermissionRef.current = permission;
+      })
+      .catch(() => {
+        // Permission can still be checked when the user selects Gallery.
+      });
+  }, []);
 
-  const handleOpenSourcePicker = () => {
+  const canAddReferenceImage = () => {
     if (referenceImages.length >= 2) {
       Alert.alert(
         "Maximum Reached",
         "You can upload up to 2 reference images per film.",
       );
-      return;
+      return false;
     }
-    setPickerModalVisible(true);
+    return true;
   };
 
   const handlePickFromCamera = async () => {
-    setPickerModalVisible(false);
+    if (!canAddReferenceImage()) return;
     try {
       const permissionResult =
         await ImagePicker.requestCameraPermissionsAsync();
@@ -85,7 +83,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         return;
       }
 
-      // Let the source-picker modal finish dismissing before opening the camera.
+      // Give the screen a moment to settle before opening the camera.
       setTimeout(() => setIsCameraVisible(true), 300);
     } catch (err: any) {
       console.warn("Camera error:", err);
@@ -94,14 +92,18 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   };
 
   const handlePickFromGallery = async () => {
-    setPickerModalVisible(false);
+    if (!canAddReferenceImage()) return;
     try {
+      // Let the screen settle before presenting the native photo picker.
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
       let permissionResult =
-        await ImagePicker.getMediaLibraryPermissionsAsync();
+        mediaLibraryPermissionRef.current ||
+        (await ImagePicker.getMediaLibraryPermissionsAsync());
       if (!permissionResult.granted) {
         permissionResult =
           await ImagePicker.requestMediaLibraryPermissionsAsync();
       }
+      mediaLibraryPermissionRef.current = permissionResult;
       if (!permissionResult.granted) {
         Alert.alert(
           "Permission Required",
@@ -112,8 +114,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [16, 9],
+        allowsEditing: false,
         quality: 0.65,
       });
 
@@ -159,7 +160,6 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
       referenceImages,
       characterADesc.trim(),
       characterBDesc.trim(),
-      projectType,
     );
     if (room) {
       setTitle("");
@@ -184,17 +184,9 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             <ArrowLeft size={22} color="#FFF" />
           </TouchableOpacity>
           <View style={styles.iconWrap}>
-            {projectType === "friends_highlights" ? (
-              <Sparkles size={16} color="#F59E0B" />
-            ) : (
-              <Film size={16} color="#8B5CF6" />
-            )}
+            <Film size={16} color="#8B5CF6" />
           </View>
-          <Text style={styles.headerTitle}>
-            {projectType === "friends_highlights"
-              ? "New Friends Highlights"
-              : "New Micro-Scene (23s)"}
-          </Text>
+          <Text style={styles.headerTitle}>New Micro-Scene (23s)</Text>
         </View>
       </View>
 
@@ -209,37 +201,18 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         <View style={styles.projectTypeCard}>
           <View style={styles.projectTypeBadgeHeader}>
             <View
-              style={[
-                styles.projectTypeBadge,
-                projectType === "friends_highlights"
-                  ? styles.badgeFriendsHighlights
-                  : styles.badgeMicroScene,
-              ]}
+              style={[styles.projectTypeBadge, styles.badgeMicroScene]}
             >
-              {projectType === "friends_highlights" ? (
-                <Sparkles size={14} color="#FFF" />
-              ) : (
-                <Film size={14} color="#FFF" />
-              )}
-              <Text style={styles.projectTypeBadgeText}>
-                {projectType === "friends_highlights"
-                  ? "Friends Highlights Mode"
-                  : "Micro-Scene Mode"}
-              </Text>
+              <Film size={14} color="#FFF" />
+              <Text style={styles.projectTypeBadgeText}>Micro-Scene Mode</Text>
             </View>
           </View>
 
           <View style={styles.projectTypeInfoRow}>
-            <Clock
-              size={13}
-              color={
-                projectType === "friends_highlights" ? "#F59E0B" : "#8B5CF6"
-              }
-            />
+            <Clock size={13} color="#8B5CF6" />
             <Text style={styles.projectTypeInfoText}>
-              {projectType === "friends_highlights"
-                ? "One scene per crew member, stitched into one final cut (collaborative voice lip-sync)"
-                : "Duration: Strictly under 30 seconds (3 continuous scenes stitched together)"}
+              Duration: Strictly under 30 seconds (3 continuous scenes stitched
+              together)
             </Text>
           </View>
         </View>
@@ -258,7 +231,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         <View style={styles.sectionTitleRow}>
           <UserCheck
             size={16}
-            color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
+            color="#8B5CF6"
           />
           <Text style={styles.sectionTitle}>Character Casting (A & B)</Text>
         </View>
@@ -272,10 +245,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.castingModeBtn,
-              characterMode === "text" &&
-                (projectType === "micro_scene"
-                  ? styles.castingModeBtnActivePurple
-                  : styles.castingModeBtnActive),
+              characterMode === "text" && styles.castingModeBtnActivePurple,
             ]}
             onPress={() => setCharacterMode("text")}
             activeOpacity={0.8}
@@ -293,10 +263,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.castingModeBtn,
-              characterMode === "photos" &&
-                (projectType === "micro_scene"
-                  ? styles.castingModeBtnActivePurple
-                  : styles.castingModeBtnActive),
+              characterMode === "photos" && styles.castingModeBtnActivePurple,
             ]}
             onPress={() => setCharacterMode("photos")}
             activeOpacity={0.8}
@@ -331,7 +298,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <Text
                   style={[
                     styles.presetTagText,
-                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                    styles.presetTagTextPurple,
                   ]}
                 >
                   🍩 Last Doughnut
@@ -352,7 +319,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <Text
                   style={[
                     styles.presetTagText,
-                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                    styles.presetTagTextPurple,
                   ]}
                 >
                   Cyber Duo
@@ -373,7 +340,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <Text
                   style={[
                     styles.presetTagText,
-                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                    styles.presetTagTextPurple,
                   ]}
                 >
                   80s Rockers
@@ -394,7 +361,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <Text
                   style={[
                     styles.presetTagText,
-                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                    styles.presetTagTextPurple,
                   ]}
                 >
                   Film Noir
@@ -415,7 +382,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
                 <Text
                   style={[
                     styles.presetTagText,
-                    projectType === "micro_scene" && styles.presetTagTextPurple,
+                    styles.presetTagTextPurple,
                   ]}
                 >
                   Anime Pair
@@ -452,19 +419,17 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
             <View
               style={[
                 styles.promptInjectNotice,
-                projectType === "micro_scene" &&
-                  styles.promptInjectNoticePurple,
+                styles.promptInjectNoticePurple,
               ]}
             >
               <Sparkles
                 size={13}
-                color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
+                color="#8B5CF6"
               />
               <Text
                 style={[
                   styles.promptInjectNoticeText,
-                  projectType === "micro_scene" &&
-                    styles.promptInjectNoticeTextPurple,
+                  styles.promptInjectNoticeTextPurple,
                 ]}
               >
                 These descriptions will be injected directly into the 10-second
@@ -497,21 +462,26 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               ))}
 
               {referenceImages.length < 2 && (
-                <TouchableOpacity
-                  style={styles.addImageBtn}
-                  onPress={handleOpenSourcePicker}
-                  activeOpacity={0.8}
-                >
-                  <ImagePlus size={24} color={THEME.colors.primaryLight} />
-                  <Text style={styles.addImageText}>
-                    {referenceImages.length === 0
-                      ? "Upload Character A"
-                      : "Upload Character B"}
-                  </Text>
-                  <Text style={styles.addImageSub}>
-                    Camera or Gallery (16:9)
-                  </Text>
-                </TouchableOpacity>
+                <>
+                  <TouchableOpacity
+                    style={styles.addImageActionBtn}
+                    onPress={handlePickFromCamera}
+                    activeOpacity={0.8}
+                  >
+                    <Camera size={20} color={THEME.colors.primaryLight} />
+                    <Text style={styles.addImageActionText}>Snap Camera</Text>
+                    <Text style={styles.addImageActionSub}>Take a photo</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.addImageActionBtn}
+                    onPress={handlePickFromGallery}
+                    activeOpacity={0.8}
+                  >
+                    <ImageIcon size={20} color={THEME.colors.primaryLight} />
+                    <Text style={styles.addImageActionText}>Photo Gallery</Text>
+                    <Text style={styles.addImageActionSub}>Choose a photo</Text>
+                  </TouchableOpacity>
+                </>
               )}
             </View>
           </View>
@@ -521,7 +491,6 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         <TouchableOpacity
           style={[
             styles.submitBtn,
-            projectType === "friends_highlights" && styles.submitBtnAmber,
             !title.trim() && styles.disabledSubmitBtn,
           ]}
           onPress={handleCreate}
@@ -531,101 +500,11 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           {isLoading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={styles.submitBtnText}>
-              {projectType === "friends_highlights"
-                ? "Create Friends Highlights"
-                : "Create Micro-Scene (23s)"}
-            </Text>
+            <Text style={styles.submitBtnText}>Create Micro-Scene (23s)</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
 
-      {/* Image Source Selection Modal (Camera vs Gallery) */}
-      <Modal
-        visible={pickerModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPickerModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.sourcePickerCard}>
-            <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>Add Reference Image</Text>
-              <TouchableOpacity onPress={() => setPickerModalVisible(false)}>
-                <X size={18} color={THEME.colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.pickerSub}>
-              Choose how you want to add your character or concept art:
-            </Text>
-
-            {/* Camera Option */}
-            <TouchableOpacity
-              style={styles.sourceOptionBtn}
-              onPress={handlePickFromCamera}
-              activeOpacity={0.8}
-            >
-              <View
-                style={[
-                  styles.sourceIconBox,
-                  {
-                    backgroundColor:
-                      projectType === "micro_scene"
-                        ? "rgba(139, 92, 246, 0.15)"
-                        : "rgba(245, 158, 11, 0.15)",
-                  },
-                ]}
-              >
-                <Camera
-                  size={22}
-                  color={projectType === "micro_scene" ? "#8B5CF6" : "#F59E0B"}
-                />
-              </View>
-              <View style={styles.sourceTextWrap}>
-                <Text style={styles.sourceOptionTitle}>
-                  Snap Photo with Camera
-                </Text>
-                <Text style={styles.sourceOptionSub}>
-                  Capture character sketch or scenery live
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Gallery Option */}
-            <TouchableOpacity
-              style={styles.sourceOptionBtn}
-              onPress={handlePickFromGallery}
-              activeOpacity={0.8}
-            >
-              <View
-                style={[
-                  styles.sourceIconBox,
-                  { backgroundColor: "rgba(139, 92, 246, 0.15)" },
-                ]}
-              >
-                <ImageIcon size={22} color="#8B5CF6" />
-              </View>
-              <View style={styles.sourceTextWrap}>
-                <Text style={styles.sourceOptionTitle}>
-                  Choose from Photo Gallery
-                </Text>
-                <Text style={styles.sourceOptionSub}>
-                  Pick concept art or mood board from photos
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Cancel Button */}
-            <TouchableOpacity
-              style={styles.cancelPickerBtn}
-              onPress={() => setPickerModalVisible(false)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.cancelPickerText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
       <AspectRatioCameraModal
         visible={isCameraVisible}
         onClose={() => setIsCameraVisible(false)}
@@ -706,9 +585,6 @@ const styles = StyleSheet.create({
   badgeMicroScene: {
     backgroundColor: THEME.colors.primary,
   },
-  badgeFriendsHighlights: {
-    backgroundColor: "#D97706",
-  },
   projectTypeBadgeText: {
     color: "#FFF",
     fontSize: 12,
@@ -776,10 +652,6 @@ const styles = StyleSheet.create({
     marginRight: 6,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-  },
-  castingModeBtnActive: {
-    borderColor: "#EC4899",
-    backgroundColor: "rgba(236, 72, 153, 0.2)",
   },
   castingModeBtnActivePurple: {
     borderColor: "#8B5CF6",
@@ -912,25 +784,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  addImageBtn: {
+  addImageActionBtn: {
     width: "48%",
     height: 110,
     borderRadius: THEME.radius.md,
-    borderWidth: 1.5,
-    borderStyle: "dashed",
-    borderColor: "rgba(139, 92, 246, 0.5)",
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
     backgroundColor: THEME.colors.surfaceSubtle,
     alignItems: "center",
     justifyContent: "center",
     padding: 8,
+    marginRight: "4%",
+    marginBottom: 8,
   },
-  addImageText: {
+  addImageActionText: {
     color: "#FFF",
     fontSize: 12,
     fontWeight: "700",
     marginTop: 6,
   },
-  addImageSub: {
+  addImageActionSub: {
     color: THEME.colors.textDim,
     fontSize: 10,
     textAlign: "center",
@@ -978,10 +851,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
   },
-  submitBtnAmber: {
-    backgroundColor: "#D97706",
-    shadowColor: "#F59E0B",
-  },
   disabledSubmitBtn: {
     opacity: 0.5,
   },
@@ -989,79 +858,6 @@ const styles = StyleSheet.create({
     color: "#FFF",
     fontSize: 16,
     fontWeight: "700",
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(5, 7, 10, 0.85)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  sourcePickerCard: {
-    width: "100%",
-    maxWidth: 360,
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.xl,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  pickerHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 6,
-  },
-  pickerTitle: {
-    color: "#FFF",
-    fontSize: 17,
-    fontWeight: "700",
-  },
-  pickerSub: {
-    color: THEME.colors.textMuted,
-    fontSize: 12,
-    marginBottom: 16,
-  },
-  sourceOptionBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: THEME.colors.surfaceSubtle,
-    borderRadius: THEME.radius.lg,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  sourceIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 12,
-  },
-  sourceTextWrap: {
-    flex: 1,
-  },
-  sourceOptionTitle: {
-    color: "#FFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  sourceOptionSub: {
-    color: THEME.colors.textDim,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  cancelPickerBtn: {
-    alignItems: "center",
-    paddingVertical: 12,
-    marginTop: 4,
-  },
-  cancelPickerText: {
-    color: THEME.colors.textMuted,
-    fontSize: 13,
-    fontWeight: "600",
   },
   customMusicCard: {
     flexDirection: "row",

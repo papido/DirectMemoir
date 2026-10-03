@@ -31,12 +31,12 @@ import { useRoomStore } from "../stores/roomStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CreditBadge } from "../components/CreditBadge";
 import { inviteViaWhatsApp, inviteViaIMessage } from "../services/sharing";
-import { StoryRoom, ProjectType } from "../types";
+import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
 
 interface HomeScreenProps {
-  onOpenCreate: (initialMode?: ProjectType) => void;
-  onOpenCrew?: (initialMode?: ProjectType) => void;
+  onOpenCreate: () => void;
+  onOpenCrew?: (openCreate?: boolean) => void;
   onOpenCrewRoom?: (roomId: string) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
@@ -54,8 +54,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const { userRooms, joinRoomById } = useRoomStore();
-  const [selectedMode, setSelectedMode] =
-    useState<ProjectType>("friends_highlights");
   const [joinCode, setJoinCode] = useState("");
   const [isJoining, setIsJoining] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -250,32 +248,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Text style={styles.heroBadgeText}>AI CINEMA STUDIO</Text>
             </View>
 
-            {/* Mode Selection: Friends Highlights ABOVE Micro-Scene */}
             <View style={styles.modeToggleCol}>
-              <TouchableOpacity
-                style={[
-                  styles.modeToggleTab,
-                  selectedMode === "friends_highlights" &&
-                    styles.modeToggleTabActiveAmber,
-                ]}
-                onPress={() => setSelectedMode("friends_highlights")}
-                activeOpacity={0.8}
-              >
-                <View
-                  style={[
-                    styles.modeIconWrap,
-                    selectedMode === "friends_highlights" &&
-                      styles.modeIconWrapActiveAmber,
-                  ]}
-                >
-                  <Sparkles
-                    size={16}
-                    color={
-                      selectedMode === "friends_highlights"
-                        ? "#F59E0B"
-                        : THEME.colors.textMuted
-                    }
-                  />
+              <View style={[styles.modeToggleTab, styles.modeToggleTabActive]}>
+                <View style={[styles.modeIconWrap, styles.modeIconWrapActive]}>
+                  <Film size={16} color="#FFF" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <View
@@ -288,58 +264,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <Text
                       style={[
                         styles.modeToggleTabText,
-                        selectedMode === "friends_highlights" &&
-                          styles.modeToggleTabTextActiveAmber,
-                      ]}
-                    >
-                      Friends Highlights
-                    </Text>
-                    <View style={styles.featuredBadge}>
-                      <Text style={styles.featuredBadgeText}>Featured</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.modeToggleSubText}>
-                    Individual sharing scene • Collaborative friend moments
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.modeToggleTab,
-                  selectedMode === "micro_scene" && styles.modeToggleTabActive,
-                ]}
-                onPress={() => setSelectedMode("micro_scene")}
-                activeOpacity={0.8}
-              >
-                <View
-                  style={[
-                    styles.modeIconWrap,
-                    selectedMode === "micro_scene" && styles.modeIconWrapActive,
-                  ]}
-                >
-                  <Film
-                    size={16}
-                    color={
-                      selectedMode === "micro_scene"
-                        ? "#FFF"
-                        : THEME.colors.textMuted
-                    }
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.modeToggleTabText,
-                        selectedMode === "micro_scene" &&
-                          styles.modeToggleTabTextActive,
+                        styles.modeToggleTabTextActive,
                       ]}
                     >
                       Micro-Scene
@@ -353,40 +278,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     lip-sync
                   </Text>
                 </View>
-              </TouchableOpacity>
+              </View>
             </View>
 
             <Text style={styles.heroTitle}>
-              {selectedMode === "friends_highlights"
-                ? "Direct Friends Highlights With Your Crew"
-                : "Direct a 30-Second Micro-Scene With Friends"}
+              Direct a 23-Second Micro-Scene With Friends
             </Text>
             <Text style={styles.heroDesc}>
-              {selectedMode === "friends_highlights"
-                ? "Direct one Friends Highlights scene per crew member."
-                : "Direct continuous scenes with your friends! 3 scenes beautifully stitch together."}
+              Direct continuous scenes with your friends! 3 scenes beautifully
+              stitch together.
             </Text>
 
             <TouchableOpacity
-              style={[
-                styles.createBtn,
-                selectedMode === "friends_highlights" && styles.createBtnAmber,
-              ]}
+              style={styles.createBtn}
               onPress={() => {
                 if (onOpenCrew) {
-                  onOpenCrew(selectedMode);
+                  onOpenCrew(userRooms.length === 0);
                 } else {
-                  onOpenCreate(selectedMode);
+                  onOpenCreate();
                 }
               }}
               activeOpacity={0.8}
             >
               <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>
-                {selectedMode === "friends_highlights"
-                  ? "Start Friends Highlights"
-                  : "Start Micro-Scene (23s)"}
-              </Text>
+              <Text style={styles.createBtnText}>Start Micro-Scene (23s)</Text>
             </TouchableOpacity>
           </View>
 
@@ -535,10 +450,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(139, 92, 246, 0.12)",
     borderColor: "#8B5CF6",
   },
-  modeToggleTabActiveAmber: {
-    backgroundColor: "rgba(245, 158, 11, 0.12)",
-    borderColor: "#F59E0B",
-  },
   modeIconWrap: {
     width: 34,
     height: 34,
@@ -550,9 +461,6 @@ const styles = StyleSheet.create({
   modeIconWrapActive: {
     backgroundColor: "rgba(139, 92, 246, 0.25)",
   },
-  modeIconWrapActiveAmber: {
-    backgroundColor: "rgba(245, 158, 11, 0.25)",
-  },
   modeToggleTabText: {
     color: THEME.colors.textMuted,
     fontSize: 14,
@@ -561,24 +469,10 @@ const styles = StyleSheet.create({
   modeToggleTabTextActive: {
     color: "#FFF",
   },
-  modeToggleTabTextActiveAmber: {
-    color: "#FBBF24",
-  },
   modeToggleSubText: {
     color: THEME.colors.textDim,
     fontSize: 11,
     marginTop: 2,
-  },
-  featuredBadge: {
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  featuredBadgeText: {
-    color: "#F59E0B",
-    fontSize: 10,
-    fontWeight: "700",
   },
   durationBadge: {
     backgroundColor: "rgba(139, 92, 246, 0.2)",
@@ -611,9 +505,6 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
     borderRadius: THEME.radius.md,
     paddingVertical: 14,
-  },
-  createBtnAmber: {
-    backgroundColor: "#D97706",
   },
   createBtnText: {
     color: "#FFF",
