@@ -9,8 +9,10 @@ import io
 import json
 import time
 import shutil
+import re
 import tempfile
 import subprocess
+import textwrap
 from pathlib import Path
 
 try:
@@ -221,7 +223,12 @@ def stitch_master_film(
     movie_id: str = None,
     is_watermarked: bool = False,
     export_only: bool = False,
-    project_type: str = "micro_scene"
+    project_type: str = "micro_scene",
+    intro_image_url: str = None,
+    outro_image_url: str = None,
+    title_text: str = "",
+    epilogue_text: str = "",
+    genre: str = "Cinematic",
 ) -> str:
     """
     Downloads all 10-second video clips and master MP3, stitches them sequentially,
@@ -265,13 +272,19 @@ def stitch_master_film(
             # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
             # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
-            # The generation request asks MiniMax for 16:9 scenes. Trim and
-            # re-encode without scale, crop, pad, or sample-aspect filters so
-            # each scene keeps the geometry returned by the video model.
+            # Normalize every clip to the card geometry so concat keeps all
+            # five segments aligned even if MiniMax returns a rotated video.
+            geometry_filter = (
+                "scale=1280:720:force_original_aspect_ratio=decrease,"
+                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                "setsar=1,setdar=16/9,fps=25"
+            )
             if project_type == "friends_highlights":
                 norm_cmd = [
                     "ffmpeg", "-y",
                     "-i", clip_path,
+                    "-vf", geometry_filter,
+                    "-metadata:s:v:0", "rotate=0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -285,6 +298,8 @@ def stitch_master_film(
                     "-ss", "0.2",
                     "-i", clip_path,
                     "-t", "8.6",
+                    "-vf", geometry_filter,
+                    "-metadata:s:v:0", "rotate=0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -298,6 +313,8 @@ def stitch_master_film(
                     "-ss", "1.8",
                     "-to", "8.0",
                     "-i", clip_path,
+                    "-vf", geometry_filter,
+                    "-metadata:s:v:0", "rotate=0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -311,6 +328,8 @@ def stitch_master_film(
                     "-ss", "1.8",
                     "-to", "10.0",
                     "-i", clip_path,
+                    "-vf", geometry_filter,
+                    "-metadata:s:v:0", "rotate=0",
                     "-c:v", "libx264",
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -324,6 +343,60 @@ def stitch_master_film(
             except Exception as norm_err:
                 print(f"⚠️ Normalization notice on clip {idx}, using original: {norm_err}")
                 normalized_video_paths.append(clip_path)
+
+        # Still cards are rendered as two-second video clips with exact text
+        # overlaid by FFmpeg, so image model typography cannot change the title.
+        def render_story_card(image_url: str, label: str, text: str) -> str:
+            if not image_url or not text:
+                raise RuntimeError(f"Missing {label} image or text")
+            image_path = os.path.join(tmp_dir, f"{label}.png")
+            with requests.get(image_url, stream=True, timeout=(8, 30)) as response:
+                response.raise_for_status()
+                with open(image_path, "wb") as image_file:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        image_file.write(chunk)
+            text_path = os.path.join(tmp_dir, f"{label}.txt")
+            with open(text_path, "w", encoding="utf-8") as text_file:
+                text_file.write(textwrap.fill(text.strip(), width=32))
+            card_path = os.path.join(tmp_dir, f"{label}.mp4")
+            y = "90" if label == "intro" else "(h-text_h)/2"
+            font_size = "38" if label == "intro" else "40"
+            normalized_genre = (genre or "").lower()
+            if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
+                font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+                font_color = "0xA5F3FC"
+            elif re.search(r"horror|thriller|mystery|noir|crime", normalized_genre):
+                font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+                font_color = "0xF5E6D3"
+            elif re.search(r"romance|romantic|drama|historical|period|fantasy|adventure|epic", normalized_genre):
+                font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+                font_color = "0xFFE4C7" if re.search(r"romance|romantic|drama|historical|period", normalized_genre) else "0xF6D48B"
+            elif re.search(r"comedy|family|musical|music", normalized_genre):
+                font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                font_color = "0xFFF4D6"
+            else:
+                font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                font_color = "white"
+            text_box = ""
+            text_filter = (
+                "scale=1280:720:force_original_aspect_ratio=increase,"
+                "crop=1280:720,setsar=1,fps=25,"
+                f"drawtext=fontfile={font_file}:"
+                f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"
+                f"{text_box}shadowcolor=black@0.8:shadowx=2:shadowy=2:"
+                f"x=(w-text_w)/2:y={y}"
+            )
+            subprocess.run([
+                "ffmpeg", "-y", "-loop", "1", "-framerate", "25", "-i", image_path,
+                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-t", "2", "-vf", text_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", card_path,
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return card_path
+
+        if project_type == "micro_scene" and intro_image_url and outro_image_url:
+            normalized_video_paths.insert(0, render_story_card(intro_image_url, "intro", title_text))
+            normalized_video_paths.append(render_story_card(outro_image_url, "outro", epilogue_text))
 
         with open(concat_list_file, "w") as list_f:
             for p in normalized_video_paths:
@@ -382,10 +455,10 @@ def stitch_master_film(
         else:
             concat_cmd.extend(["-c:a", "aac"])
 
-        # Keep the Micro-Scene export at its 23-second video runtime even when
-        # the source soundtrack is longer. Friends Highlights length is dynamic.
+        # The three scenes total 23 seconds; the two cards add four seconds.
+        # Keep the export within its target length if the soundtrack is longer.
         if project_type != "friends_highlights":
-            concat_cmd.extend(["-t", "23.0"])
+            concat_cmd.extend(["-t", "27.0" if intro_image_url and outro_image_url else "23.0"])
 
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)
@@ -491,8 +564,8 @@ if app is not None:
         timeout=900,
         secrets=[r2_secret, stitch_auth_secret],
     )
-    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene"):
-        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type)
+    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene", intro_image_url: str = None, outro_image_url: str = None, title_text: str = "", epilogue_text: str = "", genre: str = "Cinematic"):
+        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type, intro_image_url=intro_image_url, outro_image_url=outro_image_url, title_text=title_text, epilogue_text=epilogue_text, genre=genre)
 
     @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret, stitch_auth_secret])
     @modal.fastapi_endpoint(method="POST")
@@ -516,6 +589,11 @@ if app is not None:
             )
             preserve_single_scene = bool(data.get("preserve_single_scene", False))
             project_type = data.get("project_type") or "micro_scene"
+            intro_image_url = data.get("intro_image_url")
+            outro_image_url = data.get("outro_image_url")
+            title_text = data.get("title_text", "")
+            epilogue_text = data.get("epilogue_text", "")
+            genre = data.get("genre", "Cinematic")
 
             if not room_id or not video_clip_urls:
                 return {"error": "Missing room_id or video_clip_urls", "success": False}
@@ -539,7 +617,12 @@ if app is not None:
                 movie_id=movie_id,
                 is_watermarked=is_watermarked,
                 export_only=export_only,
-                project_type=project_type
+                project_type=project_type,
+                intro_image_url=intro_image_url,
+                outro_image_url=outro_image_url,
+                title_text=title_text,
+                epilogue_text=epilogue_text,
+                genre=genre,
             )
             return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url, "is_watermarked": is_watermarked}
         except Exception as e:

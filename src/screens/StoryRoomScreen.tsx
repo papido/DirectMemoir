@@ -232,6 +232,32 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   >(undefined);
 
   const activeMovieId = room.movie_id || room.id;
+  const [loadedIntroImage, setLoadedIntroImage] = useState<string | null>(
+    room.story?.intro_image_url || null,
+  );
+
+  useEffect(() => {
+    const introImage = room.story?.intro_image_url || null;
+    setLoadedIntroImage(introImage);
+    if (isFriendsHighlights || introImage || room.id.startsWith("room_")) return;
+
+    let cancelled = false;
+    void supabase
+      .from("micro_scene_stories")
+      .select("intro_image_url")
+      .eq("room_id", room.id)
+      .eq("movie_id", activeMovieId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled && typeof data?.intro_image_url === "string") {
+          setLoadedIntroImage(data.intro_image_url);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [room.id, activeMovieId, isFriendsHighlights, room.story?.intro_image_url]);
 
   React.useEffect(() => {
     let isMounted = true;
@@ -507,8 +533,12 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     !currentUser.avatar_url.includes("dicebear.com")
       ? currentUser.avatar_url
       : null;
+  const isMicroSceneFirst = currentTurnIndex === 1 && !isFriendsHighlights;
+  const introSceneReference = isMicroSceneFirst ? loadedIntroImage : null;
   const leadPhoto =
-    currentTurnIndex === 1 && directorPhoto
+    isMicroSceneFirst
+      ? introSceneReference
+      : currentTurnIndex === 1 && directorPhoto
       ? directorPhoto
       : charA;
   const hasDirectorPhoto = Boolean(directorPhoto);
@@ -1031,13 +1061,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
     }
 
     const photoForScene =
-      !isFriendsHighlights && currentTurnIndex > 1
+      isMicroSceneFirst
+        ? introSceneReference
+        : !isFriendsHighlights && currentTurnIndex > 1
         ? chainedPrevFrame || leadPhoto
         : leadPhoto;
     if (!photoForScene) {
       Alert.alert(
-        "Photo Required",
-        "Upload a photo in Visual Character Reference before rendering this scene.",
+        isMicroSceneFirst ? "Intro Image Not Ready" : "Photo Required",
+        isMicroSceneFirst
+          ? "The generated intro image is still loading. Please wait a moment and try again."
+          : "Upload a photo in Visual Character Reference before rendering this scene.",
       );
       return;
     }
@@ -1219,6 +1253,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
       // Always return back to Film Crew screen after submitting video prompt
       onBack();
+    } else {
+      Alert.alert("Scene Could Not Start", useRoomStore.getState().error || "Please try again.");
     }
   };
 
@@ -1645,7 +1681,9 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                   ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
                   : isFriendsHighlights
                     ? `Friend ${currentTurnIndex} Photo (Required)`
-                    : "Visual Character Reference"}
+                    : isMicroSceneFirst
+                      ? "Visual Reference (Intro Image)"
+                      : "Visual Character Reference"}
               </Text>
             </View>
             {currentTurnIndex > 1 &&
@@ -1878,6 +1916,35 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 ))}
               </View>
             )
+          ) : isMicroSceneFirst ? (
+            introSceneReference ? (
+              <View style={styles.singleLeadCharCard}>
+                <View style={styles.leadCharActiveRow}>
+                  <Image
+                    source={{ uri: introSceneReference }}
+                    style={styles.leadCharActiveThumb}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.leadCharActiveInfo}>
+                    <View style={styles.modalSelectedBadgeRow}>
+                      <CheckCircle size={15} color="#10B981" />
+                      <Text style={styles.modalSelectedBadgeText}>Generated Intro Image</Text>
+                    </View>
+                    <Text style={styles.modalSelectedSubText}>
+                      This image is the Scene 1 visual reference.
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
+                <ActivityIndicator size="small" color="#06B6D4" style={{ marginRight: 10 }} />
+                <View style={styles.emptyLeadCharTextCol}>
+                  <Text style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}>Loading Intro Image...</Text>
+                  <Text style={styles.emptyLeadCharSub}>Preparing the generated image as Scene 1's visual reference.</Text>
+                </View>
+              </View>
+            )
           ) : /* SCENE 1: Lead Character Photo Input */
           leadPhoto ? (
             <View style={styles.singleLeadCharCard}>
@@ -1963,7 +2030,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               </View>
             </View>
           )}
-          {!(currentTurnIndex > 1 && !isFriendsHighlights) && (
+          {!(currentTurnIndex > 1 && !isFriendsHighlights) &&
+            !isMicroSceneFirst && (
             <Text style={styles.visualCharacterPhotoHint}>
               {hasDirectorPhoto
                 ? "Your selected photo is your Director avatar and your Scene visual reference."

@@ -30,4 +30,10 @@ PYTHONPATH="${modal_python_path}${modal_python_path:+:${PYTHONPATH:-}}" \
 echo "Deploying Supabase orchestrate-media function..."
 npx --yes supabase functions deploy orchestrate-media --use-api --yes
 
+echo "Deploying Supabase micro-scene-story function..."
+npx --yes supabase functions deploy micro-scene-story --use-api --yes
+
+echo "Deploying Supabase delete-short-movie function..."
+npx --yes supabase functions deploy delete-short-movie --use-api --yes
+
 echo "Media deployments complete."

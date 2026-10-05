@@ -9,6 +9,7 @@ import {
   deleteCrewRoomWithMedia,
 } from "../services/supabase";
 import { extractLastFrameFromVideo } from "../services/videoFrame";
+import { createMicroSceneStory, advanceMicroSceneStory } from "../services/microSceneStory";
 import { movieSceneCount } from "../utils/movieScenes";
 import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { useAuthStore, generateUUID } from "./authStore";
@@ -47,6 +48,7 @@ interface RoomState {
     referenceImages?: string[],
     characterADesc?: string,
     characterBDesc?: string,
+    plotSummary?: string,
   ) => Promise<StoryRoom | null>;
   joinRoomById: (roomId: string) => Promise<boolean>;
   loadRoomDetails: (roomId: string) => Promise<void>;
@@ -270,6 +272,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       referenceImages = [],
       characterADesc,
       characterBDesc,
+      plotSummary,
     ) => {
       const user = useAuthStore.getState().user;
       if (!user) return null;
@@ -328,6 +331,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           const newRoomData = {
             id: tempRoomId,
             title,
+            story_seed: [title, plotSummary?.trim()].filter(Boolean).join("\n"),
             genre,
             bpm,
             musical_key: musicalKey,
@@ -369,6 +373,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
             };
           }
         }
+
+        const storySeed = [title, plotSummary?.trim()].filter(Boolean).join("\n");
+        if (!createdRoom.id.startsWith("room_") && createdRoom.story_seed !== storySeed) {
+          const { error: seedError } = await supabase.from("story_rooms")
+            .update({ story_seed: storySeed }).eq("id", createdRoom.id);
+          if (seedError) console.warn("Could not sync story seed:", seedError);
+        }
+        createdRoom = { ...createdRoom, story_seed: storySeed };
 
         set((state) => ({
           activeRoom: createdRoom,
@@ -1044,6 +1056,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         set({ isLoading: true, error: null });
 
         const maxTurns = movieSceneCount(activeRoom.project_type, activeRoom.scene_count);
+        let updatedMovieStory = targetRoom?.story || activeRoom.story || null;
 
         const isPrimaryRoomMovie =
           !activeRoom.movie_id || activeRoom.movie_id === activeRoom.id;
@@ -1080,6 +1093,12 @@ export const useRoomStore = create<RoomState>((set, get) => {
           explicitSceneIndex && explicitSceneIndex >= 1
             ? explicitSceneIndex
             : turns.length + 1;
+        if (activeRoom.project_type !== "friends_highlights" && !activeRoom.id.startsWith("room_")) {
+          const movieId = targetRoom?.movie_id || activeRoom.movie_id || activeRoom.id;
+          await createMicroSceneStory(activeRoom.id, movieId, targetRoom?.current_scene_title || activeRoom.title);
+          const storyResult = await advanceMicroSceneStory(activeRoom.id, movieId, turnIndex, sceneText);
+          updatedMovieStory = storyResult.story;
+        }
         const refImagesForTurn =
           targetRoom?.reference_images && targetRoom.reference_images.length > 0
             ? targetRoom.reference_images
@@ -1161,6 +1180,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const updatedRoom: StoryRoom = {
           ...activeRoom,
+          story: updatedMovieStory,
           status: nextStatus,
           current_block_index: currentTurnNumber,
           target_scene_index: currentTurnNumber,
@@ -1257,6 +1277,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               }
               movies[idx] = {
                 ...movies[idx],
+                story: updatedMovieStory || movies[idx].story || null,
                 turns: updatedTurns,
                 block_video_urls: movieBlocks,
                 character_a_url:
@@ -1521,6 +1542,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         const finalizedRoom: StoryRoom = {
           ...(targetRoom || ({} as StoryRoom)),
+          story: targetRoom?.story || activeRoom?.story || null,
           status: isMovieComplete ? "completed" : "in_progress",
           final_song_url:
             edgeData?.finalSongUrl ||
@@ -1636,6 +1658,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
             movies[idx] = {
               ...movies[idx],
+              story: targetRoom?.story || activeRoom?.story || movies[idx].story || null,
               block_video_urls: newBlocks,
               final_video_url: isMovieComplete
                 ? edgeData?.masterVideoUrl || currentClipVideo

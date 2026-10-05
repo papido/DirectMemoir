@@ -2,7 +2,7 @@
 
 **DirectMemoir** is a collaborative turn-based mobile application where friends
 take turns writing a story, and produce a combine 10s friends highlights or
-23-second short film (via Fal.ai MiniMax API). Friends can be
+27-second short film with an intro, three scenes, and an epilogue (via Fal.ai MiniMax API). Friends can be
 directly invited to the writers' room via **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
@@ -168,8 +168,7 @@ FAL_KEY=fal_...
 SUNO_API_KEY=suno_...
 ```
 
-_(Note: CineRelay includes built-in offline simulation for immediate testing
-without API keys!)_
+Micro-Scene story and card generation requires the OpenAI and R2 secrets.
 
 ### 4. Deploy Supabase Backend
 
@@ -179,7 +178,6 @@ the Supabase CLI, then run:
 
 ```bash
 npm run deploy:media
-npx supabase functions deploy r2-upload-url --use-api --project-ref xglkynabkhbusmgsnnga
 ```
 
 The script deploys the worker first, followed by the linked Supabase function.
@@ -193,8 +191,18 @@ supabase db push
 
 # Deploy Edge Functions
 supabase functions deploy orchestrate-media --no-verify-jwt
+supabase functions deploy micro-scene-story
+supabase functions deploy delete-short-movie --no-verify-jwt
 supabase functions deploy revenuecat-webhook --no-verify-jwt
 ```
+
+Micro-Scene stories use `gpt-5.6-luna` for the blueprint, initial state, scene
+deltas, and epilogue. Fal.ai's `fal-ai/flux/schnell` generates the intro from
+the initial story state and the outro from the ending state after Scene 3. The
+`micro_scene_stories` table stores one JSON blueprint and story state per short
+movie; the FFmpeg worker renders both images as two-second title and epilogue
+cards in the final 27-second cut. Configure `OPENAI_API_KEY` and the R2 secrets
+plus `FAL_KEY` for the `micro-scene-story` Edge Function before creating a movie.
 
 ### 5. Launch the Mobile App
 

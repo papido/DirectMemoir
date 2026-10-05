@@ -39,6 +39,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
   onRoomCreated,
 }) => {
   const [title, setTitle] = useState("");
+  const [plotSummary, setPlotSummary] = useState("");
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [characterADesc, setCharacterADesc] = useState("");
   const [characterBDesc, setCharacterBDesc] = useState("");
@@ -138,6 +139,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
     setCharacterADesc("");
     setCharacterBDesc("");
     setTitle("");
+    setPlotSummary("");
     onBack();
   };
 
@@ -147,22 +149,25 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
       setCharacterADesc("");
       setCharacterBDesc("");
       setTitle("");
+      setPlotSummary("");
     };
   }, []);
 
   const handleCreate = async () => {
-    if (!title.trim()) return;
+    if (!title.trim() && !plotSummary.trim()) return;
     const room = await createRoom(
-      title.trim(),
+      title.trim() || plotSummary.trim().slice(0, 60),
       "Cinematic",
       120,
       "C Major",
       referenceImages,
       characterADesc.trim(),
       characterBDesc.trim(),
+      plotSummary.trim(),
     );
     if (room) {
       setTitle("");
+      setPlotSummary("");
       setReferenceImages([]);
       setCharacterADesc("");
       setCharacterBDesc("");
@@ -186,7 +191,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <View style={styles.iconWrap}>
             <Film size={16} color="#8B5CF6" />
           </View>
-          <Text style={styles.headerTitle}>New Micro-Scene (23s)</Text>
+          <Text style={styles.headerTitle}>New Micro-Scene (27s)</Text>
         </View>
       </View>
 
@@ -217,14 +222,24 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           </View>
         </View>
 
-        {/* Film Title */}
-        <Text style={styles.label}>Movie Title</Text>
+        {/* Story seed */}
+        <Text style={styles.label}>Story Title</Text>
         <TextInput
           style={styles.input}
           placeholder="e.g. Cyber City Midnight"
           placeholderTextColor={THEME.colors.textDim}
           value={title}
           onChangeText={setTitle}
+        />
+        <Text style={[styles.label, { marginTop: 16 }]}>Plot Summary (optional)</Text>
+        <TextInput
+          style={[styles.input, { minHeight: 88, textAlignVertical: "top", paddingTop: 12 }]}
+          placeholder="Describe the story, setting, conflict, or ending you have in mind"
+          placeholderTextColor={THEME.colors.textDim}
+          value={plotSummary}
+          onChangeText={setPlotSummary}
+          multiline
+          maxLength={2000}
         />
 
         {/* Character Casting: Photos or Text Description */}
@@ -491,16 +506,16 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
         <TouchableOpacity
           style={[
             styles.submitBtn,
-            !title.trim() && styles.disabledSubmitBtn,
+            !title.trim() && !plotSummary.trim() && styles.disabledSubmitBtn,
           ]}
           onPress={handleCreate}
-          disabled={!title.trim() || isLoading}
+          disabled={(!title.trim() && !plotSummary.trim()) || isLoading}
           activeOpacity={0.8}
         >
           {isLoading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={styles.submitBtnText}>Create Micro-Scene (23s)</Text>
+            <Text style={styles.submitBtnText}>Create Micro-Scene (27s)</Text>
           )}
         </TouchableOpacity>
       </ScrollView>

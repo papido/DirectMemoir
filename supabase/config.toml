@@ -17,6 +17,9 @@ file_size_limit = "52428800" # 50MiB
 [functions.orchestrate-media]
 verify_jwt = false
 
+[functions.micro-scene-story]
+verify_jwt = true
+
 
 [functions.revenuecat-webhook]
 verify_jwt = false

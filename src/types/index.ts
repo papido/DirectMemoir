@@ -7,6 +7,34 @@ export type ProjectType = 'friends_highlights' | 'micro_scene';
 
 export type DurationMode = '30s';
 
+export interface MicroSceneStory {
+  room_id: string;
+  movie_id: string;
+  seed_text: string;
+  blueprint: {
+    title: string;
+    premise: string;
+    characters: { name: string; role: string; description: string }[];
+    endingTarget: string;
+    scenePlan: { scene: number; beat: string }[];
+    genre: string;
+    worldRules: string[];
+    importantObjects: string[];
+  };
+  story_state: {
+    currentScene: number;
+    events: string[];
+    characterKnowledge: Record<string, string[]>;
+    unresolvedThreads: string[];
+    userChoices: string[];
+    relationshipChanges: string[];
+  };
+  scene_deltas: Record<string, unknown>;
+  intro_image_url: string | null;
+  outro_image_url: string | null;
+  epilogue: string | null;
+}
+
 export interface UserProfile {
   id: string;
   username: string;
@@ -20,6 +48,8 @@ export interface UserProfile {
 export interface StoryRoom {
   id: string;
   title: string;
+  story?: MicroSceneStory | null;
+  story_seed?: string | null;
   genre: string;
   bpm: number;
   musical_key: string;
@@ -63,6 +93,8 @@ export interface StoryRoom {
 export interface ShortMovieItem {
   id: string;
   title: string;
+  seed_text?: string;
+  story?: MicroSceneStory | null;
   project_type: ProjectType;
   scene_count?: number; // Frozen scene count for this short movie
   duration_mode: DurationMode;

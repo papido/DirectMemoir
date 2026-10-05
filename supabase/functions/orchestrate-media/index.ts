@@ -405,6 +405,11 @@ async function generateMedia(req: Request): Promise<Response> {
         // to the clean save; re-encoding would shorten a 10-second scene.
         return Response.json({ success: true, exportUrl: clips[0] }, { headers: corsHeaders });
       }
+      const { data: exportStory, error: exportStoryError } = await supabase
+        .from("micro_scene_stories")
+        .select("blueprint, intro_image_url, outro_image_url, epilogue")
+        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (exportStoryError) throw exportStoryError;
       const modalRes = await fetch(modalFfmpegWebhook, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -417,6 +422,13 @@ async function generateMedia(req: Request): Promise<Response> {
               ? "micro_scene"
               : room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
+          intro_image_url: exportStory?.intro_image_url
+            ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
+          outro_image_url: exportStory?.outro_image_url
+            ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
+          title_text: exportStory?.blueprint?.title || room.title,
+          epilogue_text: exportStory?.epilogue || "",
+          genre: exportStory?.blueprint?.genre || room.genre || "Cinematic",
           master_audio_url: body.audioUrl || room.final_song_url || "",
           supabase_url: supabaseUrl, service_role_key: supabaseServiceKey,
           access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
@@ -517,6 +529,16 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       const movieId = targetMovieId || roomId;
+      const { data: movieStory, error: movieStoryError } = await supabase
+        .from("micro_scene_stories")
+        .select("blueprint, intro_image_url, outro_image_url, epilogue")
+        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (movieStoryError) throw movieStoryError;
+      if (movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
+        return Response.json({ error: "The intro and epilogue must be ready before stitching." },
+          { status: 409, headers: corsHeaders });
+      }
+
       const { data: stitchReservation, error: reservationError } = await supabase.rpc("reserve_movie_stitch", {
         p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId,
       });
@@ -534,6 +556,10 @@ async function generateMedia(req: Request): Promise<Response> {
           const workerClipUrls = await Promise.all(
             allClipUrls.map(getStitchDownloadUrl),
           );
+          const introImageUrl = movieStory?.intro_image_url
+            ? await getStitchDownloadUrl(movieStory.intro_image_url) : null;
+          const outroImageUrl = movieStory?.outro_image_url
+            ? await getStitchDownloadUrl(movieStory.outro_image_url) : null;
           console.log(
             `⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
           );
@@ -546,6 +572,11 @@ async function generateMedia(req: Request): Promise<Response> {
               movie_id: targetMovieId || room?.movie_id || roomId,
               project_type: room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
               video_clip_urls: workerClipUrls,
+              intro_image_url: introImageUrl,
+              outro_image_url: outroImageUrl,
+              title_text: movieStory?.blueprint?.title || room.title,
+              epilogue_text: movieStory?.epilogue || "",
+              genre: movieStory?.blueprint?.genre || room.genre || "Cinematic",
               master_audio_url: finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
@@ -675,6 +706,21 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     }
     currentBlockTurns = [targetTurn];
+    const { data: sceneStory } = await supabase.from("micro_scene_stories")
+      .select("blueprint, story_state, intro_image_url")
+      .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
+    const introSceneReferenceUrl =
+      !isFriendsHighlights && targetTurnNumber === 1 &&
+        typeof sceneStory?.intro_image_url === "string"
+        ? sceneStory.intro_image_url
+        : null;
+    const storyContext = sceneStory ? [
+      `Premise: ${sceneStory.blueprint?.premise || ""}`,
+      `Scene ${targetTurnNumber} beat: ${sceneBeat || ""}`,
+      `Ending target: ${sceneStory.blueprint?.endingTarget || ""}`,
+      `World rules: ${Array.isArray(sceneStory.blueprint?.worldRules) ? sceneStory.blueprint.worldRules.join("; ") : ""}`,
+    ].join(". ").slice(0, 1800) : "";
 
     const friendsScenePhoto = isFriendsHighlights
       ? targetTurn.reference_image_urls?.[0] ||
@@ -862,7 +908,7 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     };
 
-    const rawCharA = isFriendsScene2Plus
+    const rawCharA = introSceneReferenceUrl || (isFriendsScene2Plus
       ? (typeof bodyRoom?.character_a_url === "string" &&
           !isFrameScreenshotUrl(bodyRoom.character_a_url) &&
           bodyRoom.character_a_url.trim()) ||
@@ -897,7 +943,7 @@ async function generateMedia(req: Request): Promise<Response> {
         (typeof bodyRoom?.original_character_a_url === "string" &&
           bodyRoom.original_character_a_url.trim()) ||
         firstAuthorAvatar ||
-        null;
+        null);
 
     // Friends Highlights must use the image submitted for this scene. Do not
     // silently reuse a previous scene's photo or the author's profile avatar.
@@ -907,6 +953,10 @@ async function generateMedia(req: Request): Promise<Response> {
         ? friendsScenePhoto
         : null
       : isRealPhotoUrl(rawCharA) ? rawCharA : null;
+    const isIntroSceneReference = Boolean(
+      !isFriendsHighlights && targetTurnNumber === 1 && characterA &&
+      sceneStory?.intro_image_url === characterA,
+    );
 
     if (isFriendsHighlights && !characterA) {
       throw new Error(
@@ -964,7 +1014,9 @@ async function generateMedia(req: Request): Promise<Response> {
       const expanded = expandShorthand(t.scene_text);
       if (hasCharacters) {
         const char1Anchor = characterA
-          ? "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
+          ? isIntroSceneReference
+            ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
+            : "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
           : "";
         const charDescriptions = [
           charADesc ? `Character 1 appearance: ${charADesc}` : "",
@@ -1196,8 +1248,9 @@ async function generateMedia(req: Request): Promise<Response> {
         } else {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
-            charAnchor =
-              "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+            charAnchor = isIntroSceneReference
+              ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
+              : "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
             console.log(
               `🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`,
             );
@@ -1229,7 +1282,7 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
         const basePrompt =
-          `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+          `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
         const isFinalScene = overallSceneIdx >= totalScenes;
         let scenePrompt = basePrompt;

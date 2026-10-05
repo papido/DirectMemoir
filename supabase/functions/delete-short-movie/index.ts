@@ -195,6 +195,10 @@ Deno.serve(async (req: Request) => {
       .delete().eq("room_id", roomId).eq("movie_id", movieId);
     if (usageError) throw usageError;
 
+    const { error: storyError } = await supabase.from("micro_scene_stories")
+      .delete().eq("room_id", roomId).eq("movie_id", movieId);
+    if (storyError) throw storyError;
+
     return response(200, {
       success: true,
       ...deletion,
