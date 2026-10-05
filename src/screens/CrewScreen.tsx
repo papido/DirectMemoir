@@ -4039,19 +4039,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               </View>
                             </View>
                           ) : (
-                            <View
-                              style={{
-                                flex: 1,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                minHeight: 154,
-                                borderWidth: 1,
-                                borderStyle: "dashed",
-                                borderColor: THEME.colors.border,
-                                borderRadius: THEME.radius.lg,
-                                padding: 20,
-                              }}
-                            >
+                            <View style={styles.carouselLockedBox}>
                               <Text
                                 style={{
                                   color: THEME.colors.textDim,
