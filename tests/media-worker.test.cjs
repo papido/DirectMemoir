@@ -21,13 +21,13 @@ test("final stitches always receive a visible DirectMemoir watermark", () => {
   assert.match(worker, /if export_only\s+else True/);
 });
 
-test("four Micro-Scene clips and both carousel cards fit the extended master cut", () => {
-  assert.match(worker, /scene_duration = 14\.8 \+ max\(0, len\(video_clip_urls\) - 2\) \* 8\.2/);
-  assert.match(worker, /card_duration = 4\.0 if intro_image_url and outro_image_url else 0\.0/);
-  assert.match(worker, /scene_duration \+ card_duration/);
+test("final stitching preserves every source scene clip duration", () => {
+  assert.match(worker, /Normalize geometry and encoding while preserving each complete/);
+  assert.doesNotMatch(worker, /scene_duration =/);
+  assert.doesNotMatch(worker, /concat_cmd\.extend\(\[\"-t\"/);
 });
 
-test("Friend-Scene stitches four complete 10s scenes between two 2s cards in order", () => {
+test("Friend-Scene stitches complete scene clips between two 2s cards in order", () => {
   const result = spawnSync('python3', ['tests/media-worker-flow.py'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });

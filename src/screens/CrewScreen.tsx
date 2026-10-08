@@ -3930,9 +3930,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               <Text style={styles.carouselRenderingTitle}>
                                 Rendering {sceneSeconds}s Video Cut...
                               </Text>
-                              <Text style={styles.carouselRenderingSub}>
-                                Fal.ai MiniMax AI Engine
-                              </Text>
                             </View>
                           ) : isCurrentActiveTurn ? (
                             isClaimedByOther ? (

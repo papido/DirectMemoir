@@ -266,84 +266,22 @@ def stitch_master_film(
                     raise RuntimeError(f"Scene {idx + 1} download failed ({detail})") from None
             local_video_paths.append(clip_path)
 
-            # Friends Highlights keeps each complete 10-second scene. Micro-Scene
-            # uses shorter editorial windows; a fourth scene extends its base cut.
-            # - Scene 1 (idx == 0): 0.2s to 8.8s -> 8.6s duration
-            # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
-            # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
-            # Normalize every clip to the card geometry so concat keeps all
-            # all scene/card segments aligned even if MiniMax returns a rotated video.
+            # Normalize geometry and encoding while preserving each complete
+            # source clip. The final stitch must not trim scene footage.
             geometry_filter = (
                 "scale=854:480:force_original_aspect_ratio=decrease,"
                 "pad=854:480:(ow-iw)/2:(oh-ih)/2,"
                 "setsar=1,setdar=16/9,fps=25"
             )
-            if project_type == "friends_highlights":
-                norm_cmd = [
-                    "ffmpeg", "-y",
-                    "-i", clip_path,
-                    "-vf", geometry_filter,
-                    "-metadata:s:v:0", "rotate=0",
-                    "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-ar", "44100",
-                    "-ac", "2",
-                    norm_path
-                ]
-            elif project_type == "friend_scene":
-                norm_cmd = [
-                    "ffmpeg", "-y", "-i", clip_path, "-t", "10",
-                    "-vf", geometry_filter, "-metadata:s:v:0", "rotate=0",
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-                    "-ar", "44100", "-ac", "2", norm_path,
-                ]
-            elif idx == 0:
-                norm_cmd = [
-                    "ffmpeg", "-y",
-                    "-ss", "0.2",
-                    "-i", clip_path,
-                    "-t", "8.6",
-                    "-vf", geometry_filter,
-                    "-metadata:s:v:0", "rotate=0",
-                    "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-ar", "44100",
-                    "-ac", "2",
-                    norm_path
-                ]
-            elif idx == 1:
-                norm_cmd = [
-                    "ffmpeg", "-y",
-                    "-ss", "1.8",
-                    "-to", "8.0",
-                    "-i", clip_path,
-                    "-vf", geometry_filter,
-                    "-metadata:s:v:0", "rotate=0",
-                    "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-ar", "44100",
-                    "-ac", "2",
-                    norm_path
-                ]
-            else:
-                norm_cmd = [
-                    "ffmpeg", "-y",
-                    "-ss", "1.8",
-                    "-to", "10.0",
-                    "-i", clip_path,
-                    "-vf", geometry_filter,
-                    "-metadata:s:v:0", "rotate=0",
-                    "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-ar", "44100",
-                    "-ac", "2",
-                    norm_path
-                ]
+            norm_cmd = [
+                "ffmpeg", "-y", "-i", clip_path,
+                "-vf", geometry_filter,
+                "-metadata:s:v:0", "rotate=0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2",
+                norm_path,
+            ]
             try:
                 subprocess.run(norm_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 normalized_video_paths.append(norm_path)
@@ -459,15 +397,6 @@ def stitch_master_film(
             concat_cmd.extend(["-c:a", "aac", "-b:a", "320k"])
         else:
             concat_cmd.extend(["-c:a", "aac"])
-
-        # Scene 1 + Scene 2 total 14.8 seconds; each later scene adds 8.2s.
-        # Intro and epilogue cards add two seconds each.
-        if project_type != "friends_highlights":
-            scene_duration = 14.8 + max(0, len(video_clip_urls) - 2) * 8.2
-            if project_type == "friend_scene":
-                scene_duration = len(video_clip_urls) * 10.0
-            card_duration = 4.0 if intro_image_url and outro_image_url else 0.0
-            concat_cmd.extend(["-t", f"{scene_duration + card_duration:.1f}"])
 
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)
