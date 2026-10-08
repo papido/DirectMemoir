@@ -385,7 +385,7 @@ async function generateMedia(req: Request): Promise<Response> {
     if (savedMovieFormatError) throw savedMovieFormatError;
     if (savedMovieFormat?.project_type) room.project_type = savedMovieFormat.project_type;
     const isFriendScene = room.project_type === "friend_scene";
-    const sceneSeconds = isFriendScene ? 5 : 10;
+    const sceneSeconds = 10;
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
     const totalScenes = isFriendScene ? 4 : isFriendsHighlights

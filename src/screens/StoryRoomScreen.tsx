@@ -180,7 +180,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const isFriendsHighlights =
     (room.project_type || currentProjectType) === "friends_highlights";
   const isFriendScene = (room.project_type || currentProjectType) === "friend_scene";
-  const sceneSeconds = isFriendScene ? 5 : 10;
+  const sceneSeconds = 10;
   const maxTurns = movieSceneCount(
     room.project_type || currentProjectType,
     room.scene_count,
@@ -1650,7 +1650,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             {currentProjectType === "friends_highlights"
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
               : currentProjectType === "friend_scene"
-                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 24s Friend-Scene`
+                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 44s Friend-Scene`
               : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns === 4 ? "35s" : "23s"} Micro-Scene`}
           </Text>
         </View>

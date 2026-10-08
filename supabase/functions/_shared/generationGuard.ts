@@ -3,6 +3,17 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 const uuid = (value: unknown): value is string => typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
+function generationStatusResponse(reservation: any, requestId: string): Response {
+  if (reservation?.status === "succeeded") return reply(200, reservation.response);
+  if (reservation?.status === "refunded") return reply(409,
+    reservation.response || { error: "This request failed and was refunded. Start a new attempt." });
+  if (reservation?.status === "reserved") return reply(202, {
+    status: "in_progress", requestId,
+  });
+  if (reservation?.status === "insufficient_credits") return reply(402, { error: "Not enough credits" });
+  return reply(429, { error: "Generation limit reached or a job is still running. Please try later." });
+}
+
 // db is a service-role client. Identity always comes from getUser, never the body.
 export async function handleMeteredGeneration(req: Request, db: any,
   generate: (req: Request) => Promise<Response>): Promise<Response> {
@@ -27,6 +38,32 @@ export async function handleMeteredGeneration(req: Request, db: any,
         .eq("room_id", body.roomId).eq("user_id", auth.user.id).maybeSingle();
       if (error) throw error;
       if (!member) return reply(403, { error: "You are not a member of this project" });
+    }
+    // Normalize flags once; charging and rendering use exactly the same values.
+    body.isFinal = body.isFinal === true;
+    body.exportClean = body.exportClean === true;
+    body.exportWatermarked = body.exportWatermarked === true;
+    if (body.exportClean && body.exportWatermarked) return reply(400, { error: "Choose one export type" });
+    if (body.isFinal && (body.exportClean || body.exportWatermarked)) return reply(400, { error: "Invalid stitch request" });
+    const cost = body.isFinal || body.exportWatermarked ? 0 : 1;
+    const admissionArgs = {
+      p_request_id: body.requestId, p_user_id: auth.user.id, p_room_id: room.id, p_cost: cost,
+    };
+
+    // Repeated POSTs are also status polls. A successful render clears its
+    // scene claim before settling the job, so only NEW jobs should require a
+    // current claim. Existing jobs still require the authenticated owner,
+    // matching room and cost; reserve_generation also reconciles timed-out jobs.
+    const { data: existingJob, error: jobError } = await db.from("generation_jobs")
+      .select("user_id, room_id, cost").eq("id", body.requestId).maybeSingle();
+    if (jobError) throw jobError;
+    if (existingJob) {
+      if (existingJob.user_id !== auth.user.id || existingJob.room_id !== room.id || existingJob.cost !== cost) {
+        return reply(409, { error: "Generation request does not match this user or project." });
+      }
+      const { data: status, error: statusError } = await db.rpc("reserve_generation", admissionArgs);
+      if (statusError) throw statusError;
+      return generationStatusResponse(status, body.requestId);
     }
     const isSceneRender = body.isFinal !== true && body.exportClean !== true &&
       body.exportWatermarked !== true;
@@ -66,31 +103,15 @@ export async function handleMeteredGeneration(req: Request, db: any,
         }
       }
     }
-    // Normalize flags once; charging and rendering use exactly the same values.
-    body.isFinal = body.isFinal === true;
-    body.exportClean = body.exportClean === true;
-    body.exportWatermarked = body.exportWatermarked === true;
-    if (body.exportClean && body.exportWatermarked) return reply(400, { error: "Choose one export type" });
-    if (body.isFinal && (body.exportClean || body.exportWatermarked)) return reply(400, { error: "Invalid stitch request" });
     // Final stitching always creates a free watermarked preview. Clean exports
     // are a separate metered operation when the user chooses Save.
     body.is_watermarked = body.isFinal ? true : body.is_watermarked !== false;
     body.forceMock = false;
     body.room = { ...body.room, id: room.id, created_by: room.created_by };
-    const cost = body.isFinal || body.exportWatermarked ? 0 : 1;
-    const { data: reservation, error } = await db.rpc("reserve_generation", {
-      p_request_id: body.requestId, p_user_id: auth.user.id, p_room_id: room.id, p_cost: cost,
-    });
+    const { data: reservation, error } = await db.rpc("reserve_generation", admissionArgs);
     if (error) throw error;
     if (!reservation?.accepted) {
-      if (reservation?.status === "succeeded") return reply(200, reservation.response);
-      if (reservation?.status === "refunded") return reply(409,
-        reservation.response || { error: "This request failed and was refunded. Start a new attempt." });
-      if (reservation?.status === "reserved") return reply(202, {
-        status: "in_progress", requestId: body.requestId,
-      });
-      if (reservation?.status === "insufficient_credits") return reply(402, { error: "Not enough credits" });
-      return reply(429, { error: "Generation limit reached or a job is still running. Please try later." });
+      return generationStatusResponse(reservation, body.requestId);
     }
     const finishGeneration = async (): Promise<Response> => {
       let result: Response;

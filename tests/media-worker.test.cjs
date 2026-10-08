@@ -27,7 +27,7 @@ test("four Micro-Scene clips and both carousel cards fit the extended master cut
   assert.match(worker, /scene_duration \+ card_duration/);
 });
 
-test("Friend-Scene stitches four complete 5s scenes between two 2s cards in order", () => {
+test("Friend-Scene stitches four complete 10s scenes between two 2s cards in order", () => {
   const result = spawnSync('python3', ['tests/media-worker-flow.py'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });

@@ -1434,7 +1434,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     currentMovie.story?.project_type === "friend_scene" ||
     (currentMovie.id === selectedRoom?.id &&
       selectedRoom?.project_type === "friend_scene");
-  const sceneSeconds = isFriendScene ? 5 : 10;
+  const sceneSeconds = 10;
 
   // Helper to ensure individual scene clips (like Scene 3) never masquerade as the stitched final cut
   const isIndividualClip = (url: string | null | undefined) => {
@@ -1501,7 +1501,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     ),
   ).length;
   const sceneCutDuration = isFriendScene
-    ? requiredScenes * 5
+    ? requiredScenes * 10
     : 14.8 + Math.max(0, requiredScenes - 2) * 8.2;
   const hasStoryCards = Boolean(
     currentMovie.story?.intro_image_url && currentMovie.story?.outro_image_url,
@@ -4728,9 +4728,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 <View style={[styles.newMovieFormatOption, styles.newMovieFormatOptionActive]}>
-                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 24s</Text>
+                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 44s</Text>
                   <Text style={styles.newMovieFormatDescription}>
-                    Four 5-second scenes. One simple prompt per scene.
+                    Four 10-second scenes. One simple prompt per scene.
                   </Text>
                 </View>
                 <Text style={styles.modalSub}>
@@ -4802,7 +4802,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     <>
                       <Sparkles size={16} color="#FFF" />
                       <Text style={styles.modalDirectFirstSceneBtnText}>
-                        Direct First Scene (24s Friend-Scene)
+                        Direct First Scene (44s Friend-Scene)
                       </Text>
                       <ArrowRight size={16} color="#FFF" />
                     </>

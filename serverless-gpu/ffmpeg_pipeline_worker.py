@@ -294,7 +294,7 @@ def stitch_master_film(
                 ]
             elif project_type == "friend_scene":
                 norm_cmd = [
-                    "ffmpeg", "-y", "-i", clip_path, "-t", "5",
+                    "ffmpeg", "-y", "-i", clip_path, "-t", "10",
                     "-vf", geometry_filter, "-metadata:s:v:0", "rotate=0",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     "-ar", "44100", "-ac", "2", norm_path,
@@ -465,7 +465,7 @@ def stitch_master_film(
         if project_type != "friends_highlights":
             scene_duration = 14.8 + max(0, len(video_clip_urls) - 2) * 8.2
             if project_type == "friend_scene":
-                scene_duration = len(video_clip_urls) * 5.0
+                scene_duration = len(video_clip_urls) * 10.0
             card_duration = 4.0 if intro_image_url and outro_image_url else 0.0
             concat_cmd.extend(["-t", f"{scene_duration + card_duration:.1f}"])
 

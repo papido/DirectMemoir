@@ -51,9 +51,8 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
   const instruction = isFriendScene
     ? MOVIE_ANALYSIS_INSTRUCTION
         .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
-        .replace("one coherent 10-second cinematic shot", "one coherent 5-second cinematic shot")
         .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
-        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. Plan four independent 5-second moments featuring the same group of friends. Each scene must make sense on its own and scenes can be directed in any order. Keep video_prompt as an optional simple hint, with no mandatory dialogue."
+        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. Plan four independent 10-second moments featuring the same group of friends. Each scene must make sense on its own and scenes can be directed in any order. Keep video_prompt as an optional simple hint, with no mandatory dialogue."
     : `${MOVIE_ANALYSIS_INSTRUCTION}\nFor this Micro-Scene, count the words in outro_moral before responding. If it has more than 10 words, rewrite it to 10 words or fewer.`;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {

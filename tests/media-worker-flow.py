@@ -51,7 +51,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 assert result == "https://media.example/master.mp4"
 scenes = [command for command in commands if Path(command[-1]).name.startswith("norm_")]
 assert len(scenes) == 4
-assert all(command[command.index("-t") + 1] == "5" for command in scenes)
+assert all(command[command.index("-t") + 1] == "10" for command in scenes)
 assert all("-ss" not in command for command in scenes)
 cards = [command for command in commands if "-loop" in command]
 assert len(cards) == 2
@@ -62,5 +62,5 @@ assert len(playlist) == 6
 assert "intro.mp4" in playlist[0] and "outro.mp4" in playlist[-1]
 assert all(f"norm_{index}.mp4" in playlist[index + 1] for index in range(4))
 concat = commands[-1]
-assert concat[concat.index("-t") + 1] == "24.0"
+assert concat[concat.index("-t") + 1] == "44.0"
 assert concat.count("-i") == 1, "Keep generated dialogue audio rather than adding a soundtrack"

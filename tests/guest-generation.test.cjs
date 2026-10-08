@@ -145,13 +145,14 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_share
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
 }).outputText,{exports:exportsObject,Request,Response,console:{error(){}}});
 const guard=exportsObject.handleMeteredGeneration;
-function fixture({valid=true,owner=user,member=false,reservation={accepted:true},success=true,claimUser=user,legacyClaimUser=claimUser,claimScene=1,assignedUser=user,previousClip=true,legacyPreviousClip=false,storyExists=true}={}) {
+function fixture({valid=true,owner=user,member=false,reservation={accepted:true},existingJob=null,success=true,claimUser=user,legacyClaimUser=claimUser,claimScene=1,assignedUser=user,previousClip=true,legacyPreviousClip=false,storyExists=true}={}) {
  const calls=[]; let generated=0; let seenBody;
  const db={auth:{getUser:async()=>({data:{user:valid?{id:user}:null}})},
   from:table=>{
    const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>{
     if(table==='story_rooms')return{data:{id:room,created_by:owner,active_claim_user_id:legacyClaimUser,active_claim_scene_index:claimScene,scene_claims:{[`movie_1:${claimScene}`]:{user_id:claimUser,username:'Director'},[`${room}:${claimScene}`]:{user_id:claimUser,username:'Director'}}}};
     if(table==='room_members')return{data:member?{user_id:user}:null};
+    if(table==='generation_jobs')return{data:existingJob};
     if(table==='micro_scene_stories')return{data:storyExists?{project_type:'micro_scene',scene_clips:previousClip?{'1':{clip_video_url:'https://example.invalid/previous.mp4'}}:{}}:null};
     if(table==='story_turns')return{data:legacyPreviousClip?{clip_video_url:'https://example.invalid/legacy.mp4'}:null};
     return{data:{scene_assignments:{'1':assignedUser}}};
@@ -222,6 +223,25 @@ test('an interrupted client can poll the same in-flight generation safely',async
  assert.deepEqual(await response.json(),{status:'in_progress',requestId:job});
  assert.equal(pending.generated(),0);
 });
+test('polling a started job survives released or reassigned scene claims without starting another render',async()=>{
+ for(const claimUser of [null,other]){
+  for(const status of ['reserved','succeeded','refunded']){
+   const f=fixture({claimUser,legacyClaimUser:null,
+    existingJob:{user_id:user,room_id:room,cost:1},
+    reservation:{accepted:false,status,response:status==='succeeded'?{success:true,blockVideoUrl:'https://example.invalid/scene.mp4'}:{error:'Render failed and was refunded'}}});
+   const response=await f.send();
+   assert.equal(response.status,{reserved:202,succeeded:200,refunded:409}[status]);
+   assert.equal(f.generated(),0);
+   assert.deepEqual(f.calls.map(call=>call[0]),['reserve_generation']);
+  }
+ }
+ for(const mismatch of [{user_id:other},{room_id:other},{cost:0}]){
+  const f=fixture({existingJob:{user_id:user,room_id:room,cost:1,...mismatch}});
+  assert.equal((await f.send()).status,409);
+  assert.equal(f.calls.length,0);
+  assert.equal(f.generated(),0);
+ }
+});
 test('background generation keeps one reservation and returns its result to a resumed client',async()=>{
  const backgroundWork=[];
  const sandbox={exports:{},Request,Response,console:{error(){}},EdgeRuntime:{waitUntil(work){backgroundWork.push(work)}}};
@@ -231,9 +251,12 @@ test('background generation keeps one reservation and returns its result to a re
  const backgroundGuard=sandbox.exports.handleMeteredGeneration;
  let releaseRender;
  const renderDone=new Promise(resolve=>{releaseRender=resolve});
- let status='new';let generated=0;let settledResponse;
+ let status='new';let generated=0;let settledResponse;let claimReleased=false;
  const db={auth:{getUser:async()=>({data:{user:{id:user}}})},
-  from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:table==='story_rooms'?{id:room,created_by:user,active_claim_user_id:user,active_claim_scene_index:1,scene_claims:{'movie_1:1':{user_id:user,username:'Director'}}}:{scene_assignments:{'1':user}}})};return chain},
+  from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:
+   table==='story_rooms'?{id:room,created_by:user,active_claim_user_id:claimReleased?null:user,active_claim_scene_index:1,scene_claims:claimReleased?{}:{'movie_1:1':{user_id:user,username:'Director'}}}:
+   table==='generation_jobs'?(status==='new'?null:{user_id:user,room_id:room,cost:1}):
+   {scene_assignments:{'1':user}}})};return chain},
   rpc:async(name,args)=>{
    if(name==='reserve_generation'){
     if(status==='new'){status='reserved';return{data:{accepted:true}}}
@@ -245,7 +268,7 @@ test('background generation keeps one reservation and returns its result to a re
   }};
  const send=()=>backgroundGuard(new Request('https://example.invalid',{
   method:'POST',headers:{Authorization:'Bearer token'},body:JSON.stringify({requestId:job,roomId:room,movieId:'movie_1',turnIndex:1})
- }),db,async()=>{generated++;await renderDone;return Response.json({success:true,blockVideoUrl:'https://example.invalid/scene.mp4'})});
+ }),db,async()=>{generated++;await renderDone;claimReleased=true;return Response.json({success:true,blockVideoUrl:'https://example.invalid/scene.mp4'})});
  const initial=await send();
  assert.equal(initial.status,202);
  assert.equal(backgroundWork.length,1);

@@ -268,7 +268,7 @@ test('Friend-Scene expansion retains dialogue and photo character references ver
     return Response.json({ choices: [{ message: { content: JSON.stringify({ camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }) } }] });
   });
   assert.ok(prompt.endsWith(original));
-  assert.match(prompt, /5-second/);
+  assert.match(prompt, /10-second/);
   assert.match(prompt, /exact faces/);
   assert.match(prompt, /Do not translate, paraphrase/);
   assert.equal(request.messages[1].content[1].image_url.url, 'https://images.example/intro.png');
