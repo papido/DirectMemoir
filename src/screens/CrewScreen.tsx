@@ -5000,7 +5000,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           audioUrl={previewAudioUrl}
           clipUrls={currentMovieClips}
           title={previewTitle}
-          prompt={previewPrompt}
           watermarked={previewWatermarked}
           canSave={previewIsMasterCut}
           showSaveButton={!previewIsMasterCut}
@@ -6099,10 +6098,10 @@ const styles = StyleSheet.create({
   },
   formatModalKAV: {
     flex: 1,
-    justifyContent: "flex-end",
+    justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingVertical: 12,
   },
   formatModalCard: {
     width: "100%",

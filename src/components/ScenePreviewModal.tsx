@@ -1,4 +1,4 @@
-// ScenePreviewModal Component: Plays 10-second scene cut video with optional synchronized audio & prompt script
+// ScenePreviewModal Component: Plays a scene cut video with optional synchronized audio
 import React, { useState, useEffect } from "react";
 import {
   Modal,
@@ -8,7 +8,7 @@ import {
   ScrollView,
   StyleSheet,
 } from "react-native";
-import { Play, X, FileText, Download, CheckCircle2 } from "lucide-react-native";
+import { Play, X, Download, CheckCircle2 } from "lucide-react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
@@ -22,7 +22,6 @@ interface ScenePreviewModalProps {
   shot2VideoUrl?: string | null;
   audioUrl?: string | null;
   title: string;
-  prompt?: string | null;
   watermarked?: boolean;
   canSave?: boolean;
   showSaveButton?: boolean;
@@ -127,8 +126,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     }
     onClose();
   };
-
-  const hasPrompt = Boolean(prompt && prompt.trim());
 
   const handleDownloadVideo = () => {
     const targetUrl = activeVideoUrl;
@@ -264,20 +261,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               />
             </View>
 
-            {/* Prompt / Screenplay Section Below Video */}
-            {hasPrompt && (
-              <View style={previewStyles.promptSection}>
-                <View style={previewStyles.promptHeaderRow}>
-                  <FileText size={13} color="#F59E0B" />
-                  <Text style={previewStyles.promptHeaderTitle}>
-                    SCENE PROMPT / SCREENPLAY
-                  </Text>
-                </View>
-                <Text style={previewStyles.promptText} selectable={true}>
-                  {prompt?.trim()}
-                </Text>
-              </View>
-            )}
           </ScrollView>
         </TouchableOpacity>
       </TouchableOpacity>
@@ -376,29 +359,5 @@ const previewStyles = StyleSheet.create({
   video: {
     width: "100%",
     height: "100%",
-  },
-  promptSection: {
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
-    borderRadius: THEME.radius.md,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
-    padding: 12,
-  },
-  promptHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 8,
-  },
-  promptHeaderTitle: {
-    color: "#F59E0B",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.6,
-  },
-  promptText: {
-    color: THEME.colors.text,
-    fontSize: 12.5,
-    lineHeight: 18.5,
   },
 });

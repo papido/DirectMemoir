@@ -2367,7 +2367,6 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           shot2VideoUrl={previewShot2Url}
           audioUrl={previewAudioUrl}
           title={previewSceneTitle}
-          prompt={previewPrompt}
           canSave={false}
           onClose={() => {
             setPreviewVideoUrl(null);
