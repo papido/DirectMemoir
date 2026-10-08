@@ -1,4 +1,4 @@
-// MediaSyncPlayer: Synchronized 30-second Video, Audio Soundtrack, and Lyric Subtitles
+// MediaSyncPlayer: Synchronized Scene Video, Audio Soundtrack, and Lyric Subtitles
 import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -22,7 +22,7 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [currentTimeSeconds, setCurrentTimeSeconds] = useState(0);
-  const [durationSeconds, setDurationSeconds] = useState(30);
+  const [durationSeconds, setDurationSeconds] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   // Initialize modern expo-video player
@@ -111,9 +111,9 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
     setIsPlaying(true);
   };
 
-  // Determine active lyric based on timestamp (10s intervals per scene)
+  // Determine active lyric based on timestamp (5s intervals per scene)
   const maxSceneIdx = Math.max(0, turns.length - 1);
-  const currentSceneIndex = Math.min(maxSceneIdx, Math.floor(currentTimeSeconds / 10));
+  const currentSceneIndex = Math.min(maxSceneIdx, Math.floor(currentTimeSeconds / 5));
   const activeLyric = turns[currentSceneIndex]?.generated_lyrics || turns[currentSceneIndex]?.scene_text || '';
 
   const progressPercent = durationSeconds > 0 ? (currentTimeSeconds / durationSeconds) * 100 : 0;
@@ -185,7 +185,7 @@ export const MediaSyncPlayer: React.FC<MediaSyncPlayerProps> = ({
 
         <View style={styles.timeWrap}>
           <Text style={styles.timeText}>
-            0:{currentTimeSeconds < 10 ? `0${currentTimeSeconds}` : currentTimeSeconds} / 0:30
+            {`${Math.floor(currentTimeSeconds / 60)}:${String(currentTimeSeconds % 60).padStart(2, "0")} / ${Math.floor(durationSeconds / 60)}:${String(Math.floor(durationSeconds % 60)).padStart(2, "0")}`}
           </Text>
         </View>
       </View>

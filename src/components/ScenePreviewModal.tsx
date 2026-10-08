@@ -205,7 +205,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                       canSave && { color: "#10B981" },
                     ]}
                   >
-                    {canSave ? "MASTER CUT" : "10-SECOND SCENE CUT"}
+                    {canSave ? "MASTER CUT" : "5-SECOND SCENE CUT"}
                   </Text>
                 </View>
                 {canSave && showSaveButton && (

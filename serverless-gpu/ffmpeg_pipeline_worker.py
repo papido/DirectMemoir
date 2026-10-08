@@ -1,6 +1,6 @@
 # ==============================================================================
 # CineRelay: Serverless FFmpeg Pipeline Worker
-# Handles: Audio segmentation (10s slices), FFprobe metadata, and Master Video Stitching
+# Handles: Audio segmentation for 5s scenes, FFprobe metadata, and Master Video Stitching
 # Framework: Modal / RunPod / Standalone Python with FFmpeg & FFprobe
 # ==============================================================================
 
@@ -127,10 +127,10 @@ def slice_audio_segments(
     track_id: str,
     supabase_url: str,
     service_role_key: str,
-    segment_duration: int = 10
+    segment_duration: int = 5
 ) -> list:
     """
-    Downloads original MP3, probes metadata, slices into 10-second MP3 segments,
+    Downloads original MP3, probes metadata, slices into 5-second MP3 segments,
     uploads them to R2, and inserts rows into public.audio_segments.
     """
     import requests
@@ -165,7 +165,7 @@ def slice_audio_segments(
 
         segments_created = []
 
-        # 3. Slice each 10-second segment with FFmpeg
+        # 3. Slice each 5-second segment with FFmpeg
         for i in range(num_segments):
             seg_num = i + 1
             start_sec = i * segment_duration
@@ -231,7 +231,7 @@ def stitch_master_film(
     genre: str = "Cinematic",
 ) -> str:
     """
-    Downloads all 10-second video clips and master MP3, stitches them sequentially,
+    Downloads all scene video clips and master MP3, stitches them sequentially,
     optionally burns a DirectMemoir preview watermark into the MP4,
     adds master soundtrack, and uploads the final master .mp4 to R2.
     """
@@ -241,7 +241,7 @@ def stitch_master_film(
     supabase: Client = create_client(supabase_url, service_role_key)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        # 1. Download all 10-second video clips
+        # 1. Download all scene video clips
         local_video_paths = []
         normalized_video_paths = []
         concat_list_file = os.path.join(tmp_dir, "concat_list.txt")

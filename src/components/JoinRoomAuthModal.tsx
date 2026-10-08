@@ -191,8 +191,8 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
               {room.project_type === "friends_highlights"
                 ? "⭐ Friends Highlights • Single/Multi-Character Cuts"
                 : room.project_type === "friend_scene"
-                  ? "🎬 44s Friend-Scene • Four 10-second scenes"
-                : "🎬 35s Continuous Micro-Scene • 4 Scenes • Voice & Lip-Sync"}
+                  ? "🎬 24s Friend-Scene • Four 5-second scenes"
+                : `🎬 ${room.scene_count === 4 ? 24 : 19}s Continuous Micro-Scene • ${room.scene_count === 4 ? 4 : 3} Scenes • Voice & Lip-Sync`}
             </Text>
           </View>
 

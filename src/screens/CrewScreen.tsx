@@ -476,6 +476,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   // Short Movies state
   const [shortMovies, setShortMovies] = useState<ShortMovieItem[]>([]);
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
+  const deletedShortMovieIdsRef = useRef(new Map<string, Set<string>>());
   const [isShortMoviesDropdownOpen, setIsShortMoviesDropdownOpen] =
     useState(false);
   const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
@@ -903,6 +904,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         const stories = new Map(
           storyRows.map((story) => [story.movie_id, story]),
         );
+        const hasPrimaryMovieMedia = Boolean(
+          selectedRoom.master_video_url ||
+          selectedRoom.final_video_url ||
+          selectedRoom.block_video_urls?.some(Boolean),
+        );
+        // A stale AsyncStorage entry must not resurrect a deleted database movie.
+        // Older Friends Highlights and a primary room movie with room-level media
+        // do not require a micro_scene_stories row.
+        list = list.filter((movie) =>
+          stories.has(movie.id) ||
+          movie.project_type === "friends_highlights" ||
+          (movie.id === selectedRoom.id && hasPrimaryMovieMedia) ||
+          !["micro_scene", "friend_scene"].includes(movie.project_type),
+        );
         // Reconstruct movies and their assignments created on another crew member's device.
         for (const story of storyRows) {
           if (
@@ -1000,6 +1015,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         });
       }
 
+      const deletedIdsBeforeSave = deletedShortMovieIdsRef.current.get(selectedRoom.id);
+      if (deletedIdsBeforeSave?.size) {
+        list = list.filter((movie) => !deletedIdsBeforeSave.has(movie.id));
+      }
       // Persist the sanitized list
       await AsyncStorage.setItem(storageKey, JSON.stringify(list));
 
@@ -1434,7 +1453,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     currentMovie.story?.project_type === "friend_scene" ||
     (currentMovie.id === selectedRoom?.id &&
       selectedRoom?.project_type === "friend_scene");
-  const sceneSeconds = 10;
+  const sceneSeconds = 5;
 
   // Helper to ensure individual scene clips (like Scene 3) never masquerade as the stitched final cut
   const isIndividualClip = (url: string | null | undefined) => {
@@ -1500,9 +1519,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
     ),
   ).length;
-  const sceneCutDuration = isFriendScene
-    ? requiredScenes * 10
-    : 14.8 + Math.max(0, requiredScenes - 2) * 8.2;
+  const sceneCutDuration = requiredScenes * sceneSeconds;
   const hasStoryCards = Boolean(
     currentMovie.story?.intro_image_url && currentMovie.story?.outro_image_url,
   );
@@ -2048,7 +2065,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               }
 
               const updated = shortMovies.filter((m) => m.id !== movie.id);
+              const deletedIds = deletedShortMovieIdsRef.current.get(selectedRoom.id) || new Set<string>();
+              deletedIds.add(movie.id);
+              deletedShortMovieIdsRef.current.set(selectedRoom.id, deletedIds);
               setShortMovies(updated);
+              // Persist removal before room/store updates trigger a reload from cache.
+              try {
+                await AsyncStorage.setItem(
+                  `@cinerelay_short_movies_${selectedRoom.id}`,
+                  JSON.stringify(updated),
+                );
+              } catch (cacheError) {
+                console.warn("Failed to save deleted short movie list:", cacheError);
+              }
 
               const deletedMovieWasSelected = selectedMovieId === movie.id;
               const isActiveRoomMovie =
@@ -2134,10 +2163,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 });
               }
 
-              await AsyncStorage.setItem(
-                `@cinerelay_short_movies_${selectedRoom.id}`,
-                JSON.stringify(updated),
-              );
               const cacheKeys = await AsyncStorage.getAllKeys();
               const sceneCharacterPrefix = `@cinerelay_scene_char_${selectedRoom.id}_${movie.id}_`;
               await AsyncStorage.multiRemove([
@@ -2409,7 +2434,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   };
 
-  // Direct video clip download handler for individual 10s scene clips and master stitch
+  // Direct video clip download handler for individual 5s scene clips and master stitch
   const handleDownloadMovieClip = (
     videoUrl: string,
     clipTitle: string,
@@ -2487,7 +2512,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     setIsSceneTitleModalOpen(false);
   };
 
-  // Confirm movie title, persist to database & store, create new short movie, and direct user to director workspace
+  // Confirm movie title, generate its story and intro image, then leave scene selection to the user.
   const handleConfirmDirectFirstScene = async () => {
     if (!selectedRoom || isDirectingScene) return;
 
@@ -2536,24 +2561,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       );
       return;
     }
-    const movieClaimResult = await useRoomStore
-      .getState()
-      .claimScene(
-        selectedRoom.id,
-        1,
-        currentUser?.username || "Director",
-        activeMovieId,
-      );
-    if (!movieClaimResult.success) {
-      setIsDirectingScene(false);
-      setDirectingProgress("");
-      Alert.alert(
-        "Could Not Open Scene 1",
-        movieClaimResult.error ||
-          "The movie was created, but its scene reservation could not be confirmed. Please reopen the movie and try again.",
-      );
-      return;
-    }
+    deletedShortMovieIdsRef.current.get(selectedRoom.id)?.delete(activeMovieId);
     const newMovie: ShortMovieItem = {
       id: activeMovieId,
       title: movieAnalysisTitle(story) || sceneTitle,
@@ -2596,18 +2604,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       ...selectedRoom,
       story: movieToLaunch.story || null,
       movie_id: activeMovieId,
-      target_scene_index: 1, // Explicitly target Scene 1 for a new movie!
+      target_scene_index: 1,
       current_scene_title: newMovie.title,
       project_type: "friend_scene",
       scene_count: newMovie.scene_count,
       duration_mode: "30s",
       genre: selectedRoom.genre || "Cinematic",
-      status: "in_progress", // Start directing right away!
-      active_claim_scene_index: 1,
-      active_claim_user_id: currentUser?.id || null,
-      active_claim_username: currentUser?.username || "Director",
-      active_claim_expires_at: movieClaimResult.expires_at || null,
-      scene_claims: movieClaimResult.scene_claims || selectedRoom.scene_claims,
+      status: "lobby",
+      active_claim_scene_index: null,
+      active_claim_user_id: null,
+      active_claim_username: null,
+      active_claim_expires_at: null,
       original_character_a_url: movieToLaunch.original_character_a_url ?? null,
       character_a_url: movieToLaunch.character_a_url ?? null,
       character_b_url: movieToLaunch.character_b_url ?? null,
@@ -2619,12 +2626,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
     try {
       const isOnlyMovie = shortMovies.length === 0;
-      setDirectingProgress("Opening Scene 1...");
       await updateRoom(selectedRoom.id, {
         project_type: "friend_scene",
         duration_mode: "30s",
         genre: updatedRoom.genre,
-        status: "in_progress",
+        status: "lobby",
         current_scene_title: newMovie.title,
         ...(isOnlyMovie
           ? {
@@ -2640,7 +2646,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           : {}),
       });
     } catch (err) {
-      console.warn("Failed to update room mode before directing:", err);
+      console.warn("Failed to update room mode after creating the movie:", err);
     } finally {
       setIsDirectingScene(false);
       setDirectingProgress("");
@@ -2651,8 +2657,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [],
       });
       scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
-      // Direct user straight into the StoryRoom directing screen (bypassing lobby), remembering CrewTab origin
-      onOpenRoom(updatedRoom, true, "CrewTab");
     }
   };
 
@@ -4730,16 +4734,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 <View style={[styles.newMovieFormatOption, styles.newMovieFormatOptionActive]}>
-                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 44s</Text>
+                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 24s</Text>
                   <Text style={styles.newMovieFormatDescription}>
-                    Four 10-second scenes. One simple prompt per scene.
+                    Four 5-second scenes. One simple prompt per scene.
                   </Text>
                 </View>
                 <Text style={styles.modalSub}>
-                  Describe any story idea. AI will create an original Friend-Scene plot, characters, and intro photo from it.
+                  Describe a story idea. AI will create an original plot and intro photo. When they’re ready, tap Scene 1 to start directing.
                 </Text>
 
-                {/* Scene Title Input - Placed right ABOVE Direct First Scene button */}
+                {/* Plot input appears above the story generation button. */}
                 <View style={styles.sceneTitleLabelRow}>
                   <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
                     Your Plot
@@ -4777,7 +4781,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   editable={!isDirectingScene}
                   keyboardAppearance="dark"
                 />
-                {/* Direct First Scene Button - Placed right BELOW Scene Title */}
+                {/* Generate the story and intro image without opening the director. */}
                 <TouchableOpacity
                   style={[
                     styles.modalDirectFirstSceneBtn,
@@ -4804,7 +4808,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     <>
                       <Sparkles size={16} color="#FFF" />
                       <Text style={styles.modalDirectFirstSceneBtnText}>
-                        Direct First Scene (44s Friend-Scene)
+                        Generate Story & Intro
                       </Text>
                       <ArrowRight size={16} color="#FFF" />
                     </>

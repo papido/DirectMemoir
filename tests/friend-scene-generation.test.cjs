@@ -12,7 +12,7 @@ function evaluate(path, context) {
   return exports;
 }
 
-test('rendering Scene 4 first uses the saved friend format, intro photo, and a 10-second prompt', async () => {
+test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5-second prompt', async () => {
   const roomId = '30000000-0000-4000-8000-000000000003';
   const actorId = '10000000-0000-4000-8000-000000000001';
   const intro = 'https://media.example/intro.png';
@@ -86,10 +86,11 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 1
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.totalScenes, 4);
-  assert.equal(falRequest.duration, 10);
+  assert.equal(falRequest.duration, 5);
   assert.equal(falRequest.image_url, intro);
   assert.equal(falRequest.prompt_expansion_mode, 'disabled');
-  assert.ok(falRequest.prompt.endsWith(original));
+  assert.ok(falRequest.prompt.includes(original));
+  assert.match(falRequest.prompt, /spoken sentence in natural English/);
   assert.equal(story.scene_clips['4'].scene_text, original);
   assert.equal(story.scene_clips['4'].reference_image_urls[0], intro);
   assert.equal(story.scene_clips['4'].user_id, actorId);

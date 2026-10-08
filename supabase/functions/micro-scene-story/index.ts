@@ -2,7 +2,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { uploadToR2 } from "../_shared/r2Storage.ts";
 import {
-  MOVIE_ANALYSIS_SCHEMA, MOVIE_ANALYSIS_INSTRUCTION,
+  MOVIE_ANALYSIS_SCHEMA, MOVIE_ANALYSIS_INSTRUCTION, MOVIE_SCENE_KEYS,
   isObject as object, validateMovieAnalysis,
 } from "../_shared/movieAnalysis.ts";
 
@@ -35,7 +35,7 @@ async function readProviderError(response: Response): Promise<string> {
 }
 
 function outroImagePrompt(moral: string) {
-  return `Create a cinematic landscape 16:9, text-free epilogue background for a short film. Reflect this story lesson only through scenery, calm color, light, weather, and inanimate objects: ${moral}. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; no humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Do not depict story events or action. Keep the center visually simple for a separate text overlay. No text, letters, logos, watermarks, panels, or borders.`;
+  return `Create a cinematic widescreen 16:9 landscape, text-free epilogue background for a short film. Reflect this story lesson only through scenery, calm color, light, weather, and inanimate objects: ${moral}. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; no humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Do not depict story events or action. Keep the center visually simple for a separate text overlay. No text, letters, logos, watermarks, panels, or borders.`;
 }
 
 function storySceneCount(story: Record<string, unknown>): number {
@@ -52,7 +52,7 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
     ? MOVIE_ANALYSIS_INSTRUCTION
         .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
         .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
-        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. Plan four independent 10-second moments featuring the same group of friends. Each scene must make sense on its own and scenes can be directed in any order. Keep video_prompt as an optional simple hint, with no mandatory dialogue."
+        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name, give them one simple action beat, and include exactly one short, natural English spoken sentence (about 4–8 words) from that same friend. Write dialogue in English regardless of the plot's language. No other character speaks. No narration or extra dialogue."
     : `${MOVIE_ANALYSIS_INSTRUCTION}\nFor this Micro-Scene, count the words in outro_moral before responding. If it has more than 10 words, rewrite it to 10 words or fewer.`;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -83,12 +83,77 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
   return validateMovieAnalysis(parsed);
 }
 
+async function rewriteFriendScenePrompt(
+  key: string,
+  story: Record<string, any>,
+  sceneIndex: number,
+) {
+  const sceneKey = MOVIE_SCENE_KEYS[sceneIndex - 1];
+  const previousScene = story.movie_analysis?.[sceneKey];
+  if (!sceneKey || !object(previousScene)) throw new Error("Saved scene prompt is unavailable");
+
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-5.6-luna",
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "solo_friend_scene",
+          strict: true,
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["title", "visual_description", "video_prompt"],
+            properties: {
+              title: { type: "string" },
+              visual_description: { type: "string" },
+              video_prompt: { type: "string" },
+            },
+          },
+        },
+      },
+      messages: [
+        {
+          role: "system",
+          content: "Rewrite this saved Friend-Scene as one solo shot. The overall plot has four friends, but this scene must mention and show only one friend: the person who speaks in the saved prompt. Preserve that speaker's name, one action, and dialogue meaning. The attached intro photo is the exact room for this scene. Describe and stage the action inside that same room, preserving its layout and decor; do not move the scene elsewhere or show an exterior. Remove all other names, group references, and actions involving other people from both scene fields. The video prompt must include exactly one short natural English sentence spoken by the featured person and no other dialogue. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera lens. Do not add characters, crowds, narration, or extra actions. Return concise text in the supplied JSON schema.",
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ plot: story.seed_text, scene: previousScene }),
+            },
+            {
+              type: "image_url",
+              image_url: { url: story.intro_image_url },
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  if (!response.ok) throw new Error(`Scene prompt refresh failed (${response.status})`);
+  const result = await response.json();
+  const content = result.choices?.[0]?.message?.content;
+  if (typeof content !== "string") throw new Error("Scene prompt refresh returned no JSON");
+  const rewritten = JSON.parse(content);
+  if (!object(rewritten) || ["title", "visual_description", "video_prompt"].some((field) =>
+    typeof rewritten[field] !== "string" || !rewritten[field].trim())) {
+    throw new Error("Scene prompt refresh returned incomplete scene text");
+  }
+  return { sceneKey, rewritten };
+}
+
 async function generateCard(falKey: string, roomId: string, movieId: string, kind: "intro" | "outro", prompt: string) {
   const response = await fetch("https://fal.run/fal-ai/flux/schnell", {
     method: "POST",
     headers: { Authorization: `Key ${falKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       prompt,
+      // Keep both story cards in the same widescreen format as the movie.
       image_size: "landscape_16_9",
       num_inference_steps: 4,
       num_images: 1,
@@ -168,6 +233,27 @@ Deno.serve(async (req) => {
       return reply({ story });
     }
 
+    if (body.action === "refresh_solo_scene") {
+      if (!existing || existing.project_type !== "friend_scene") {
+        return reply({ error: "Friend-Scene story not found" }, 404);
+      }
+      if (typeof existing.intro_image_url !== "string" || !existing.intro_image_url.startsWith("https://")) {
+        return reply({ error: "Friend-Scene intro image is unavailable" }, 409);
+      }
+      const scene = Number(body.scene);
+      if (!Number.isInteger(scene) || scene < 1 || scene > 4) {
+        return reply({ error: "Invalid scene" }, 400);
+      }
+      const { sceneKey, rewritten } = await rewriteFriendScenePrompt(openaiKey, existing, scene);
+      const analysis = { ...existing.movie_analysis, [sceneKey]: rewritten };
+      const { data: story, error } = await admin.from("micro_scene_stories").update({
+        movie_analysis: analysis,
+        updated_at: new Date().toISOString(),
+      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+      if (error) throw error;
+      return reply({ story });
+    }
+
     if (body.action === "create") {
       if (existing) return reply({ story: existing });
       if (body.projectType !== "friend_scene") {
@@ -177,7 +263,7 @@ Deno.serve(async (req) => {
       if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
       const introUrl = await generateCard(falKey, roomId, movieId, "intro",
-        `Create a cinematic landscape 16:9 opening image for "${analysis.movie_title}". Use the intro hook and opening scene only to guide the scenery, setting, architecture, weather, lighting, and inanimate objects. Make it an environment-only establishing image; do not illustrate people or actions described in the story. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame naturally with scenery; do not reserve blank space for text. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`);
+        `Create a cinematic widescreen 16:9 opening still for "${analysis.movie_title}", viewed from inside a building. Show one richly detailed interior room or hallway suited to the story, with visible interior walls, floor, ceiling, doors, furnishings, and practical lighting. Use the plot and intro hook to guide the room's design and atmosphere, but reinterpret outdoor plot locations as an appropriate indoor space. The camera must be clearly indoors; show no exterior facade, outdoor vista, landscape, sky, or nature panorama. Make it an environment-only establishing image; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame with the interior; do not reserve blank space for text. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`);
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,

@@ -82,6 +82,10 @@ export async function recordMicroSceneInput(roomId: string, movieId: string, sce
   return invokeStory({ action: "scene", roomId, movieId, scene, prompt });
 }
 
+export async function refreshSoloFriendScene(roomId: string, movieId: string, scene: number) {
+  return (await invokeStory({ action: "refresh_solo_scene", roomId, movieId, scene })).story;
+}
+
 export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
   return invokeStory({ action: "retry_outro", roomId, movieId });
 }

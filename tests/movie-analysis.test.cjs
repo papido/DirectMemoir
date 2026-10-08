@@ -259,7 +259,7 @@ test('Friend-Scene saves any scene first and preserves simple input', async () =
   assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
 });
 
-test('Friend-Scene expansion retains dialogue and photo character references verbatim', async () => {
+test('Friend-Scene expansion preserves scene context and directs English dialogue', async () => {
   const { expandFriendScenePrompt } = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch });
   const original = 'C1, the friend on the left, says "Jom, kita pergi!" while C2 waves.';
   let request;
@@ -267,10 +267,10 @@ test('Friend-Scene expansion retains dialogue and photo character references ver
     request = JSON.parse(init.body);
     return Response.json({ choices: [{ message: { content: JSON.stringify({ camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }) } }] });
   });
-  assert.ok(prompt.endsWith(original));
-  assert.match(prompt, /10-second/);
+  assert.ok(prompt.includes(original));
+  assert.match(prompt, /5-second/);
   assert.match(prompt, /exact faces/);
-  assert.match(prompt, /Do not translate, paraphrase/);
+  assert.match(prompt, /spoken sentence in natural English/);
   assert.equal(request.messages[1].content[1].image_url.url, 'https://images.example/intro.png');
   assert.ok(request.messages[1].content[0].text.endsWith(original));
   await assert.rejects(expandFriendScenePrompt('key', '', 'https://images.example/intro.png'), /Write a scene prompt/);

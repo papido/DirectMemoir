@@ -1318,6 +1318,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         }
 
         // Only user manually pressing "Stitch Final Cut" in CrewScreen triggers the final master stitch
+        // Scene generation continues in the background after the director returns to Film Crew.
         get().startMediaGeneration(
           activeRoom.id,
           Math.ceil(currentTurnNumber / 3),
@@ -1367,7 +1368,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         generatingMovieId: targetMovieId,
         generationStage: 1,
         extractedFrames: [],
-        generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 10s scene with voice lip-sync...`,
+        generationProgress: `[Scene ${sceneNum}/${totalScenes}] Directing 5s scene with voice lip-sync...`,
         activeRoom: {
           ...(activeRoom || ({} as StoryRoom)),
           target_scene_index: sceneNum,
@@ -1376,7 +1377,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         },
       });
 
-      // Deduct 1 credit for every 10-second scene render or retake
+      // Deduct 1 credit for every 5-second scene render or retake
       // The generation endpoint atomically reserves and settles this credit.
 
       // Edge Function call in parallel
@@ -1410,7 +1411,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           get().userRooms.find((r) => r.id === targetRoomId) ||
           activeRoom;
 
-        // Extract screenshot of the last second (~9.5s) of this generated scene video
+        // Extract a near-final screenshot (~4.8s) of this generated scene video
         // This will be chained as the starting reference photo for the subsequent scene!
         let extractedLastFrame: string | null = null;
         if (

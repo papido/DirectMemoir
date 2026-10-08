@@ -30,7 +30,7 @@ export function isFrameScreenshot(url: string | null | undefined): boolean {
 }
 
 /**
- * Extracts screenshot of the last second (~9.5s timestamp) of a 10s video clip
+ * Extracts a frame near the end of a 5s video clip
  * and uploads it to R2 to replace lead character photo input
  * for visual reference continuity into subsequent scenes.
  */
@@ -41,8 +41,8 @@ export async function extractLastFrameFromVideo(
 ): Promise<string | null> {
   if (!videoUrl) return null;
 
-  // Prioritize the final second (9500ms - 9000ms) where all characters look directly at the camera
-  const timestamps = [9500, 9200, 9000, 8800, 8500, 8000, 7000, 6000];
+  // Sample near the final second, with earlier fallbacks for short or rounded clips.
+  const timestamps = [4800, 4600, 4400, 4200, 4000, 3800, 3500, 3000];
   for (const time of timestamps) {
     try {
       const result = await VideoThumbnails.getThumbnailAsync(videoUrl, {
@@ -65,4 +65,3 @@ export async function extractLastFrameFromVideo(
 
   return null;
 }
-

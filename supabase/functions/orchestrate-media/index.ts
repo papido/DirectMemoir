@@ -5,7 +5,7 @@ import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
 import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
 
 // Supabase Deno Edge Function: orchestrate-media
-// Orchestrates Character A & Character B visual consistency, 10s audio segment mapping,
+// Orchestrates Character A & Character B visual consistency and scene audio mapping,
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
@@ -385,7 +385,7 @@ async function generateMedia(req: Request): Promise<Response> {
     if (savedMovieFormatError) throw savedMovieFormatError;
     if (savedMovieFormat?.project_type) room.project_type = savedMovieFormat.project_type;
     const isFriendScene = room.project_type === "friend_scene";
-    const sceneSeconds = 10;
+    const sceneSeconds = 5;
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
     const totalScenes = isFriendScene ? 4 : isFriendsHighlights
@@ -436,7 +436,7 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       if (clips.length === 1 && body.exportClean === true) {
         // Scene sources are already clean. The metered guard charges for access
-        // to the clean save; re-encoding would shorten a 10-second scene.
+        // to the clean save; re-encoding would shorten the generated scene.
         return Response.json({ success: true, exportUrl: clips[0] }, { headers: corsHeaders });
       }
       const { data: exportStory, error: exportStoryError } = await supabase
@@ -724,7 +724,7 @@ async function generateMedia(req: Request): Promise<Response> {
     }
 
     // Determine target turn to process:
-    // Every project type (Micro-Scene or Friends Highlights) processes 10-second scene turns
+    // Every project type renders scene turns at the configured scene duration.
     let currentBlockTurns: TurnData[] = [];
     let startTurnIdx = 0;
     let targetTurnNumber = turnIndex || (allTurns ? allTurns.length : 1);
@@ -887,7 +887,7 @@ async function generateMedia(req: Request): Promise<Response> {
     );
 
     console.log(
-      `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (10s Cut)`,
+      `🎬 [orchestrate-media] ${isFriendsHighlights ? "Friends Highlights" : "Micro-Scene"} "${room.title}" - Generating Scene ${targetTurnNumber}/${totalScenes} (${sceneSeconds}s Cut)`,
     );
 
     // The outer request guard reserves credits before any generation work.
@@ -1255,13 +1255,13 @@ async function generateMedia(req: Request): Promise<Response> {
         );
       } else if (falKey && !forceMock) {
         // =========================================================================
-        // UNIFIED 10-SECOND CINEMATIC SCENE (Continuous Motion & Lead Character)
+        // UNIFIED 5-SECOND CINEMATIC SCENE (One clear action beat)
         // =========================================================================
         const t = currentBlockTurns[i];
         const priorTurns = allTurns.filter(
           (pt: TurnData) => pt.turn_index < overallSceneIdx,
         );
-        // Visual Continuity Anchor without leaking previous action sequences into the current 10s video
+        // Visual continuity anchor without leaking previous action sequences into the current clip
         const priorContext =
           priorTurns.length > 0
             ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
@@ -1288,12 +1288,12 @@ async function generateMedia(req: Request): Promise<Response> {
         // - For Micro-Scene: Chains from previousLastFrameUrl if scene > 1, or uses characterA.
         if (isFriendScene) {
           sceneStartingImage = introSceneReferenceUrl;
-          charAnchor = "Keep every pictured character's exact visual identity from the intro photo.";
+          charAnchor = "Use the intro photo as the exact starting frame and preserve its same indoor location throughout the shot. Place exactly one person in that room, facing the camera; keep all other people offscreen.";
         } else if (isFriendsHighlights) {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
             charAnchor =
-              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity throughout the 5-second scene.";
             console.log(
               `🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`,
             );
@@ -1306,7 +1306,7 @@ async function generateMedia(req: Request): Promise<Response> {
             sceneStartingImage = characterA;
             charAnchor = isIntroSceneReference
               ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
-              : "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity from the starting image throughout the 10-second scene.";
+              : "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity throughout the 5-second scene.";
             console.log(
               `🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`,
             );
@@ -1340,24 +1340,14 @@ async function generateMedia(req: Request): Promise<Response> {
         const basePrompt = isFriendScene
           ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", introSceneReferenceUrl!)
           : movieAnalysis
-          ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nStandalone 10-second continuous cinematic scene cut.`.trim()
-          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+          ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Dialogue must be spoken in natural English, translating any source line as needed. That person speaks one short sentence; no other speaker, narration, or extra dialogue. Avoid multi-step action.`.trim()
+          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` One speaker only; say this line in natural English, translating if needed: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat. Any dialogue must be in English; only the visible person speaks and all others stay silent.`.trim();
 
-        const isFinalScene = overallSceneIdx >= totalScenes;
-        let scenePrompt = basePrompt;
-        if (isFriendScene || movieAnalysis || isFriendsHighlights || isFinalScene) {
-          // Friends Highlights or Final Scene: direct action naturally without forced freeze-in-place directives
-          scenePrompt = basePrompt;
-        } else if (
-          !basePrompt.toLowerCase().includes("freeze in place") &&
-          !basePrompt.toLowerCase().includes("look straight into the camera") &&
-          !basePrompt.toLowerCase().includes("look directly at the camera")
-        ) {
-          scenePrompt = `${basePrompt} In the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
-        }
+        // Keep every clip to one readable action beat without a forced ending pose.
+        const scenePrompt = basePrompt;
 
         console.log(
-          `🎬 [Scene ${overallSceneIdx}] Triggering 10s scene with Fal.ai MiniMax H3 Max Turbo:`,
+          `🎬 [Scene ${overallSceneIdx}] Triggering ${sceneSeconds}s scene with Fal.ai MiniMax H3 Max Turbo:`,
         );
         console.log(
           `- Reference Image Input: ${sceneStartingImage || "none (text-to-video)"}`,
@@ -1703,7 +1693,7 @@ async function generateMedia(req: Request): Promise<Response> {
         }
       }
 
-      // Clean up temporary 10s audio segments
+      // Clean up temporary audio segments
       if (room.audio_track_id) {
         try {
           await supabase
@@ -1759,7 +1749,7 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       console.log(
-        `✅ [Scene ${targetTurnNumber} Done] 10s video saved. Ready for next scene.`,
+        `✅ [Scene ${targetTurnNumber} Done] ${sceneSeconds}s video saved. Ready for next scene.`,
       );
     }
 

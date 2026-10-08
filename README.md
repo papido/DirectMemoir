@@ -2,7 +2,7 @@
 
 **DirectMemoir** is a collaborative turn-based mobile application where friends
 make short films together. New Friend-Scenes include an intro card, four generated
-10-second scenes, and an epilogue card; friends can join the writers' room through
+5-second scenes, and an epilogue card; friends can join the writers' room through
 **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
@@ -14,8 +14,8 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
 ## 🌟 Key Features
 
 1. **Collaborative Turn-Based Writers Room**:
-   - **Friend-Scene:** An intro, four 10-second scenes, and an outro make a
-     44-second movie. The backend reserves each scene for a crew member when
+   - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
+     24-second movie. The backend reserves each scene for a crew member when
      the movie is created. Later scenes unlock after the previous scene is
      generated. Each scene starts with one empty prompt field and optional **Fill Hints**. AI
      adds filming direction while retaining the submitted prompt and dialogue
@@ -47,7 +47,7 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
      composes a soundtrack locked to the room's genre, BPM, and
      musical key.
    - **Stage 3 (Sequential Video Chaining):** Fal.ai MiniMax Image-to-Video
-     renders 4 continuous 10-second scenes.
+     renders 4 continuous 5-second scenes.
    - **Stage 4 (Master Synchronization):** Combines audio, video, and lyrics
      into a synchronized master cut.
 
@@ -82,7 +82,7 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
   - `orchestrate-media`: multi-engine AI generation & fallback simulation.
   - `revenuecat-webhook`: server-side webhook validation & credit ledger.
 - **AI Integrations:** OpenAI / Anthropic (script & lyrics), Suno / MiniMax
-  Music (soundtrack), Fal.ai MiniMax Video (10s video clips).
+  Music (soundtrack), Fal.ai MiniMax Video (5s video clips).
 
 ---
 
@@ -208,7 +208,7 @@ per movie. Existing Micro-Scene records remain readable.
 Fal.ai's `fal-ai/flux/schnell` generates a 16:9 scenery-only intro image and
 an outro image from the saved lesson after Scene 4. Each scene editor starts
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
-MiniMax H3 Max Turbo image-to-video for a 10-second shot, referencing the intro
+MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.
 The FFmpeg worker includes both images as two-second title and lesson cards
 in the final cut. Configure `OPENAI_API_KEY`, `FAL_KEY`, and the R2 secrets for

@@ -152,7 +152,7 @@ export interface StoryTurn {
   watermarked_clip_url?: string | null;
   last_frame_url?: string | null; // Extracted last frame of this clip
   reference_image_urls?: string[]; // Reference images used for this turn
-  audio_segment_url?: string | null; // 10s audio segment for this turn
+  audio_segment_url?: string | null; // Audio segment for this scene
   shot_1_subject?: string | null;
   shot_1_camera?: string | null;
   shot_1_action?: string | null;

@@ -223,11 +223,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       Friend-Scene
                     </Text>
                     <View style={styles.durationBadge}>
-                      <Text style={styles.durationBadgeText}>44s</Text>
+                      <Text style={styles.durationBadgeText}>24s</Text>
                     </View>
                   </View>
                   <Text style={styles.modeToggleSubText}>
-                    Create an intro, four 10-second scenes, and an outro with your friends.
+                    Create an intro, four 5-second scenes, and an outro with your friends.
                   </Text>
                 </View>
               </View>
@@ -235,7 +235,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <Text style={styles.heroTitle}>Direct a Friend-Scene With Friends</Text>
             <Text style={styles.heroDesc}>
-              Make a 44-second movie with friends. Choose a scene and direct it with a simple prompt.
+              Make a 24-second movie with friends. Choose a scene and direct it with a simple prompt.
             </Text>
 
             <TouchableOpacity
@@ -251,7 +251,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
               <Text style={styles.createBtnText}>
-                Start Friend-Scene (44s)
+                Start Friend-Scene (24s)
               </Text>
             </TouchableOpacity>
           </View>

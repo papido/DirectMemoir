@@ -58,7 +58,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const turnSlots = Array.from({ length: totalSlotsCount }).map((_, i) => ({
     index: i + 1,
-    title: `Scene ${i + 1} (${i * 10}s - ${(i + 1) * 10}s)`,
+    title: `Scene ${i + 1} (${i * 5}s - ${(i + 1) * 5}s)`,
     desc:
       i === 0
         ? "The Hook & Exposition"
@@ -117,8 +117,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             >
               <Text style={[styles.genreBadgeText, { color: "#22D3EE" }]}>
                 {room.project_type === "friend_scene"
-                  ? "🎬 44s Friend-Scene (4 Scenes • 10 seconds each)"
-                  : "🎬 35s Micro-Scene (4 Scenes • 10 seconds each)"}
+                  ? "🎬 24s Friend-Scene (4 Scenes • 5 seconds each)"
+                  : `🎬 ${room.scene_count === 4 ? 24 : 19}s Micro-Scene (${room.scene_count === 4 ? 4 : 3} Scenes • 5 seconds each)`}
               </Text>
             </View>
           )}
@@ -127,8 +127,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             {isEnsemble
               ? `Ensemble Directing Room (${members.length} Directors)`
               : room.project_type === "friend_scene"
-                ? "Friend-Scene crew room (4 scenes, 44s movie)"
-                : "Turn-Based Writers Room (4 Scenes = 35s Micro-Scene)"}
+                ? "Friend-Scene crew room (4 scenes, 24s movie)"
+                : `Turn-Based Writers Room (${room.scene_count === 4 ? "4 Scenes = 24s" : "3 Scenes = 19s"} Micro-Scene)`}
           </Text>
         </View>
 

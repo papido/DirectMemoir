@@ -70,7 +70,10 @@ import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
 import { movieSceneCount } from "../utils/movieScenes";
 import { movieAnalysisScene } from "../utils/movieAnalysis";
-import { createMicroSceneStory } from "../services/microSceneStory";
+import {
+  createMicroSceneStory,
+  refreshSoloFriendScene,
+} from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 
@@ -170,6 +173,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     useRoomStore();
   const [sceneText, setSceneText] = useState("");
   const [movieSceneDescription, setMovieSceneDescription] = useState("");
+  const [isRefreshingSoloPrompt, setIsRefreshingSoloPrompt] = useState(false);
   const [currentProjectType, setCurrentProjectType] = useState<ProjectType>(
     room.project_type || "micro_scene",
   );
@@ -180,7 +184,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const isFriendsHighlights =
     (room.project_type || currentProjectType) === "friends_highlights";
   const isFriendScene = (room.project_type || currentProjectType) === "friend_scene";
-  const sceneSeconds = 10;
+  const sceneSeconds = 5;
   const maxTurns = movieSceneCount(
     room.project_type || currentProjectType,
     room.scene_count,
@@ -228,6 +232,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     isFriendsScene2PlusNew ? "" : room.character_b_desc || "",
   );
   const [isSavingChar, setIsSavingChar] = useState(false);
+  const [isSubmittingRender, setIsSubmittingRender] = useState(false);
   const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
@@ -247,7 +252,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     setLoadedMovieStory(room.story || null);
     setMovieStoryError(null);
     setIsLoadingMovieStory(false);
-    if (isFriendsHighlights || room.story || room.id.startsWith("room_")) return;
+    if (
+      isFriendsHighlights ||
+      (room.story && !isFriendScene) ||
+      room.id.startsWith("room_")
+    ) return;
     let cancelled = false;
     setIsLoadingMovieStory(true);
     const loadStory = async () => {
@@ -267,7 +276,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     };
     void loadStory();
     return () => { cancelled = true; };
-  }, [room.id, activeMovieId, isFriendsHighlights, room.story, movieStoryRetry]);
+  }, [room.id, activeMovieId, isFriendsHighlights, isFriendScene, room.story, movieStoryRetry]);
 
   React.useEffect(() => {
     let isMounted = true;
@@ -546,8 +555,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   useEffect(() => {
     if (isFriendScene) setSceneText("");
     else if (movieScenePrompt) setSceneText(movieScenePrompt);
+  }, [activeMovieId, currentTurnIndex, movieScenePrompt, isFriendScene]);
+  useEffect(() => {
     setMovieSceneDescription(movieScene?.visual_description || "");
-  }, [activeMovieId, currentTurnIndex, movieScenePrompt, movieScene?.visual_description]);
+  }, [activeMovieId, currentTurnIndex, movieScene?.visual_description]);
   const directorPhoto = currentUser?.avatar_url?.startsWith("https://") &&
     !currentUser.avatar_url.includes("dicebear.com")
       ? currentUser.avatar_url
@@ -569,16 +580,42 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       ]
     : null;
 
-  // Autofill placeholder hints:
-  // - Friends Highlights: Solo 1-person cinematic spotlight showcase rotating through diverse cinematic themes
-  // - Micro-Scene: saved movie analysis prompt, with legacy scene hints as fallback
-  const handleFillHint = () => {
+  // Fill the prompt from saved movie analysis when available; use legacy hints otherwise.
+  const handleFillHint = async () => {
     if (isFriendScene) {
+      if (movieScene) {
+        if (isRefreshingSoloPrompt) return;
+        setIsRefreshingSoloPrompt(true);
+        try {
+          const refreshedStory = await refreshSoloFriendScene(
+            room.id,
+            activeMovieId,
+            currentTurnIndex,
+          );
+          const refreshedScene = movieAnalysisScene(
+            refreshedStory,
+            currentTurnIndex,
+          );
+          if (refreshedScene) {
+            setLoadedMovieStory(refreshedStory);
+            setMovieSceneDescription(refreshedScene.visual_description);
+            setSceneText(refreshedScene.video_prompt);
+          }
+        } catch (error) {
+          Alert.alert(
+            "Prompt Refresh Failed",
+            error instanceof Error ? error.message : "Please try again.",
+          );
+        } finally {
+          setIsRefreshingSoloPrompt(false);
+        }
+        return;
+      }
       const hints = [
-        'The friend on the left smiles and says, "We finally made it!"',
-        "The friends in the photo share a high five and laugh.",
-        "The friend on the right points into the distance as everyone looks over.",
-        'The friends wave together and say, "See you on our next adventure!"',
+        'Front-facing, eye-level medium close-up of one friend smiling and saying, "We finally made it!"',
+        'Front-facing, eye-level medium close-up of one friend raising a hand and saying, "We did it together!"',
+        'Front-facing, eye-level medium close-up of one friend pointing aside and saying, "Look, it is just over there!"',
+        'Front-facing, eye-level medium close-up of one friend waving and saying, "See you on our next adventure!"',
       ];
       setSceneText(hints[currentTurnIndex - 1]);
       return;
@@ -602,7 +639,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       setShot1Dialogue(theme.dialogue(actorName));
       setShot1Sound(theme.sound);
     } else {
-      // 23s Micro-Scene: 2-Person Standoff (Leo & Mia)
+      // Micro-Scene hint: 2-Person Standoff (Leo & Mia)
       if (currentTurnIndex === 1) {
         setShot1Subject(
           "Leo and Mia standing at the breakroom, looking and spotting a single glazed doughnut in an open pink pastry box, on a quite far counter at the central kitchen island.",
@@ -685,7 +722,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [previewFrameModalVisible, setPreviewFrameModalVisible] =
     useState(false);
 
-  // Auto-extract last-second screenshot (~9.5s) from previous scene if not yet captured
+  // Auto-extract a near-final screenshot (~4.8s) from the previous scene if not yet captured
   React.useEffect(() => {
     if (
       !isFriendsHighlights && !isFriendScene &&
@@ -982,7 +1019,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       .replace(/\b[Cc]2\b/g, "Character 2");
   };
 
-  const format10sPrompt = () => {
+  const format5sPrompt = () => {
     if (isFriendScene) return sceneText.trim();
     if (movieScene) return sceneText.trim() || movieScene.video_prompt;
     const sSubject =
@@ -996,17 +1033,12 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       "Engages naturally in the scene with expressive movement and presence.";
     const sDialogue = expandCharacterShorthand(shot1Dialogue.trim());
     const sSound = expandCharacterShorthand(shot1Sound.trim());
-    const isFinalScene = currentTurnIndex >= maxTurns;
-    const finalEnding =
-      isFriendsHighlights || isFinalScene
-        ? ""
-        : "\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with only face and upper body cropped, without any sound.";
-
-    return `[10-Second Cinematic Scene Directing]
+    return `[5-Second Cinematic Scene Directing]
+Show exactly one person; keep everyone else offscreen with no crowds or background people.
 Subject: ${sSubject}
 Camera: ${sCamera}
-Action: ${sAction}
-${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` : ""}${finalEnding}`.trim();
+Action: One simple, readable action that can complete within five seconds. ${sAction}
+${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` : ""}`.trim();
   };
 
   const hasReadableImage = (uri: string): Promise<boolean> =>
@@ -1051,13 +1083,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
       finalPrompt = sceneText.trim();
       shotData = { shot_1_action: finalPrompt };
     } else if (movieScene) {
-      finalPrompt = format10sPrompt();
+      finalPrompt = format5sPrompt();
       shotData = {
         shot_1_subject: movieSceneDescription.trim() || movieScene.visual_description,
         shot_1_action: finalPrompt,
       };
     } else if (isDirectedScene) {
-      finalPrompt = format10sPrompt();
+      finalPrompt = format5sPrompt();
 
       const sSubject =
         expandCharacterShorthand(shot1Subject.trim()) ||
@@ -1291,19 +1323,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           : room.reference_images || [],
     };
 
+    setIsSubmittingRender(true);
     const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
     if (ok) {
-      setSceneText("");
-      setShot1Subject("");
-      setShot1Camera("");
-      setShot1Action("");
-      setShot1Dialogue("");
-      setShot1Sound("");
-      setShot1AudioUrl(null);
-
       // Always return back to Film Crew screen after submitting video prompt
       onBack();
     } else {
+      setIsSubmittingRender(false);
       Alert.alert("Scene Could Not Start", useRoomStore.getState().error || "Please try again.");
     }
   };
@@ -1650,8 +1676,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             {currentProjectType === "friends_highlights"
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
               : currentProjectType === "friend_scene"
-                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 44s Friend-Scene`
-              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns === 4 ? "35s" : "23s"} Micro-Scene`}
+                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Friend-Scene`
+              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Micro-Scene`}
           </Text>
         </View>
         <CreditBadge />
@@ -1811,7 +1837,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                       </View>
                     </View>
                     <Text style={styles.leadCharDescPreview} numberOfLines={2}>
-                      Last-second screenshot of Scene {prevSceneIndex} (~9.5s).
+                      Near-final screenshot of Scene {prevSceneIndex} (~4.8s).
                       Replaces lead character photo input to ensure seamless
                       visual continuity into Scene {currentTurnIndex}.
                     </Text>
@@ -1844,7 +1870,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                       Capturing Scene {prevSceneIndex} Last Second...
                     </Text>
                     <Text style={styles.emptyLeadCharSub}>
-                      Extracting 9.5s screenshot as reference photo for Scene{" "}
+                      Extracting 4.8s screenshot as reference photo for Scene{" "}
                       {currentTurnIndex}
                     </Text>
                   </View>
@@ -2105,7 +2131,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             </Text>
           </View>
 
-          {/* 10s Scene Studio Header Actions */}
+          {/* 5s Scene Studio Header Actions */}
           <View style={styles.directorActionRow}>
             <View
               style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
@@ -2116,10 +2142,17 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               <TouchableOpacity
                 style={styles.fillHintBtn}
                 onPress={handleFillHint}
+                disabled={isRefreshingSoloPrompt}
                 activeOpacity={0.7}
               >
-                <Sparkles size={11} color="#FACC15" />
-                <Text style={styles.fillHintBtnText}>Fill Hints</Text>
+                {isRefreshingSoloPrompt ? (
+                  <ActivityIndicator size="small" color="#FACC15" />
+                ) : (
+                  <Sparkles size={11} color="#FACC15" />
+                )}
+                <Text style={styles.fillHintBtnText}>
+                  {isRefreshingSoloPrompt ? "Refreshing" : "Fill Hints"}
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -2139,14 +2172,14 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
             </TouchableOpacity>
           </View>
 
-          {/* Live 10s Prompt Template Preview */}
+          {/* Live 5s Prompt Template Preview */}
           {showPromptPreview && (
             <View style={styles.promptPreviewCard}>
               <Text style={styles.promptPreviewTitle}>
-                {isFriendScene ? "YOUR SCENE PROMPT:" : "ASSEMBLED 10s PROMPT TEMPLATE:"}
+                {isFriendScene ? "YOUR SCENE PROMPT:" : "ASSEMBLED 5s PROMPT TEMPLATE:"}
               </Text>
               <Text style={styles.promptPreviewContent}>
-                {format10sPrompt()}
+                {format5sPrompt()}
               </Text>
             </View>
           )}
@@ -2174,7 +2207,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
                 numberOfLines={6}
                 value={sceneText}
                 onChangeText={setSceneText}
-                placeholder="Describe what happens, including any dialogue."
+                placeholder="Describe one visible friend facing the camera, one quick action, and one short English sentence. Keep everyone else offscreen."
                 placeholderTextColor={THEME.colors.textDim}
                 keyboardAppearance="dark"
                 maxLength={6000}
@@ -2269,7 +2302,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
 
             {/* 3. Action */}
             <Text style={styles.fieldLabel}>
-              3. Action & Performance (10s continuous motion)
+              3. Action & Performance (5s continuous motion)
             </Text>
             <TextInput
               style={[styles.fieldInput, styles.fieldInputMulti]}
@@ -2339,13 +2372,13 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              (isLoading || isSavingChar || isLoadingMovieStory || !!movieStoryError) && styles.disabledSubmitBtn,
+              (isLoading || isSubmittingRender || isSavingChar || isLoadingMovieStory || !!movieStoryError) && styles.disabledSubmitBtn,
             ]}
             onPress={handleSubmit}
-            disabled={isLoading || isSavingChar || isLoadingMovieStory || !!movieStoryError}
+            disabled={isLoading || isSubmittingRender || isSavingChar || isLoadingMovieStory || !!movieStoryError}
             activeOpacity={0.8}
           >
-            {isLoading ? (
+            {isLoading || isSubmittingRender ? (
               <ActivityIndicator color="#FFF" />
             ) : (
               <>
@@ -2359,7 +2392,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
         </View>
       </ScrollView>
 
-      {/* 10-Second Scene Video Preview Modal */}
+      {/* 5-Second Scene Video Preview Modal */}
       {previewVideoUrl && (
         <ScenePreviewModal
           videoUrl={previewVideoUrl}
@@ -2405,7 +2438,7 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
               >
                 <Film size={18} color="#06B6D4" />
                 <Text style={styles.fullFrameModalTitle}>
-                  Scene {prevSceneIndex} Final Frame (9.5s Screenshot)
+                  Scene {prevSceneIndex} Final Frame (4.8s Screenshot)
                 </Text>
               </View>
               <TouchableOpacity
