@@ -11,7 +11,7 @@ import { THEME } from '../constants/theme';
 
 export type MainTabParamList = {
   HomeTab: undefined;
-  CrewTab: { openCreate?: boolean; createRequestId?: number; selectedRoomId?: string } | undefined;
+  CrewTab: { openCreate?: boolean; movieType?: "micro_scene" | "friend_scene"; createRequestId?: number; selectedRoomId?: string } | undefined;
   ProfileTab: undefined;
 };
 
@@ -69,8 +69,8 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
         {({ navigation }) => (
           <HomeScreen
             onOpenCreate={onOpenCreate}
-            onOpenCrew={(openCreate) => {
-              navigation.navigate('CrewTab', { openCreate, createRequestId: Date.now() });
+            onOpenCrew={(openCreate, movieType) => {
+              navigation.navigate('CrewTab', { openCreate, movieType: movieType || "micro_scene", createRequestId: Date.now() });
             }}
             onOpenCrewRoom={(roomId) => {
               navigation.navigate('CrewTab', { selectedRoomId: roomId });

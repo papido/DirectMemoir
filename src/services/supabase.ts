@@ -271,32 +271,54 @@ export async function invokeOrchestrateMedia(
         if ((error as any).context) {
           try {
             const errorContext = (error as any).context;
-            if (typeof errorContext.json === "function") {
-              const jsonBody = await errorContext.json();
+            // Read a clone as text so non-JSON gateway responses are retained
+            // too. Calling json() first consumes the response and hides the
+            // useful body when Supabase returns plain text or an HTML timeout.
+            const response =
+              typeof errorContext.clone === "function"
+                ? errorContext.clone()
+                : errorContext;
+            const responseText =
+              typeof response.text === "function"
+                ? await response.text()
+                : "";
+            let responseBody: any = null;
+            try {
+              responseBody = responseText ? JSON.parse(responseText) : null;
+            } catch {
+              // The gateway may return non-JSON text; show it below.
+            }
+            const status = response.status;
+            const errorCode = response.headers?.get?.("sb-error-code");
+            if (responseBody) {
               console.error(
                 "🔴 [orchestrate-media] Edge function error response body:",
-                jsonBody,
+                responseBody,
               );
-              if (jsonBody?.error === "content_policy_violation") {
+              if (responseBody?.error === "content_policy_violation") {
                 const violationErr = new Error(
-                  jsonBody.reason || "Prompt violated content safety policy.",
+                  responseBody.reason || "Prompt violated content safety policy.",
                 );
                 (violationErr as any).isContentViolation = true;
-                (violationErr as any).contentViolation = jsonBody;
+                (violationErr as any).contentViolation = responseBody;
                 throw violationErr;
               }
-              if (jsonBody?.code === "generation_timeout_refunded") {
+              if (responseBody?.code === "generation_timeout_refunded") {
                 (error as any).isGenerationTimeout = true;
               }
-              if (typeof jsonBody?.error === "string") {
-                error.message = jsonBody.error;
+              if (typeof responseBody?.error === "string") {
+                error.message = responseBody.error;
               }
-            } else if (typeof errorContext.text === "function") {
-              const textBody = await errorContext.text();
+            } else if (responseText) {
               console.error(
                 "🔴 [orchestrate-media] Edge function error response text:",
-                textBody,
+                responseText,
               );
+              error.message = responseText.slice(0, 500);
+            } else if (status || errorCode) {
+              error.message = `Scene rendering request failed${
+                status ? ` (HTTP ${status})` : ""
+              }${errorCode ? ` [${errorCode}]` : ""}.`;
             }
           } catch (parseErr: any) {
             if (parseErr?.isContentViolation) throw parseErr;

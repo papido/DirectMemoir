@@ -9,7 +9,7 @@ import {
   deleteCrewRoomWithMedia,
 } from "../services/supabase";
 import { extractLastFrameFromVideo } from "../services/videoFrame";
-import { createMicroSceneStory, advanceMicroSceneStory } from "../services/microSceneStory";
+import { createMicroSceneStory, recordMicroSceneInput } from "../services/microSceneStory";
 import { movieSceneCount } from "../utils/movieScenes";
 import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { useAuthStore, generateUUID } from "./authStore";
@@ -1061,8 +1061,21 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const isPrimaryRoomMovie =
           !activeRoom.movie_id || activeRoom.movie_id === activeRoom.id;
 
+        const explicitSceneIndex = targetRoom?.target_scene_index;
+        const turnIndex =
+          explicitSceneIndex && explicitSceneIndex >= 1
+            ? explicitSceneIndex
+            : turns.length + 1;
+        if (activeRoom.project_type !== "friends_highlights" && !activeRoom.id.startsWith("room_")) {
+          const movieId = targetRoom?.movie_id || activeRoom.movie_id || activeRoom.id;
+          if (!updatedMovieStory) {
+            updatedMovieStory = await createMicroSceneStory(activeRoom.id, movieId, targetRoom?.current_scene_title || activeRoom.title, activeRoom.project_type === "friend_scene" ? "friend_scene" : "micro_scene");
+          }
+          const storyResult = await recordMicroSceneInput(activeRoom.id, movieId, turnIndex, sceneText);
+          updatedMovieStory = storyResult.story;
+        }
         // Try advancing turn in Supabase if room exists and this is the primary room movie
-        if (isPrimaryRoomMovie) {
+        if (isPrimaryRoomMovie && activeRoom.project_type !== "friend_scene") {
           try {
             await supabase.rpc("advance_room_turn", {
               p_room_id: activeRoom.id,
@@ -1088,17 +1101,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         }
 
-        const explicitSceneIndex = targetRoom?.target_scene_index;
-        const turnIndex =
-          explicitSceneIndex && explicitSceneIndex >= 1
-            ? explicitSceneIndex
-            : turns.length + 1;
-        if (activeRoom.project_type !== "friends_highlights" && !activeRoom.id.startsWith("room_")) {
-          const movieId = targetRoom?.movie_id || activeRoom.movie_id || activeRoom.id;
-          await createMicroSceneStory(activeRoom.id, movieId, targetRoom?.current_scene_title || activeRoom.title);
-          const storyResult = await advanceMicroSceneStory(activeRoom.id, movieId, turnIndex, sceneText);
-          updatedMovieStory = storyResult.story;
-        }
         const refImagesForTurn =
           targetRoom?.reference_images && targetRoom.reference_images.length > 0
             ? targetRoom.reference_images
@@ -1405,8 +1407,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         // This will be chained as the starting reference photo for the subsequent scene!
         let extractedLastFrame: string | null = null;
         if (
-          (targetRoom?.project_type || activeRoom?.project_type) !==
-          "friends_highlights"
+          (targetRoom?.project_type || activeRoom?.project_type) === "micro_scene"
         ) {
           try {
             console.log(

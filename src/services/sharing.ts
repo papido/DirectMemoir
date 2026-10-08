@@ -154,7 +154,9 @@ export function formatNudgeMessage(
   const shortCode = (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
-    : "23s Micro-Scene";
+    : room.scene_count === 4
+      ? "35s Micro-Scene"
+      : "23s Micro-Scene";
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName
     ? `${senderName} is nudging you`
@@ -405,7 +407,7 @@ export interface PromptAndSaveVideoParams {
   title: string;
   roomId?: string;
   movieId?: string;
-  projectType?: "friends_highlights" | "micro_scene";
+  projectType?: "friends_highlights" | "micro_scene" | "friend_scene";
   clipUrls?: string[];
   audioUrl?: string | null;
   isWatermarked?: boolean;
@@ -434,7 +436,7 @@ export async function requestStitchedVideo({
   audioUrl?: string | null;
   roomId?: string;
   movieId?: string;
-  projectType?: "friends_highlights" | "micro_scene";
+  projectType?: "friends_highlights" | "micro_scene" | "friend_scene";
   isWatermarked?: boolean;
 }): Promise<string | null> {
   const videoClips = (clipUrls || []).filter(Boolean);

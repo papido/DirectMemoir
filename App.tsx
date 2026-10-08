@@ -248,6 +248,7 @@ export default function App() {
                 navigation,
               }: NativeStackScreenProps<RootStackParamList, "StoryRoom">) => (
                 <StoryRoomScreen
+                  key={`${route.params.room.id}:${route.params.room.movie_id || route.params.room.id}:${route.params.room.target_scene_index || 1}`}
                   room={route.params.room}
                   onBack={() => {
                     if (navigation.canGoBack()) {

@@ -267,16 +267,16 @@ def stitch_master_film(
             local_video_paths.append(clip_path)
 
             # Friends Highlights keeps each complete 10-second scene. Micro-Scene
-            # uses the shorter editorial windows that make its final cut 23s.
+            # uses shorter editorial windows; a fourth scene extends its base cut.
             # - Scene 1 (idx == 0): 0.2s to 8.8s -> 8.6s duration
             # - Scene 2 (idx == 1): 1.8s to 8.0s (-ss 1.8 -to 8.0) -> 6.2s duration
             # - Scene 3 & above (idx >= 2): 1.8s to 10.0s (-ss 1.8 -to 10.0) -> 8.2s duration
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
             # Normalize every clip to the card geometry so concat keeps all
-            # five segments aligned even if MiniMax returns a rotated video.
+            # all scene/card segments aligned even if MiniMax returns a rotated video.
             geometry_filter = (
-                "scale=1280:720:force_original_aspect_ratio=decrease,"
-                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                "scale=854:480:force_original_aspect_ratio=decrease,"
+                "pad=854:480:(ow-iw)/2:(oh-ih)/2,"
                 "setsar=1,setdar=16/9,fps=25"
             )
             if project_type == "friends_highlights":
@@ -291,6 +291,13 @@ def stitch_master_film(
                     "-ar", "44100",
                     "-ac", "2",
                     norm_path
+                ]
+            elif project_type == "friend_scene":
+                norm_cmd = [
+                    "ffmpeg", "-y", "-i", clip_path, "-t", "5",
+                    "-vf", geometry_filter, "-metadata:s:v:0", "rotate=0",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    "-ar", "44100", "-ac", "2", norm_path,
                 ]
             elif idx == 0:
                 norm_cmd = [
@@ -359,8 +366,8 @@ def stitch_master_film(
             with open(text_path, "w", encoding="utf-8") as text_file:
                 text_file.write(textwrap.fill(text.strip(), width=32))
             card_path = os.path.join(tmp_dir, f"{label}.mp4")
-            y = "90" if label == "intro" else "(h-text_h)/2"
-            font_size = "38" if label == "intro" else "40"
+            y = "60" if label == "intro" else "(h-text_h)/2"
+            font_size = "25" if label == "intro" else "27"
             normalized_genre = (genre or "").lower()
             if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
@@ -379,8 +386,8 @@ def stitch_master_film(
                 font_color = "white"
             text_box = ""
             text_filter = (
-                "scale=1280:720:force_original_aspect_ratio=increase,"
-                "crop=1280:720,setsar=1,fps=25,"
+                "scale=854:480:force_original_aspect_ratio=increase,"
+                "crop=854:480,setsar=1,fps=25,"
                 f"drawtext=fontfile={font_file}:"
                 f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"
                 f"{text_box}shadowcolor=black@0.8:shadowx=2:shadowy=2:"
@@ -394,7 +401,7 @@ def stitch_master_film(
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return card_path
 
-        if project_type == "micro_scene" and intro_image_url and outro_image_url:
+        if project_type in ("micro_scene", "friend_scene") and intro_image_url and outro_image_url:
             normalized_video_paths.insert(0, render_story_card(intro_image_url, "intro", title_text))
             normalized_video_paths.append(render_story_card(outro_image_url, "outro", epilogue_text))
 
@@ -426,9 +433,9 @@ def stitch_master_film(
             final_video_filters.append(
                 "drawtext="
                 "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                "text='Made by DirectMemoir':fontcolor=white:fontsize=22:"
-                "box=1:boxcolor=black@0.55:boxborderw=9:"
-                "x=w-tw-24:y=h-th-24"
+                "text='Made by DirectMemoir':fontcolor=white:fontsize=15:"
+                "box=1:boxcolor=black@0.55:boxborderw=6:"
+                "x=w-tw-16:y=h-th-16"
             )
         final_video_filter = ",".join(final_video_filters)
 
@@ -455,10 +462,14 @@ def stitch_master_film(
         else:
             concat_cmd.extend(["-c:a", "aac"])
 
-        # The three scenes total 23 seconds; the two cards add four seconds.
-        # Keep the export within its target length if the soundtrack is longer.
+        # Scene 1 + Scene 2 total 14.8 seconds; each later scene adds 8.2s.
+        # Intro and epilogue cards add two seconds each.
         if project_type != "friends_highlights":
-            concat_cmd.extend(["-t", "27.0" if intro_image_url and outro_image_url else "23.0"])
+            scene_duration = 14.8 + max(0, len(video_clip_urls) - 2) * 8.2
+            if project_type == "friend_scene":
+                scene_duration = len(video_clip_urls) * 5.0
+            card_duration = 4.0 if intro_image_url and outro_image_url else 0.0
+            concat_cmd.extend(["-t", f"{scene_duration + card_duration:.1f}"])
 
         concat_cmd.append(final_mp4_path)
         subprocess.run(concat_cmd, check=True)

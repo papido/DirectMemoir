@@ -1,0 +1,275 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const { webcrypto } = require('node:crypto');
+const { PGlite } = require('@electric-sql/pglite');
+
+function loadTs(path, context = {}) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, ...context });
+  return exports;
+}
+const shared = loadTs('supabase/functions/_shared/movieAnalysis.ts');
+const client = loadTs('src/utils/movieAnalysis.ts');
+const movie = {
+  movie_title: 'Interstellar', intro_hook: 'Humanity searches for a home beyond the stars.',
+  scene_1_act1: { title: 'Wormhole', visual_description: 'A spacecraft approaches Saturn.', video_prompt: 'Track the spacecraft towards a glowing wormhole.' },
+  scene_2_act2: { title: 'Water Planet', visual_description: 'A wave towers over the lander.', video_prompt: 'Low angle tracking shot towards a colossal tidal wave.' },
+  scene_3_act2: { title: 'The Tesseract', visual_description: 'Glowing geometric timelines fill the tesseract.', video_prompt: 'Reveal branching timelines inside the glowing structure.' },
+  scene_4_act3: { title: 'Return to the Station', visual_description: 'A peaceful orbital station welcomes the surviving explorers.', video_prompt: 'Track through the station as the explorers reunite.' },
+  outro_moral: 'Love transcends time and space.',
+};
+const room = '30000000-0000-4000-8000-000000000003';
+const owner = '10000000-0000-4000-8000-000000000001';
+const member = '20000000-0000-4000-8000-000000000002';
+const outsider = '40000000-0000-4000-8000-000000000004';
+
+test('strict movie analysis validates all acts and the ten-word lesson', () => {
+  assert.equal(shared.validateMovieAnalysis(movie), movie);
+  for (const invalid of [
+    null, [], { ...movie, scene_2_act2: null },
+    { ...movie, scene_1_act1: { ...movie.scene_1_act1, video_prompt: ' ' } },
+    { ...movie, extra: {} },
+    { ...movie, outro_moral: 'one two three four five six seven eight nine ten eleven' },
+  ]) assert.throws(() => shared.validateMovieAnalysis(invalid));
+  assert.equal(client.movieAnalysisTitle({ movie_analysis: movie }), 'Interstellar');
+  for (let scene = 1; scene <= 3; scene++) {
+    assert.equal(client.movieAnalysisScene({ movie_analysis: movie }, scene), movie[shared.MOVIE_SCENE_KEYS[scene - 1]]);
+  }
+  assert.equal(client.movieAnalysisScene({ movie_analysis: movie }, 4), movie.scene_4_act3);
+  assert.equal(client.movieAnalysisScene({ movie_analysis: { ...movie, scene_3_act3: movie.scene_3_act2, scene_3_act2: undefined, scene_4_act3: undefined } }, 3), movie.scene_3_act2);
+  assert.equal(client.movieAnalysisTitle({ blueprint: { title: 'Legacy' } }), 'Legacy');
+  assert.equal(client.movieAnalysisScene({ blueprint: {} }, 1), null);
+});
+
+function storyService() {
+  let saved = null;
+  let actor = owner;
+  const calls = { openai: [], fal: [], uploads: [] };
+  const admin = {
+    auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
+    from(table) {
+      let operation = 'select';
+      let payload;
+      const run = async () => {
+        if (table === 'story_rooms') return { data: { id: room, created_by: owner, project_type: 'micro_scene' } };
+        if (table === 'room_members') return { data: actor === member ? { room_id: room } : null };
+        if (operation === 'insert') saved = { scene_inputs: {}, ...payload };
+        if (operation === 'update') saved = { ...saved, ...payload };
+        return { data: saved };
+      };
+      const query = {
+        select: () => query, eq: () => query,
+        insert: (value) => { operation = 'insert'; payload = value; return query; },
+        update: (value) => { operation = 'update'; payload = value; return query; },
+        single: run, maybeSingle: run,
+      };
+      return query;
+    },
+  };
+  let handler;
+  loadTs('supabase/functions/micro-scene-story/index.ts', {
+    require: (path) => path.includes('movieAnalysis') ? shared
+      : path.includes('r2Storage') ? { uploadToR2: async (input) => {
+        calls.uploads.push(input); return `https://media.example/${input.key}`;
+      } } : { createClient: () => admin },
+    Deno: { env: { get: () => 'configured-test-value' }, serve: (fn) => { handler = fn; } },
+    Response, crypto: webcrypto, console,
+    fetch: async (url, init) => {
+      if (url.includes('api.openai.com')) {
+        calls.openai.push(JSON.parse(init.body));
+        return Response.json({ choices: [{ message: { content: JSON.stringify(movie) } }] });
+      }
+      if (url.includes('fal.run')) {
+        calls.fal.push(JSON.parse(init.body));
+        return Response.json({ images: [{ url: 'https://images.example/card.png' }] });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } });
+    },
+  });
+  return {
+    calls, saved: () => saved, actor: (value) => { actor = value; },
+    send: async (body, auth = true) => {
+      const response = await handler(new Request('https://service.example', {
+        method: 'POST', headers: auth ? { Authorization: 'Bearer test-session' } : {},
+        body: JSON.stringify({ roomId: room, movieId: room, ...body }),
+      }));
+      return { status: response.status, body: await response.json() };
+    },
+  };
+}
+
+test('one GPT call supplies four scenes; the outro is generated only after Scene 4', async () => {
+  const service = storyService();
+  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 200);
+  assert.equal(service.calls.openai.length, 1);
+  const request = service.calls.openai[0];
+  assert.equal(request.model, 'gpt-5.6-luna');
+  assert.equal(request.response_format.json_schema.strict, true);
+  assert.match(request.messages[1].content, /Interstellar/);
+  assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
+  for (const key of ['blueprint', 'initial_state', 'story_state', 'scene_deltas']) {
+    assert.equal(service.saved()[key], undefined);
+  }
+  assert.equal(service.calls.fal[0].image_size, 'landscape_16_9');
+  assert.match(service.calls.fal[0].prompt, /Saturn/);
+  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 200);
+  assert.equal(service.calls.openai.length, 1);
+  assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'Wave' })).status, 409);
+  for (let scene = 1; scene <= 3; scene++) {
+    assert.equal((await service.send({ action: 'scene', scene, prompt: movie[shared.MOVIE_SCENE_KEYS[scene - 1]].video_prompt })).status, 200);
+  }
+  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.fal.length, 1);
+  assert.equal((await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt })).status, 200);
+  assert.equal(service.calls.fal.length, 2);
+  assert.equal(service.calls.fal[1].image_size, 'landscape_16_9');
+  assert.doesNotMatch(service.calls.fal[1].prompt, /reunite|explorers|station/i);
+  assert.match(service.calls.fal[1].prompt, /Love transcends time and space/);
+  assert.ok(service.saved().outro_image_url);
+  await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt });
+  assert.equal(service.calls.fal.length, 2);
+  await service.send({ action: 'scene', scene: 4, prompt: 'New ending direction' });
+  assert.equal(service.calls.fal.length, 3);
+  assert.equal(service.calls.openai.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
+});
+
+test('micro-scene count preserves legacy movies and enables four scenes for new movies', () => {
+  const { movieSceneCount } = loadTs('src/utils/movieScenes.ts');
+  assert.equal(movieSceneCount('micro_scene'), 3);
+  assert.equal(movieSceneCount('micro_scene', 3), 3);
+  assert.equal(movieSceneCount('micro_scene', 4), 4);
+  assert.equal(movieSceneCount('friends_highlights', 6), 6);
+});
+
+test('movie analysis requires a session, creator permission and a movie title', async () => {
+  const service = storyService();
+  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' }, false)).status, 401);
+  service.actor(outsider);
+  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 403);
+  service.actor(member);
+  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 403);
+  service.actor(owner);
+  assert.equal((await service.send({ action: 'create', movieTitle: ' ' })).status, 400);
+  assert.equal(service.calls.openai.length, 0);
+});
+
+test('analysis migration preserves legacy films and crew-only read access', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon; create role authenticated;
+      create schema auth;
+      create function auth.uid() returns uuid language sql as
+        $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+      grant usage on schema auth to authenticated;
+      create table story_rooms(id uuid primary key, created_by uuid);
+      create table room_members(room_id uuid, user_id uuid);
+      grant select on story_rooms, room_members to authenticated;
+    `);
+    await db.exec(fs.readFileSync('supabase/migrations/20261005082712_micro_scene_story_continuity.sql', 'utf8'));
+    await db.query('insert into story_rooms values ($1,$2)', [room, owner]);
+    await db.query('insert into room_members values ($1,$2)', [room, member]);
+    await db.query(`insert into micro_scene_stories(room_id,movie_id,seed_text,blueprint,initial_state,story_state)
+      values($1,'legacy','Legacy','{"title":"Legacy"}','{}','{}')`, [room]);
+    await db.exec(fs.readFileSync('supabase/migrations/20261007063143_replace_micro_scene_state_with_movie_analysis.sql', 'utf8'));
+    await db.query(`insert into micro_scene_stories(room_id,movie_id,seed_text,movie_analysis)
+      values($1,'new','Interstellar',$2)`, [room, JSON.stringify(movie)]);
+    const modern = (await db.query("select * from micro_scene_stories where movie_id='new'")).rows[0];
+    assert.deepEqual(modern.movie_analysis, movie);
+    assert.equal(modern.blueprint, null);
+    assert.equal(modern.initial_state, null);
+    assert.equal(modern.story_state, null);
+    assert.equal((await db.query("select blueprint->>'title' as title from micro_scene_stories where movie_id='legacy'")).rows[0].title, 'Legacy');
+    await assert.rejects(db.query(`insert into micro_scene_stories(room_id,movie_id,seed_text,movie_analysis) values($1,'bad','bad','[]')`, [room]), /check constraint/);
+    await assert.rejects(db.query(`insert into micro_scene_stories(room_id,movie_id,seed_text) values($1,'missing','missing')`, [room]), /check constraint/);
+    await db.exec('set role authenticated');
+    for (const actor of [owner, member, outsider]) {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [actor]);
+      assert.equal((await db.query('select * from micro_scene_stories')).rows.length, actor === outsider ? 0 : 2);
+    }
+    await assert.rejects(db.query("update micro_scene_stories set epilogue='forged'"), /permission denied/);
+    await db.exec('reset role; set role anon');
+    await assert.rejects(db.query('select * from micro_scene_stories'), /permission denied/);
+  } finally {
+    await db.close();
+  }
+});
+
+test('four-scene migration snapshots scene count and completes the primary turn on Scene 4', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create schema auth;
+      create function auth.uid() returns uuid language sql as
+        $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+      create table public.story_rooms (
+        id uuid primary key, created_by uuid, current_turn_user_id uuid,
+        turn_order uuid[] not null default '{}', status text not null default 'in_progress'
+      );
+      create table public.story_turns (
+        id bigserial primary key, room_id uuid, user_id uuid, turn_index int,
+        scene_text text, shot_1_subject text, shot_1_camera text, shot_1_action text,
+        shot_1_dialogue text, shot_1_sound text, shot_1_audio_url text,
+        shot_2_subject text, shot_2_camera text, shot_2_action text,
+        shot_2_dialogue text, shot_2_sound text, shot_2_audio_url text
+      );
+    `);
+    await db.exec(fs.readFileSync('supabase/migrations/20261008030334_micro_scene_fourth_scene.sql', 'utf8'));
+    await db.query('insert into public.story_rooms(id, created_by, current_turn_user_id, turn_order, scene_count) values($1,$2,$2,$3,4)', [room, owner, [owner]]);
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    for (let scene = 1; scene <= 3; scene++) {
+      const result = (await db.query('select public.advance_room_turn($1,$2) as result', [room, `Scene ${scene}`])).rows[0].result;
+      assert.equal(result.completed, false);
+    }
+    const final = (await db.query('select public.advance_room_turn($1,$2) as result', [room, 'Scene 4'])).rows[0].result;
+    assert.equal(final.completed, true);
+    assert.equal(final.turn_index, 4);
+    assert.equal((await db.query('select scene_count, status from public.story_rooms where id=$1', [room])).rows[0].status, 'generating_media');
+    assert.equal((await db.query('select count(*)::int as count from public.story_turns where room_id=$1', [room])).rows[0].count, 4);
+  } finally {
+    await db.close();
+  }
+});
+
+
+test('Friend-Scene saves any scene first, preserves simple input and uses a character intro photo', async () => {
+  const service = storyService();
+  const create = await service.send({ action: 'create', movieTitle: 'A Weekend Together', projectType: 'friend_scene' });
+  assert.equal(create.status, 200);
+  assert.equal(service.saved().project_type, 'friend_scene');
+  assert.match(service.calls.fal[0].prompt, /Show the group of friends clearly/);
+  assert.doesNotMatch(service.calls.fal[0].prompt, /No people/);
+  const prompt = 'The friend on the left says, "Jom, kita pergi!"';
+  const scene4 = await service.send({ action: 'scene', scene: 4, prompt });
+  assert.equal(scene4.status, 200);
+  assert.equal(service.saved().scene_inputs['4'], prompt);
+  assert.ok(service.saved().outro_image_url);
+  assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'The friends laugh.' })).status, 200);
+  assert.equal(service.saved().scene_inputs['1'], undefined);
+  assert.equal(service.calls.openai.length, 1);
+  assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
+});
+
+test('Friend-Scene expansion retains dialogue and photo character references verbatim', async () => {
+  const { expandFriendScenePrompt } = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch });
+  const original = 'C1, the friend on the left, says "Jom, kita pergi!" while C2 waves.';
+  let request;
+  const prompt = await expandFriendScenePrompt('test-key', original, 'https://images.example/intro.png', async (_, init) => {
+    request = JSON.parse(init.body);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }) } }] });
+  });
+  assert.ok(prompt.endsWith(original));
+  assert.match(prompt, /5-second/);
+  assert.match(prompt, /exact faces/);
+  assert.match(prompt, /Do not translate, paraphrase/);
+  assert.equal(request.messages[1].content[1].image_url.url, 'https://images.example/intro.png');
+  assert.ok(request.messages[1].content[0].text.endsWith(original));
+  await assert.rejects(expandFriendScenePrompt('key', '', 'https://images.example/intro.png'), /Write a scene prompt/);
+  await assert.rejects(expandFriendScenePrompt('key', original, 'https://images.example/intro.png', async () => new Response('', { status: 500 })), /expansion failed/);
+});

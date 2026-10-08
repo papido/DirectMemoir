@@ -37,7 +37,7 @@ import { defaultDirectorAvatarUrl } from "../constants/avatar";
 
 interface HomeScreenProps {
   onOpenCreate: () => void;
-  onOpenCrew?: (openCreate?: boolean) => void;
+  onOpenCrew?: (openCreate?: boolean, movieType?: "micro_scene" | "friend_scene") => void;
   onOpenCrewRoom?: (roomId: string) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
@@ -271,11 +271,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       Micro-Scene
                     </Text>
                     <View style={styles.durationBadge}>
-                      <Text style={styles.durationBadgeText}>23s</Text>
+                      <Text style={styles.durationBadgeText}>35s</Text>
                     </View>
                   </View>
                   <Text style={styles.modeToggleSubText}>
-                    Direct continuous 3 scenes with live voice dialogue &
+                    Direct continuous 4 scenes with live voice dialogue &
                     lip-sync
                   </Text>
                 </View>
@@ -283,10 +283,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
 
             <Text style={styles.heroTitle}>
-              Direct a 23-Second Micro-Scene With Friends
+              Direct a Micro-Scene With Friends
             </Text>
             <Text style={styles.heroDesc}>
-              Direct continuous scenes with your friends! 3 scenes beautifully
+              Direct continuous scenes with your friends! 4 scenes beautifully
               stitch together.
             </Text>
 
@@ -302,7 +302,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
             >
               <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>Start Micro-Scene (23s)</Text>
+              <Text style={styles.createBtnText}>Start Micro-Scene (35s)</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.heroCard}>
+            <Text style={styles.heroTitle}>Friend-Scene</Text>
+            <Text style={styles.heroDesc}>
+              Make a 24-second movie with friends: intro, four 5-second scenes, and outro.
+              Claim scenes in any order and direct each one with a simple prompt.
+            </Text>
+            <TouchableOpacity
+              style={styles.createBtn}
+              onPress={() => onOpenCrew ? onOpenCrew(userRooms.length === 0, "friend_scene") : onOpenCreate()}
+              activeOpacity={0.8}
+            >
+              <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
+              <Text style={styles.createBtnText}>Start Friend-Scene (24s)</Text>
             </TouchableOpacity>
           </View>
 

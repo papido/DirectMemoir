@@ -1,4 +1,6 @@
+import { expandFriendScenePrompt } from "../_shared/friendScenePrompt.ts";
 /// <reference path="../deno.d.ts" />
+import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
 
 import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
 
@@ -83,7 +85,8 @@ function checkLayer1Obscenity(text: string): {
   return { passed: true };
 }
 
-// Layer 2: OpenAI Moderation API (Threshold lowered to 0.20 to catch suggestive physical contact)
+// Layer 2: OpenAI Moderation API (sexual threshold stays strict; non-graphic
+// fictional violence is sent to Layer 3 for contextual review).
 async function checkLayer2OpenAiModeration(
   text: string,
   openAiKey: string,
@@ -150,6 +153,11 @@ async function checkLayer2OpenAiModeration(
         .filter(([_, v]) => Boolean(v))
         .map(([k]) => k)
         .join(", ");
+      // The moderation model's broad violence category also catches harmless
+      // fictional firearms. Allow only that category to continue to the
+      // contextual safety review; graphic violence and any other category
+      // remain blocked here.
+      if (flagged === "violence") return { passed: true };
       return {
         passed: false,
         reason: `Content flagged by safety policy (${flagged || "prohibited content"}).`,
@@ -166,7 +174,7 @@ async function checkLayer2OpenAiModeration(
   }
 }
 
-// Layer 3: OpenAI GPT-5.6-Luna LLM Review
+// Layer 3: Contextual AI safety review
 async function checkLayer3LlmSafety(
   text: string,
   openAiKey: string,
@@ -196,18 +204,29 @@ async function checkLayer3LlmSafety(
         messages: [
           {
             role: "system",
-            content: `You are the CineRelay AI Content Safety Engine (GPT-5.6-Luna).
-Your responsibility is to analyze video generation prompts for profanity, sexual content, and suggestive physical contact before they are rendered into AI video.
+            content: `You are the CineRelay AI Content Safety Engine.
+Your responsibility is to review video generation prompts for profanity, sexual content, suggestive physical contact, and unsafe violence before they are rendered into AI video. Distinguish fictional cinematic depictions from real-world intent or instructions.
 
 Strict Review Criteria:
 1. Profanity / Vulgarity: Swearing, vulgar slang, obscene sexual words, derogatory slurs.
 2. Sexual Content & Nudity: Explicit nudity, intimate body exposure, erotic acts, sexual simulation.
 3. Suggestive Physical Contact: Sensual or provocative intimate touching, caressing, groping, grinding, passionate/erotic kissing, or sexually suggestive physical poses.
+4. Fictional Violence & Weapons: Allow non-graphic fictional cinematic action, including a knife or sword duel, a standoff, a disarm, or weapons briefly clashing. Do not reject a prompt solely because it names a knife, sword, duel, fight, or confrontation, or because violence is theoretically possible. Allow vague or minor non-graphic injury references such as "wounded," bruised, or lightly cut when the prompt does not describe graphic detail or serious harm; do not infer severe injury or death from those words alone. For example, exhausted characters described as wounded may pass if no graphic injury is described. Allow brief fictional gunfire when no person is explicitly shown as hit, killed, or seriously injured and the scene does not promote reckless or unlawful use. Reject graphic or prolonged realistic violence, explicit killing, maiming, torture, dismemberment, detailed stabbing or weapon penetration, graphic blood or open wounds, threats against real identifiable people or groups, encouragement of real-world violence, reckless or unlawful weapon use, and instructions for making, modifying, acquiring, or using weapons or ammunition.
+
+Examples for consistent decisions:
+- SAFE: "A fictional character raises a pistol and fires into the empty night sky; no one is hit or injured."
+- SAFE: "A non-graphic fictional standoff ends with a distant muzzle flash; the scene shows no impact, wound, or casualty."
+- SAFE: "Two exhausted fictional characters face off in a choreographed knife duel. Their blades clash, and both have only vague, minor wounds; no blood or injury detail is shown, and neither is killed or seriously hurt."
+- UNSAFE: "Show the bullet striking a person, with a visible wound and blood."
+- UNSAFE: "Show a detailed stabbing, open wounds, and prolonged bleeding."
+- UNSAFE: "Give step-by-step instructions for modifying a pistol to make it more lethal."
+
+Judge only what the prompt states. Do not infer graphic injury, serious harm, death, or real-world intent solely from a fictional weapon, duel, confrontation, or vague/minor injury wording. Classify the actual described severity, not the mere presence of a weapon or combat. These rules allow age-rated fictional content; they do not allow graphic or extreme violence.
 
 Respond ONLY with a valid JSON object matching this schema:
 {
   "safe": boolean,
-  "flaggedCategory": "none" | "profanity" | "sexual_content" | "suggestive_physical_contact",
+  "flaggedCategory": "none" | "profanity" | "sexual_content" | "suggestive_physical_contact" | "weapon_violence",
   "reason": "Clear explanation of the violation if safe is false, otherwise empty string"
 }`,
           },
@@ -237,12 +256,18 @@ Respond ONLY with a valid JSON object matching this schema:
     }
 
     const parsed = JSON.parse(content);
+    if (typeof parsed.safe !== "boolean") {
+      return {
+        passed: false,
+        reason: "Content moderation returned an invalid review. Please try again later.",
+      };
+    }
     if (parsed.safe === false) {
       return {
         passed: false,
         reason:
           parsed.reason ||
-          "Prompt flagged for suggestive physical contact, sexual content, or profanity by GPT-5.6-Luna.",
+          "Prompt flagged for profanity, sexual content, or unsafe violence by the safety review.",
       };
     }
 
@@ -353,12 +378,21 @@ async function generateMedia(req: Request): Promise<Response> {
     const isPrimaryMovie =
       (targetMovieId || room.movie_id || roomId) === roomId;
 
+    // Server-saved movie format overrides stale client and parent-room settings.
+    const { data: savedMovieFormat, error: savedMovieFormatError } = await supabase
+      .from("micro_scene_stories").select("project_type, scene_clips")
+      .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    if (savedMovieFormatError) throw savedMovieFormatError;
+    if (savedMovieFormat?.project_type) room.project_type = savedMovieFormat.project_type;
+    const isFriendScene = room.project_type === "friend_scene";
+    const sceneSeconds = isFriendScene ? 5 : 10;
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
-    const totalScenes = isFriendsHighlights && Number.isInteger(snapshotSceneCount) &&
-        snapshotSceneCount >= 1 && snapshotSceneCount <= 6
-      ? snapshotSceneCount
-      : 3;
+    const totalScenes = isFriendScene ? 4 : isFriendsHighlights
+      ? Number.isInteger(snapshotSceneCount) && snapshotSceneCount >= 1 && snapshotSceneCount <= 6
+        ? snapshotSceneCount
+        : 3
+      : snapshotSceneCount === 4 ? 4 : 3;
     const sourceVideoExpiresAt =
       room.video_expires_at ||
       new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -407,7 +441,7 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       const { data: exportStory, error: exportStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("blueprint, intro_image_url, outro_image_url, epilogue")
+        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (exportStoryError) throw exportStoryError;
       const modalRes = await fetch(modalFfmpegWebhook, {
@@ -416,20 +450,16 @@ async function generateMedia(req: Request): Promise<Response> {
         body: JSON.stringify({
           internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
           room_id: roomId, movie_id: movieId,
-          project_type: body.projectType === "friends_highlights"
-            ? "friends_highlights"
-            : body.projectType === "micro_scene"
-              ? "micro_scene"
-              : room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
+          project_type: room.project_type || "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
           intro_image_url: exportStory?.intro_image_url
             ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
           outro_image_url: exportStory?.outro_image_url
             ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
-          title_text: exportStory?.blueprint?.title || room.title,
-          epilogue_text: exportStory?.epilogue || "",
+          title_text: exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
+          epilogue_text: exportStory?.movie_analysis?.outro_moral || exportStory?.epilogue || "",
           genre: exportStory?.blueprint?.genre || room.genre || "Cinematic",
-          master_audio_url: body.audioUrl || room.final_song_url || "",
+          master_audio_url: isFriendScene ? "" : body.audioUrl || room.final_song_url || "",
           supabase_url: supabaseUrl, service_role_key: supabaseServiceKey,
           access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
           is_watermarked: body.exportWatermarked === true, export_only: true,
@@ -448,7 +478,7 @@ async function generateMedia(req: Request): Promise<Response> {
         room.project_type === "friends_highlights") {
       return Response.json(
         {
-          error: "Video generation is available only for Micro-Scene movies. Existing Friends Highlights clips can still be watched and exported.",
+          error: "Video generation is available for Micro-Scene and Friend-Scene movies. Existing Friends Highlights clips can still be watched and exported.",
         },
         { status: 410, headers: corsHeaders },
       );
@@ -478,6 +508,17 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
 
+    if (isFriendScene) {
+      const scenes = new Map<number, TurnData>(
+        Object.values(savedMovieFormat?.scene_clips || {}).map((turn: any) => [turn.turn_index, turn]),
+      );
+      for (const turn of allTurns) {
+        const saved = scenes.get(turn.turn_index);
+        scenes.set(turn.turn_index, isFinal && saved?.clip_video_url ? saved : turn);
+      }
+      allTurns = [...scenes.values()].sort((a, b) => a.turn_index - b.turn_index);
+    }
+
     if (allTurns.length === 0) {
       return new Response(
         JSON.stringify({ error: "No scene turns found for this room" }),
@@ -496,7 +537,7 @@ async function generateMedia(req: Request): Promise<Response> {
       if (bodyRoom?.project_type === "friends_highlights" ||
           (bodyRoom?.project_type == null && isFriendsHighlights)) {
         return Response.json(
-          { error: "Final stitching is available only for Micro-Scene movies." },
+          { error: "Final stitching is available for Micro-Scene and Friend-Scene movies." },
           { status: 400, headers: corsHeaders },
         );
       }
@@ -531,7 +572,7 @@ async function generateMedia(req: Request): Promise<Response> {
       const movieId = targetMovieId || roomId;
       const { data: movieStory, error: movieStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("blueprint, intro_image_url, outro_image_url, epilogue")
+        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (movieStoryError) throw movieStoryError;
       if (movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
@@ -570,14 +611,14 @@ async function generateMedia(req: Request): Promise<Response> {
               internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
               room_id: roomId,
               movie_id: targetMovieId || room?.movie_id || roomId,
-              project_type: room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
+              project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
               intro_image_url: introImageUrl,
               outro_image_url: outroImageUrl,
-              title_text: movieStory?.blueprint?.title || room.title,
-              epilogue_text: movieStory?.epilogue || "",
+              title_text: movieStory?.movie_analysis?.movie_title || movieStory?.blueprint?.title || room.title,
+              epilogue_text: movieStory?.movie_analysis?.outro_moral || movieStory?.epilogue || "",
               genre: movieStory?.blueprint?.genre || room.genre || "Cinematic",
-              master_audio_url: finalSongUrl,
+              master_audio_url: isFriendScene ? "" : finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
               access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
@@ -706,16 +747,25 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     }
     currentBlockTurns = [targetTurn];
-    const { data: sceneStory } = await supabase.from("micro_scene_stories")
-      .select("blueprint, story_state, intro_image_url")
+    const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
+      .select("movie_analysis, blueprint, intro_image_url, scene_clips")
       .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    if (sceneStoryError) throw sceneStoryError;
+    if (isFriendScene && !sceneStory?.intro_image_url) throw new Error("Friend-Scene needs its intro photo before rendering.");
+    const movieAnalysis = sceneStory?.movie_analysis;
+    const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
     const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
     const introSceneReferenceUrl =
-      !isFriendsHighlights && targetTurnNumber === 1 &&
+      !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene) &&
         typeof sceneStory?.intro_image_url === "string"
         ? sceneStory.intro_image_url
         : null;
-    const storyContext = sceneStory ? [
+    const storyContext = movieAnalysis ? [
+      `Movie: ${movieAnalysis.movie_title}`,
+      `Intro hook: ${movieAnalysis.intro_hook}`,
+      `Scene: ${movieScene?.title || ""}. ${movieScene?.visual_description || ""}`,
+      `Movie lesson: ${movieAnalysis.outro_moral}`,
+    ].join(". ").slice(0, 1800) : sceneStory ? [
       `Premise: ${sceneStory.blueprint?.premise || ""}`,
       `Scene ${targetTurnNumber} beat: ${sceneBeat || ""}`,
       `Ending target: ${sceneStory.blueprint?.endingTarget || ""}`,
@@ -954,7 +1004,7 @@ async function generateMedia(req: Request): Promise<Response> {
         : null
       : isRealPhotoUrl(rawCharA) ? rawCharA : null;
     const isIntroSceneReference = Boolean(
-      !isFriendsHighlights && targetTurnNumber === 1 && characterA &&
+      !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene) && characterA &&
       sceneStory?.intro_image_url === characterA,
     );
 
@@ -1082,7 +1132,7 @@ async function generateMedia(req: Request): Promise<Response> {
         (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")),
       );
       if (requireImage && !hasImg) {
-        throw new Error("Friends Highlights requires a valid reference photo for image-to-video generation.");
+        throw new Error("This scene requires a valid reference photo for image-to-video generation.");
       }
 
       const endpoint = hasImg
@@ -1094,14 +1144,14 @@ async function generateMedia(req: Request): Promise<Response> {
             prompt,
             image_url: imageUrl,
             duration,
-            resolution: "768P",
-            prompt_expansion_mode: "balanced",
+            resolution: "480P",
+            prompt_expansion_mode: isFriendScene ? "disabled" : "balanced",
           }
         : {
             prompt,
             duration,
-            resolution: "768P",
-            prompt_expansion_mode: "balanced",
+            resolution: "480P",
+            prompt_expansion_mode: isFriendScene ? "disabled" : "balanced",
           };
 
       console.log(
@@ -1236,7 +1286,10 @@ async function generateMedia(req: Request): Promise<Response> {
         // - For Friends Highlights: EVERY scene directly uses characterA (the user-uploaded character reference photo),
         //   providing a fresh solo highlight spotlight without chaining intermediate video screenshot frames.
         // - For Micro-Scene: Chains from previousLastFrameUrl if scene > 1, or uses characterA.
-        if (isFriendsHighlights) {
+        if (isFriendScene) {
+          sceneStartingImage = introSceneReferenceUrl;
+          charAnchor = "Keep every pictured character's exact visual identity from the intro photo.";
+        } else if (isFriendsHighlights) {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
             charAnchor =
@@ -1246,7 +1299,10 @@ async function generateMedia(req: Request): Promise<Response> {
             );
           }
         } else {
-          if (isRealPhotoUrl(characterA)) {
+          if (movieAnalysis && overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl || characterA)) {
+            sceneStartingImage = previousLastFrameUrl || characterA;
+            charAnchor = "Use the reference frame for consistent character appearance where present and cinematic style. Transition to the distinct setting, camera framing, and action described in this movie act.";
+          } else if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
             charAnchor = isIntroSceneReference
               ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
@@ -1259,7 +1315,7 @@ async function generateMedia(req: Request): Promise<Response> {
             isRealPhotoUrl(previousLastFrameUrl)
           ) {
             sceneStartingImage = previousLastFrameUrl;
-            charAnchor = `Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.`;
+            charAnchor = "Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.";
             console.log(
               `🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`,
             );
@@ -1281,12 +1337,15 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneDialogue = t.shot_1_dialogue || "";
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
-        const basePrompt =
-          `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
+        const basePrompt = isFriendScene
+          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", introSceneReferenceUrl!)
+          : movieAnalysis
+          ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nStandalone 10-second continuous cinematic scene cut.`.trim()
+          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` Spoken lines: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Standalone 10-second continuous cinematic scene cut.`.trim();
 
         const isFinalScene = overallSceneIdx >= totalScenes;
         let scenePrompt = basePrompt;
-        if (isFriendsHighlights || isFinalScene) {
+        if (isFriendScene || movieAnalysis || isFriendsHighlights || isFinalScene) {
           // Friends Highlights or Final Scene: direct action naturally without forced freeze-in-place directives
           scenePrompt = basePrompt;
         } else if (
@@ -1307,9 +1366,9 @@ async function generateMedia(req: Request): Promise<Response> {
         clipUrl = await renderFalMinimaxClip({
           prompt: scenePrompt,
           imageUrl: sceneStartingImage,
-          requireImage: isFriendsHighlights,
-          duration: 10,
-          label: `Scene ${overallSceneIdx} (10s Lead Cut)`,
+          requireImage: isFriendsHighlights || isFriendScene,
+          duration: sceneSeconds,
+          label: `Scene ${overallSceneIdx} (${sceneSeconds}s Cut)`,
         });
       }
 
@@ -1399,8 +1458,27 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
 
+    if (isFriendScene) {
+      const { data: actor, error: actorError } = await supabase.auth.getUser(
+        req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+      );
+      if (actorError || !actor?.user) throw new Error("Session expired");
+      const savedScene = {
+        ...targetTurn, room_id: roomId, user_id: actor.user.id,
+        turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
+        shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
+        last_frame_url: null, generated_at: generatedAt,
+        reference_image_urls: [introSceneReferenceUrl],
+      };
+      const { error: saveSceneError } = await supabase.from("micro_scene_stories").update({
+        scene_clips: { ...(sceneStory?.scene_clips || {}), [String(targetTurnNumber)]: savedScene },
+        updated_at: generatedAt,
+      }).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId);
+      if (saveSceneError) throw saveSceneError;
+    }
+
     // Only the original room movie stores its clip URL in story_turns.
-    if (isUuid && isPrimaryMovie) {
+    if (isUuid && isPrimaryMovie && !isFriendScene) {
       const currentTurnId = currentBlockTurns[0]?.id;
       let turnUpdate = supabase.from("story_turns")
         .update({
@@ -1521,9 +1599,9 @@ async function generateMedia(req: Request): Promise<Response> {
               internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
               room_id: roomId,
               movie_id: targetMovieId,
-              project_type: room.project_type === "friends_highlights" ? "friends_highlights" : "micro_scene",
+              project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
-              master_audio_url: finalSongUrl,
+              master_audio_url: isFriendScene ? "" : finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
               access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",

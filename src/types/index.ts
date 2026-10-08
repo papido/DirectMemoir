@@ -3,15 +3,38 @@
 export type RoomStatus = 'lobby' | 'in_progress' | 'generating_media' | 'completed';
 
 // Keep the legacy value so saved Friends Highlights movies remain readable.
-export type ProjectType = 'friends_highlights' | 'micro_scene';
+export type ProjectType = 'friends_highlights' | 'micro_scene' | 'friend_scene';
 
 export type DurationMode = '30s';
 
+export interface MovieSceneBreakdown {
+  title: string;
+  visual_description: string;
+  video_prompt: string;
+}
+
+export interface MovieAnalysis {
+  movie_title: string;
+  intro_hook: string;
+  scene_1_act1: MovieSceneBreakdown;
+  scene_2_act2: MovieSceneBreakdown;
+  /** Current four-scene plan: Scene 3 is the Act 2 turning point. */
+  scene_3_act2?: MovieSceneBreakdown;
+  /** Read compatibility for three-scene movie plans. */
+  scene_3_act3?: MovieSceneBreakdown;
+  scene_4_act3?: MovieSceneBreakdown;
+  outro_moral: string;
+}
+
 export interface MicroSceneStory {
+  project_type?: 'micro_scene' | 'friend_scene';
+  scene_clips?: Record<string, StoryTurn>;
   room_id: string;
   movie_id: string;
   seed_text: string;
-  blueprint: {
+  movie_analysis?: MovieAnalysis | null;
+  // Read compatibility for movies created before movie analysis was introduced.
+  blueprint?: {
     title: string;
     premise: string;
     characters: { name: string; role: string; description: string }[];
@@ -20,16 +43,8 @@ export interface MicroSceneStory {
     genre: string;
     worldRules: string[];
     importantObjects: string[];
-  };
-  story_state: {
-    currentScene: number;
-    events: string[];
-    characterKnowledge: Record<string, string[]>;
-    unresolvedThreads: string[];
-    userChoices: string[];
-    relationshipChanges: string[];
-  };
-  scene_deltas: Record<string, unknown>;
+  } | null;
+  scene_inputs?: Record<string, string>;
   intro_image_url: string | null;
   outro_image_url: string | null;
   epilogue: string | null;
@@ -68,9 +83,9 @@ export interface StoryRoom {
   character_b_desc?: string | null;
   duration_mode?: DurationMode;
   project_type?: ProjectType;
-  scene_count?: number; // Friends Highlights crew size when this movie was created
+  scene_count?: number; // Frozen scene count: 3 for legacy Micro-Scenes, 4 for new ones, up to 6 for Friends Highlights
   block_video_urls?: string[]; // Array of 30s milestone video URLs
-  current_block_index?: number; // 1 to 6 for Friends Highlights, 1 to 3 for Micro-Scene
+  current_block_index?: number; // 1 to 6 for Friends Highlights, 1 to 4 for Micro-Scene
   last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
@@ -96,7 +111,7 @@ export interface ShortMovieItem {
   seed_text?: string;
   story?: MicroSceneStory | null;
   project_type: ProjectType;
-  scene_count?: number; // Frozen scene count for this short movie
+  scene_count?: number; // Frozen scene count: 3 for legacy Micro-Scenes, 4 for new ones
   duration_mode: DurationMode;
   genre?: string;
   created_at: string;

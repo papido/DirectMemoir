@@ -5,6 +5,8 @@ export function movieSceneCount(
   projectType: ProjectType | undefined,
   sceneCount?: number | null,
 ): number {
+  if (projectType === "friend_scene") return 4;
+  if (projectType === "micro_scene") return sceneCount === 4 ? 4 : 3;
   if (projectType !== "friends_highlights") return 3;
   return Number.isInteger(sceneCount) && sceneCount! >= 1 && sceneCount! <= 6
     ? sceneCount!
@@ -25,8 +27,16 @@ export function movieClipUrl(
     return null;
   }
   const moviesPath = `/rooms/${roomId}/movies/`;
-  if (url.includes(moviesPath) && !url.includes(`${moviesPath}${movieId}/`)) {
-    return null;
+  if (url.includes("/movies/")) {
+    return url.includes(`${moviesPath}${movieId}/`) ? url : null;
+  }
+
+  // Legacy clips were stored directly under the room, before each short movie
+  // had its own storage folder. Treat those as belonging only to the primary
+  // movie (whose id is the room id), never to newer movies in that room.
+  if (url.includes("/rooms/")) {
+    const roomPath = `/rooms/${roomId}/`;
+    if (!url.includes(roomPath) || movieId !== roomId) return null;
   }
   return url;
 }

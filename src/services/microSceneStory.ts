@@ -1,26 +1,81 @@
 import { supabase } from "./supabase";
 import { MicroSceneStory } from "../types";
 
+function getServerErrorMessage(payload: unknown): string | undefined {
+  if (typeof payload === "string") {
+    try {
+      return getServerErrorMessage(JSON.parse(payload));
+    } catch {
+      return payload.trim() || undefined;
+    }
+  }
+  if (!payload || typeof payload !== "object") return undefined;
+
+  const body = payload as Record<string, unknown>;
+  for (const key of ["error", "message", "msg", "details"]) {
+    const value = body[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+async function readFunctionError(context: unknown): Promise<string | undefined> {
+  if (!context || typeof context !== "object") return undefined;
+
+  // Avoid instanceof Response: React Native can provide a Response-like object
+  // from a different JS realm, which fails that check even though it has json().
+  const response = context as {
+    json?: () => Promise<unknown>;
+    text?: () => Promise<string>;
+    status?: number;
+  };
+
+  if (typeof response.json === "function") {
+    try {
+      const message = getServerErrorMessage(await response.json());
+      if (message) return message;
+    } catch {
+      // Fall through to text/status details when the body is not JSON.
+    }
+  }
+
+  if (typeof response.text === "function") {
+    try {
+      const message = getServerErrorMessage(await response.text());
+      if (message) return message;
+    } catch {
+      // Fall through to the HTTP status below.
+    }
+  }
+
+  return response.status ? `Edge Function failed with HTTP ${response.status}` : undefined;
+}
+
 async function invokeStory(body: Record<string, unknown>): Promise<{
   story: MicroSceneStory;
-  state_delta?: Record<string, unknown>;
 }> {
   const { data, error } = await supabase.functions.invoke("micro-scene-story", { body });
   if (error || !data?.story) {
-    let serverMessage = data?.error;
-    if (!serverMessage && error?.context instanceof Response) {
-      const response = await error.context.json().catch(() => null);
-      serverMessage = response?.error;
-    }
+    const serverMessage = getServerErrorMessage(data) || await readFunctionError(error?.context);
     throw new Error(serverMessage || error?.message || "Could not generate the movie story");
   }
   return data;
 }
 
-export async function createMicroSceneStory(roomId: string, movieId: string, seedText: string) {
-  return (await invokeStory({ action: "create", roomId, movieId, seedText })).story;
+export async function createMicroSceneStory(roomId: string, movieId: string, movieTitle: string, projectType: "micro_scene" | "friend_scene" = "micro_scene") {
+  return (await invokeStory({
+    action: "create",
+    roomId,
+    movieTitle: projectType === "micro_scene" ? movieTitle : undefined,
+    storyPlot: projectType === "friend_scene" ? movieTitle : undefined,
+    projectType,
+  })).story;
 }
 
-export async function advanceMicroSceneStory(roomId: string, movieId: string, scene: number, prompt: string) {
+export async function recordMicroSceneInput(roomId: string, movieId: string, scene: number, prompt: string) {
   return invokeStory({ action: "scene", roomId, movieId, scene, prompt });
+}
+
+export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
+  return invokeStory({ action: "retry_outro", roomId, movieId });
 }

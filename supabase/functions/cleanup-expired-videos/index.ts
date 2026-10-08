@@ -73,7 +73,7 @@ Deno.serve(async (req: Request) => {
       .select(
         "id, project_type, last_scene_rendered_at, video_expires_at, final_video_url",
       )
-      .in("project_type", ["micro_scene", "friends_highlights"])
+      .in("project_type", ["micro_scene", "friend_scene", "friends_highlights"])
       .not("video_expires_at", "is", null)
       .not("last_scene_rendered_at", "is", null)
       .lte("video_expires_at", nowIso);
@@ -106,6 +106,10 @@ Deno.serve(async (req: Request) => {
           .eq("room_id", room.id);
         if (turnsError) throw turnsError;
 
+        const { error: storiesError } = await supabase.from("micro_scene_stories")
+          .update({ scene_clips: {} }).eq("room_id", room.id);
+        if (storiesError) throw storiesError;
+
         deletedPaths.push(`${roomPrefix} (7-day ${room.project_type} clips, ${count} files)`);
       }
     }
@@ -114,7 +118,7 @@ Deno.serve(async (req: Request) => {
     const { data: undatedMasters, error: undatedError } = await supabase
       .from("story_rooms")
       .select("id, master_video_url")
-      .in("project_type", ["micro_scene", "friends_highlights"])
+      .in("project_type", ["micro_scene", "friend_scene", "friends_highlights"])
       .is("final_stitch_at", null)
       .not("master_video_url", "is", null);
     if (undatedError) throw undatedError;
@@ -133,7 +137,7 @@ Deno.serve(async (req: Request) => {
     const { data: expiredMasters, error: masterFetchError } = await supabase
       .from("story_rooms")
       .select("id, final_video_url, master_video_url, master_watermarked_url")
-      .in("project_type", ["micro_scene", "friends_highlights"])
+      .in("project_type", ["micro_scene", "friend_scene", "friends_highlights"])
       .not("final_stitch_at", "is", null)
       .lte("final_stitch_at", masterCutoff.toISOString());
     if (masterFetchError) throw masterFetchError;
