@@ -38,6 +38,10 @@ function outroImagePrompt(moral: string) {
   return `Create a cinematic widescreen 16:9 landscape, text-free epilogue background for a short film. Reflect this story lesson only through scenery, calm color, light, weather, and inanimate objects: ${moral}. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; no humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Do not depict story events or action. Keep the center visually simple for a separate text overlay. No text, letters, logos, watermarks, panels, or borders.`;
 }
 
+function introImagePrompt(title: string, hook: string, plot: string) {
+  return `Create a cinematic widescreen 16:9 opening still for "${title}", viewed from inside a building. Show one richly detailed interior room or hallway suited to the story, with visible interior walls, floor, ceiling, doors, furnishings, and practical lighting. Use this plot and intro hook to guide the room's design and atmosphere: ${plot}. ${hook ? `Intro hook: ${hook}.` : ""} Reinterpret outdoor plot locations as an appropriate indoor space. The camera must be clearly indoors; show no exterior facade, outdoor vista, landscape, sky, or nature panorama. Make it an environment-only establishing image; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame with the interior; do not reserve blank space for text. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`;
+}
+
 function storySceneCount(story: Record<string, unknown>): number {
   const analysis = object(story.movie_analysis) ? story.movie_analysis : null;
   if (analysis && object(analysis.scene_4_act3)) return 4;
@@ -233,6 +237,67 @@ Deno.serve(async (req) => {
       return reply({ story });
     }
 
+    if (body.action === "retry_intro") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      if (existing.project_type !== "friend_scene") {
+        return reply({ error: "Intro image retakes are only available for Friend-Scene movies" }, 409);
+      }
+      let reservationCount: number | null = null;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const { data: counter, error: counterError } = await admin.from("micro_scene_stories")
+          .select("intro_image_retake_count")
+          .eq("room_id", roomId).eq("movie_id", movieId).single();
+        if (counterError) throw counterError;
+        const count = Number(counter.intro_image_retake_count ?? 0);
+        if (count >= 5) return reply({ error: "You have used all 5 intro picture retakes for this movie." }, 429);
+        const { data: reserved, error: reserveError } = await admin.from("micro_scene_stories")
+          .update({ intro_image_retake_count: count + 1 })
+          .eq("room_id", roomId).eq("movie_id", movieId)
+          .eq("intro_image_retake_count", count)
+          .select("intro_image_retake_count").maybeSingle();
+        if (reserveError) throw reserveError;
+        if (reserved) {
+          reservationCount = Number(reserved.intro_image_retake_count);
+          break;
+        }
+      }
+      if (reservationCount === null) {
+        return reply({ error: "Could not reserve an intro picture retake. Please try again." }, 409);
+      }
+      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
+      const title = typeof analysis?.movie_title === "string" && analysis.movie_title.trim()
+        ? analysis.movie_title.trim()
+        : "A Short Film";
+      const hook = typeof analysis?.intro_hook === "string" ? analysis.intro_hook.trim() : "";
+      const plot = typeof existing.seed_text === "string" ? existing.seed_text.trim() : "";
+      try {
+        const introUrl = await generateCard(falKey, roomId, movieId, "intro", introImagePrompt(title, hook, plot));
+        const { data: story, error } = await admin.from("micro_scene_stories").update({
+          intro_image_url: introUrl,
+          updated_at: new Date().toISOString(),
+        }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+        if (error) throw error;
+        return reply({ story });
+      } catch (error) {
+        // Free the reserved slot when generation or persistence fails.
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          const { data: counter, error: counterError } = await admin.from("micro_scene_stories")
+            .select("intro_image_retake_count")
+            .eq("room_id", roomId).eq("movie_id", movieId).single();
+          if (counterError) break;
+          const count = Number(counter.intro_image_retake_count ?? 0);
+          if (count <= 0) break;
+          const { data: released, error: releaseError } = await admin.from("micro_scene_stories")
+            .update({ intro_image_retake_count: count - 1 })
+            .eq("room_id", roomId).eq("movie_id", movieId)
+            .eq("intro_image_retake_count", count)
+            .select("intro_image_retake_count").maybeSingle();
+          if (releaseError || released) break;
+        }
+        throw error;
+      }
+    }
+
     if (body.action === "refresh_solo_scene") {
       if (!existing || existing.project_type !== "friend_scene") {
         return reply({ error: "Friend-Scene story not found" }, 404);
@@ -263,7 +328,7 @@ Deno.serve(async (req) => {
       if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
       const introUrl = await generateCard(falKey, roomId, movieId, "intro",
-        `Create a cinematic widescreen 16:9 opening still for "${analysis.movie_title}", viewed from inside a building. Show one richly detailed interior room or hallway suited to the story, with visible interior walls, floor, ceiling, doors, furnishings, and practical lighting. Use the plot and intro hook to guide the room's design and atmosphere, but reinterpret outdoor plot locations as an appropriate indoor space. The camera must be clearly indoors; show no exterior facade, outdoor vista, landscape, sky, or nature panorama. Make it an environment-only establishing image; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame with the interior; do not reserve blank space for text. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`);
+        introImagePrompt(analysis.movie_title, analysis.intro_hook, storySeed));
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,

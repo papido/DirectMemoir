@@ -46,6 +46,7 @@ export interface MicroSceneStory {
   } | null;
   scene_inputs?: Record<string, string>;
   intro_image_url: string | null;
+  intro_image_retake_count?: number;
   outro_image_url: string | null;
   epilogue: string | null;
 }

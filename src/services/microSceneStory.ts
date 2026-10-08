@@ -89,3 +89,7 @@ export async function refreshSoloFriendScene(roomId: string, movieId: string, sc
 export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
   return invokeStory({ action: "retry_outro", roomId, movieId });
 }
+
+export async function retryMicroSceneIntroImage(roomId: string, movieId: string) {
+  return invokeStory({ action: "retry_intro", roomId, movieId });
+}

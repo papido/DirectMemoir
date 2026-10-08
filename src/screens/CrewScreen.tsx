@@ -33,6 +33,7 @@ import {
   CheckCircle,
   Clock,
   Volume2,
+  RefreshCw,
   Lock,
   X,
   LogOut,
@@ -55,6 +56,7 @@ import {
 } from "../services/supabase";
 import {
   createMicroSceneStory,
+  retryMicroSceneIntroImage,
   retryMicroSceneOutroImage,
 } from "../services/microSceneStory";
 import { movieAnalysisTitle, movieAnalysisScene } from "../utils/movieAnalysis";
@@ -480,6 +482,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [isShortMoviesDropdownOpen, setIsShortMoviesDropdownOpen] =
     useState(false);
   const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
+    string | null
+  >(null);
+  const [generatingIntroMovieId, setGeneratingIntroMovieId] = useState<
     string | null
   >(null);
   const resumedRequestIdRef = useRef<string | null>(null);
@@ -1218,6 +1223,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
+  const introRetakesUsed = Math.min(
+    5,
+    Math.max(0, Number(currentMovie.story?.intro_image_retake_count ?? 0)),
+  );
+  const introRetakeLimitReached = introRetakesUsed >= 5;
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -1387,6 +1397,51 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       );
     } finally {
       setGeneratingOutroMovieId(null);
+    }
+  };
+
+  const handleRetakeIntroImage = async () => {
+    if (!selectedRoom?.id || generatingIntroMovieId || introRetakeLimitReached) return;
+    setGeneratingIntroMovieId(currentMovie.id);
+    try {
+      const result = await retryMicroSceneIntroImage(
+        selectedRoom.id,
+        currentMovie.id,
+      );
+      if (!result.story.intro_image_url) {
+        throw new Error("The image service completed without saving the intro image.");
+      }
+      setShortMovies((previous) =>
+        previous.map((movie) =>
+          movie.id === currentMovie.id
+            ? { ...movie, story: result.story }
+            : movie,
+        ),
+      );
+      const storageKey = `@cinerelay_short_movies_${selectedRoom.id}`;
+      const stored = await AsyncStorage.getItem(storageKey);
+      if (stored) {
+        const movies: ShortMovieItem[] = JSON.parse(stored);
+        await AsyncStorage.setItem(
+          storageKey,
+          JSON.stringify(
+            movies.map((movie) =>
+              movie.id === currentMovie.id
+                ? { ...movie, story: result.story }
+                : movie,
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      Alert.alert(
+        "Intro Image Failed",
+        error instanceof Error
+          ? error.message
+          : "Could not retake the intro image. Please retry.",
+      );
+    } finally {
+      setGeneratingIntroMovieId(null);
     }
   };
 
@@ -3254,6 +3309,47 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 resizeMode="contain"
                               />
                             </View>
+                            <TouchableOpacity
+                              onPress={() => void handleRetakeIntroImage()}
+                              disabled={Boolean(generatingIntroMovieId) || introRetakeLimitReached}
+                              activeOpacity={0.8}
+                              style={{
+                                marginTop: 8,
+                                alignSelf: "flex-end",
+                                paddingHorizontal: 12,
+                                paddingVertical: 7,
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: "#10B981",
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: 7,
+                                opacity:
+                                  generatingIntroMovieId || introRetakeLimitReached
+                                    ? 0.55
+                                    : 1,
+                              }}
+                            >
+                              {generatingIntroMovieId === currentMovie.id ? (
+                                <ActivityIndicator size="small" color="#10B981" />
+                              ) : (
+                                <RefreshCw size={13} color="#10B981" />
+                              )}
+                              <Text
+                                style={{
+                                  color: "#10B981",
+                                  fontSize: 12,
+                                  fontWeight: "700",
+                                }}
+                              >
+                                {generatingIntroMovieId === currentMovie.id
+                                  ? "Retaking…"
+                                  : introRetakeLimitReached
+                                    ? "Retake limit reached"
+                                    : `Retake picture (${introRetakesUsed}/5)`}
+                              </Text>
+                            </TouchableOpacity>
                           </View>
                         </View>
                       )}
