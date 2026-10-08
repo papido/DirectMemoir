@@ -3223,8 +3223,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             ]}
                             numberOfLines={1}
                           >
-                            {currentMovie.title ||
-                              movieAnalysisTitle(currentMovie.story)}{" "}
                             Intro
                           </Text>
                           <View
@@ -3385,7 +3383,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       const sceneBreakdown = isFriendScene
                         ? null
                         : movieAnalysisScene(currentMovie.story, sceneNum);
-                      const sceneTitleDisplay = `${moviePrefix}Scene ${sceneNum}${sceneBreakdown ? `: ${sceneBreakdown.title}` : ""}`;
+                      const sceneTitleDisplay = `Scene ${sceneNum}${sceneBreakdown ? `: ${sceneBreakdown.title}` : ""}`;
 
                       const sceneExpiryBadgeText = sceneStorageLabel({
                         videoExpiresAt: currentMovie.video_expires_at,
@@ -4133,9 +4131,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           ]}
                           numberOfLines={1}
                         >
-                          {currentMovie.title ||
-                            movieAnalysisTitle(currentMovie.story) ||
-                            "Short Movie"}{" "}
                           Outro
                         </Text>
                         <View
