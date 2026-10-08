@@ -1458,23 +1458,36 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
 
-    if (isFriendScene) {
-      const { data: actor, error: actorError } = await supabase.auth.getUser(
-        req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+    const { data: actor, error: actorError } = await supabase.auth.getUser(
+      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+    );
+    if (actorError || !actor?.user) throw new Error("Session expired");
+
+    const savedScene = {
+      ...targetTurn, room_id: roomId, user_id: actor.user.id,
+      turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
+      shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
+      last_frame_url: null, generated_at: generatedAt,
+      reference_image_urls: isFriendScene ? [introSceneReferenceUrl] : undefined,
+    };
+    const { error: saveSceneError } = await supabase.from("micro_scene_stories").update({
+      scene_clips: { ...(sceneStory?.scene_clips || {}), [String(targetTurnNumber)]: savedScene },
+      updated_at: generatedAt,
+    }).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId);
+    if (saveSceneError) throw saveSceneError;
+    const { error: reservationReleaseError } = await supabase.rpc(
+      "release_scene_reservation_after_generation",
+      {
+        p_room_id: roomId,
+        p_movie_id: targetMovieId || roomId,
+        p_scene_index: targetTurnNumber,
+      },
+    );
+    if (reservationReleaseError) {
+      console.warn(
+        "[orchestrate-media] Could not clear the rendered scene reservation:",
+        reservationReleaseError,
       );
-      if (actorError || !actor?.user) throw new Error("Session expired");
-      const savedScene = {
-        ...targetTurn, room_id: roomId, user_id: actor.user.id,
-        turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
-        shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
-        last_frame_url: null, generated_at: generatedAt,
-        reference_image_urls: [introSceneReferenceUrl],
-      };
-      const { error: saveSceneError } = await supabase.from("micro_scene_stories").update({
-        scene_clips: { ...(sceneStory?.scene_clips || {}), [String(targetTurnNumber)]: savedScene },
-        updated_at: generatedAt,
-      }).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId);
-      if (saveSceneError) throw saveSceneError;
     }
 
     // Only the original room movie stores its clip URL in story_turns.
@@ -1484,6 +1497,7 @@ async function generateMedia(req: Request): Promise<Response> {
         .update({
           clip_video_url: storedVideoUrl,
           generated_at: generatedAt,
+          user_id: actor.user.id,
         })
         .eq("room_id", roomId);
       turnUpdate = currentTurnId && !currentTurnId.startsWith("turn_")
@@ -1652,7 +1666,7 @@ async function generateMedia(req: Request): Promise<Response> {
 
       if (isUuid && isPrimaryMovie) {
         try {
-          await supabase
+          const { error: completedRoomUpdateError } = await supabase
             .from("story_rooms")
             .update({
               status: "completed",
@@ -1675,6 +1689,12 @@ async function generateMedia(req: Request): Promise<Response> {
               active_claim_expires_at: null,
             })
             .eq("id", roomId);
+          if (completedRoomUpdateError) {
+            console.error(
+              "[orchestrate-media] Could not clear the scene reservation after final render:",
+              completedRoomUpdateError,
+            );
+          }
         } catch (e) {
           console.warn(
             "[orchestrate-media] Completed status update warning:",
@@ -1704,7 +1724,7 @@ async function generateMedia(req: Request): Promise<Response> {
       // Intermediate scene: keep room open for next turn, update last_scene_rendered_at, and release claim
       if (isUuid) {
         try {
-          await supabase
+          const { error: inProgressRoomUpdateError } = await supabase
             .from("story_rooms")
             .update({
               status: "in_progress",
@@ -1724,6 +1744,12 @@ async function generateMedia(req: Request): Promise<Response> {
               active_claim_expires_at: null,
             })
             .eq("id", roomId);
+          if (inProgressRoomUpdateError) {
+            console.error(
+              `[orchestrate-media] Could not clear the reservation after Scene ${targetTurnNumber} rendered:`,
+              inProgressRoomUpdateError,
+            );
+          }
         } catch (e) {
           console.warn(
             "[orchestrate-media] In-progress status update warning:",

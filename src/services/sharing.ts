@@ -148,15 +148,21 @@ export function formatNudgeMessage(
   targetMemberName?: string,
   senderName?: string,
   movieTitle?: string,
+  projectType?: "micro_scene" | "friend_scene" | "friends_highlights",
 ): string {
-  const isFriendsHighlights = room.project_type === "friends_highlights";
+  const format = projectType || room.project_type || "micro_scene";
+  const isFriendsHighlights = format === "friends_highlights";
+  const isFriendScene = format === "friend_scene";
   const effectiveTitle = movieTitle?.trim() || room.title;
   const shortCode = (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
-    : room.scene_count === 4
-      ? "35s Micro-Scene"
-      : "23s Micro-Scene";
+    : isFriendScene
+      ? "Friend-Scene"
+      : room.scene_count === 4
+        ? "35s Micro-Scene"
+        : "23s Micro-Scene";
+  const sceneSeconds = isFriendScene ? 5 : 10;
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName
     ? `${senderName} is nudging you`
@@ -166,7 +172,7 @@ export function formatNudgeMessage(
 
 ${greeting} ${senderCallout} to direct *Scene ${sceneNum}* for *"${effectiveTitle}"* (${formatName})! 🎥✨
 
-The director's chair is waiting — jump in now to write your script & render your 10s video!
+The director's chair is waiting — jump in now to write your script & render your ${sceneSeconds}s video!
 
 📋 *ROOM CODE:*
 ${shortCode}
@@ -186,6 +192,7 @@ export async function nudgeViaWhatsApp(
   targetMemberName?: string,
   senderName?: string,
   movieTitle?: string,
+  projectType?: "micro_scene" | "friend_scene" | "friends_highlights",
 ): Promise<boolean> {
   const message = formatNudgeMessage(
     room,
@@ -193,6 +200,7 @@ export async function nudgeViaWhatsApp(
     targetMemberName,
     senderName,
     movieTitle,
+    projectType,
   );
   const encoded = encodeURIComponent(message);
 
@@ -228,6 +236,7 @@ export async function nudgeViaIMessage(
   targetMemberName?: string,
   senderName?: string,
   movieTitle?: string,
+  projectType?: "micro_scene" | "friend_scene" | "friends_highlights",
 ): Promise<boolean> {
   const message = formatNudgeMessage(
     room,
@@ -235,6 +244,7 @@ export async function nudgeViaIMessage(
     targetMemberName,
     senderName,
     movieTitle,
+    projectType,
   );
   const encoded = encodeURIComponent(message);
 
@@ -271,6 +281,7 @@ export async function copyNudgeMessage(
   targetMemberName?: string,
   senderName?: string,
   movieTitle?: string,
+  projectType?: "micro_scene" | "friend_scene" | "friends_highlights",
 ): Promise<boolean> {
   try {
     const message = formatNudgeMessage(
@@ -279,6 +290,7 @@ export async function copyNudgeMessage(
       targetMemberName,
       senderName,
       movieTitle,
+      projectType,
     );
     await Clipboard.setStringAsync(message);
     return true;
@@ -297,6 +309,7 @@ export async function shareNudge(
   targetMemberName?: string,
   senderName?: string,
   movieTitle?: string,
+  projectType?: "micro_scene" | "friend_scene" | "friends_highlights",
 ): Promise<boolean> {
   try {
     const message = formatNudgeMessage(
@@ -305,6 +318,7 @@ export async function shareNudge(
       targetMemberName,
       senderName,
       movieTitle,
+      projectType,
     );
     await Share.share({
       title: `Direct Scene ${sceneNum} for "${movieTitle || room.title}"`,

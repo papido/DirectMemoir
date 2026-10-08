@@ -1,8 +1,8 @@
 # DirectMemoir 🎬🍿
 
 **DirectMemoir** is a collaborative turn-based mobile application where friends
-make short films together. New Micro-Scenes include an intro card, four generated
-scenes, and an epilogue card; friends can join the writers' room through
+make short films together. New Friend-Scenes include an intro card, four generated
+5-second scenes, and an epilogue card; friends can join the writers' room through
 **WhatsApp** or **iMessage**.
 
 The backend runs strictly on the **Supabase $0 Free Tier** (Auth, Postgres with
@@ -14,15 +14,14 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
 ## 🌟 Key Features
 
 1. **Collaborative Turn-Based Writers Room**:
-   - Turn sequencer: Friends take turns directing four consecutive 10-second
-     Micro-Scenes that combine into an approximately 35-second short film.
    - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
-     24-second movie. Claim any scene without waiting for earlier scenes. Each
-     scene starts with one empty prompt field and optional **Fill Hints**. AI
+     24-second movie. The backend reserves each scene for a crew member when
+     the movie is created. Later scenes unlock after the previous scene is
+     generated. Each scene starts with one empty prompt field and optional **Fill Hints**. AI
      adds filming direction while retaining the submitted prompt and dialogue
      verbatim, with every character anchored to the same generated intro photo.
    - **Crew capacity:** Up to four members, including the host. Every scene card
-     offers a director claim; only one director holds the room lease at a time.
+     shows its reserved director; reservations rotate through the crew.
    - Real-time turn notifications & lock: Live updates on who is writing, scene
      progression, and genre-curated prompt inspirations.
 
@@ -170,7 +169,6 @@ REVENUECAT_WEBHOOK_SECRET=your_webhook_secret
 # AI Production Engines
 OPENAI_API_KEY=sk-proj-...
 FAL_KEY=fal_...
-SUNO_API_KEY=suno_...
 ```
 
 Micro-Scene story and card generation requires the OpenAI and R2 secrets.
@@ -202,20 +200,16 @@ supabase functions deploy delete-short-movie --no-verify-jwt
 supabase functions deploy revenuecat-webhook --no-verify-jwt
 ```
 
-Micro-Scenes start with a movie title, such as `Interstellar`. One
-`gpt-5.6-luna` call returns `movie_title`, `intro_hook`, `scene_1_act1`,
-`scene_2_act2`, `scene_3_act2`, `scene_4_act3`, and `outro_moral` (10 words maximum). Each
-scene includes a title, visual description, and an editable image-to-video
-prompt. The `micro_scene_stories.movie_analysis` JSON stores this response
-per short movie. New movies do not generate or update blueprints, story states,
-or state deltas. Legacy movie records remain readable.
+New movies use Friend-Scene only. The New Movie modal accepts a plot, and one
+`gpt-5.6-luna` call returns an original title, four scene ideas, and a short
+outro lesson. The `micro_scene_stories.movie_analysis` JSON stores this response
+per movie. Existing Micro-Scene records remain readable.
 
-Fal.ai's `fal-ai/flux/schnell` generates a 16:9 intro image from the opening act
-and an outro image from the saved lesson after Scene 4.
-The scene editor starts with the corresponding saved video prompt; submitting
-scenes makes no further GPT calls. Scene videos use Fal.ai MiniMax H3 Max Turbo
-image-to-video, with prompts written for a coherent 10-second shot. FLUX.1
-schnell generates the intro and outro still images.
+Fal.ai's `fal-ai/flux/schnell` generates a 16:9 scenery-only intro image and
+an outro image from the saved lesson after Scene 4. Each scene editor starts
+with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
+MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
+image. FLUX.1 schnell generates the intro and outro still images.
 The FFmpeg worker includes both images as two-second title and lesson cards
 in the final cut. Configure `OPENAI_API_KEY`, `FAL_KEY`, and the R2 secrets for
 `micro-scene-story`. Run `supabase db push` before deploying the updated
@@ -272,10 +266,12 @@ table.
 
 ## Friend-Scene rollout
 
-Apply `supabase/migrations/20261008045759_friend_scene_and_four_member_crews.sql`,
-then deploy `micro-scene-story`, `orchestrate-media`, `cleanup-expired-videos`,
-and the Modal FFmpeg worker together with the app update. The migration keeps
-existing Micro-Scenes and saved Friends Highlights readable, raises both join
-paths to four members, and saves the format and rendered scenes per movie.
+Apply the migrations through
+`20261008150000_auto_reserve_movie_scenes.sql`, then deploy
+`micro-scene-story` and `orchestrate-media` before publishing an app update.
+The database assigns Scene 1 to the movie creator and rotates the remaining
+scenes through current crew members. Deleting a movie clears its reservations;
+when a member leaves, their unfinished scenes move to the remaining crew.
+Existing Micro-Scenes and saved Friends Highlights remain readable.
 Friend-Scene uses the existing OpenAI and Fal credentials and one credit per
 scene render or retake.

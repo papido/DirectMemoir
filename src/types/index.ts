@@ -98,6 +98,7 @@ export interface StoryRoom {
   active_claim_user_id?: string | null;
   active_claim_username?: string | null;
   active_claim_expires_at?: string | null;
+  scene_claims?: Record<string, { user_id: string; username: string; reserved_at?: string }>;
   final_stitch_at?: string | null;
   restitches_used?: number;
   last_scene_rendered_at?: string | null;

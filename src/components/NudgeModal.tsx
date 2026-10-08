@@ -34,6 +34,7 @@ interface NudgeModalProps {
   visible: boolean;
   room: StoryRoom | null;
   movieTitle?: string;
+  projectType?: 'micro_scene' | 'friend_scene' | 'friends_highlights';
   sceneNum: number;
   targetMember?: RoomMember | null;
   allMembers?: RoomMember[];
@@ -44,6 +45,7 @@ export const NudgeModal: React.FC<NudgeModalProps> = ({
   visible,
   room,
   movieTitle,
+  projectType,
   sceneNum,
   targetMember,
   allMembers = [],
@@ -71,23 +73,48 @@ export const NudgeModal: React.FC<NudgeModalProps> = ({
   if (!room) return null;
 
   const effectiveTitle = movieTitle?.trim() || room.title;
+  const effectiveProjectType = projectType || room.project_type || 'friend_scene';
+  const sceneSeconds = effectiveProjectType === 'friend_scene' ? 5 : 10;
+  const formatLabel = effectiveProjectType === 'friend_scene' ? 'Friend-Scene' :
+    effectiveProjectType === 'friends_highlights' ? 'Friends Highlights' : 'Micro-Scene';
   const targetName = selectedMember?.profile?.username;
   const senderName = currentUser?.username;
 
   const handleWhatsApp = async () => {
     setIsSending(true);
-    await nudgeViaWhatsApp(room, sceneNum, targetName, senderName, effectiveTitle);
+    await nudgeViaWhatsApp(
+      room,
+      sceneNum,
+      targetName,
+      senderName,
+      effectiveTitle,
+      effectiveProjectType,
+    );
     setIsSending(false);
   };
 
   const handleIMessage = async () => {
     setIsSending(true);
-    await nudgeViaIMessage(room, sceneNum, targetName, senderName, effectiveTitle);
+    await nudgeViaIMessage(
+      room,
+      sceneNum,
+      targetName,
+      senderName,
+      effectiveTitle,
+      effectiveProjectType,
+    );
     setIsSending(false);
   };
 
   const handleCopy = async () => {
-    const ok = await copyNudgeMessage(room, sceneNum, targetName, senderName, effectiveTitle);
+    const ok = await copyNudgeMessage(
+      room,
+      sceneNum,
+      targetName,
+      senderName,
+      effectiveTitle,
+      effectiveProjectType,
+    );
     if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -95,7 +122,14 @@ export const NudgeModal: React.FC<NudgeModalProps> = ({
   };
 
   const handleShare = async () => {
-    await shareNudge(room, sceneNum, targetName, senderName, effectiveTitle);
+    await shareNudge(
+      room,
+      sceneNum,
+      targetName,
+      senderName,
+      effectiveTitle,
+      effectiveProjectType,
+    );
   };
 
   return (
@@ -111,7 +145,7 @@ export const NudgeModal: React.FC<NudgeModalProps> = ({
               <View>
                 <Text style={styles.modalTitle}>Nudge Crew Member</Text>
                 <Text style={styles.modalSub}>
-                  Scene {sceneNum} (10s) • {room.project_type === 'friends_highlights' ? 'Friends Highlights' : 'Micro-Scene'}
+                  Scene {sceneNum} ({sceneSeconds}s) • {formatLabel}
                 </Text>
               </View>
             </View>

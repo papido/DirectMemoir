@@ -156,6 +156,12 @@ Deno.serve(async (req: Request) => {
     }
 
     const roomUpdates: Record<string, unknown> = {};
+    if (movieId === roomId) {
+      roomUpdates.active_claim_scene_index = null;
+      roomUpdates.active_claim_user_id = null;
+      roomUpdates.active_claim_username = null;
+      roomUpdates.active_claim_expires_at = null;
+    }
     for (const field of ["final_video_url", "master_video_url", "master_watermarked_url"]) {
       if (isMovieMediaKey(objectKeyFromVideoUrl(room[field]), roomId, movieId)) {
         roomUpdates[field] = null;
@@ -207,6 +213,9 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     console.error(`delete-short-movie failed while ${stage}:`, error);
-    return response(500, { error: `Could not finish ${stage}. Please try again.` });
+    const details = error instanceof Error ? error.message : String(error);
+    return response(500, {
+      error: `Could not finish ${stage}: ${details || "Unknown error"}`,
+    });
   }
 });

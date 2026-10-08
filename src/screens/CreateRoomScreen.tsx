@@ -186,7 +186,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <View style={styles.iconWrap}>
             <Film size={16} color="#8B5CF6" />
           </View>
-          <Text style={styles.headerTitle}>New Micro-Scene (35s)</Text>
+          <Text style={styles.headerTitle}>New Friend-Scene Crew</Text>
         </View>
       </View>
 
@@ -204,24 +204,23 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               style={[styles.projectTypeBadge, styles.badgeMicroScene]}
             >
               <Film size={14} color="#FFF" />
-              <Text style={styles.projectTypeBadgeText}>Micro-Scene Mode</Text>
+              <Text style={styles.projectTypeBadgeText}>Friend-Scene Mode</Text>
             </View>
           </View>
 
           <View style={styles.projectTypeInfoRow}>
             <Clock size={13} color="#8B5CF6" />
             <Text style={styles.projectTypeInfoText}>
-              Duration: Strictly under 30 seconds (3 continuous scenes stitched
-              together)
+              Four 5-second scenes with an intro and outro make a 24-second movie.
             </Text>
           </View>
         </View>
 
-        {/* Movie to analyze */}
-        <Text style={styles.label}>Movie Title</Text>
+        {/* Name the crew room; the movie plot is entered later. */}
+        <Text style={styles.label}>Crew Room Name</Text>
         <TextInput
           style={styles.input}
-          placeholder="e.g. Interstellar"
+          placeholder="e.g. Weekend Film Crew"
           placeholderTextColor={THEME.colors.textDim}
           value={title}
           onChangeText={setTitle}
@@ -500,7 +499,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           {isLoading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={styles.submitBtnText}>Create Micro-Scene (35s)</Text>
+            <Text style={styles.submitBtnText}>Create Friend-Scene Crew</Text>
           )}
         </TouchableOpacity>
       </ScrollView>

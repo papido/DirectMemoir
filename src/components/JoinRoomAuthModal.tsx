@@ -190,6 +190,8 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             <Text style={styles.roomBannerSubtitle}>
               {room.project_type === "friends_highlights"
                 ? "⭐ Friends Highlights • Single/Multi-Character Cuts"
+                : room.project_type === "friend_scene"
+                  ? "🎬 24s Friend-Scene • Four 5-second scenes"
                 : "🎬 35s Continuous Micro-Scene • 4 Scenes • Voice & Lip-Sync"}
             </Text>
           </View>

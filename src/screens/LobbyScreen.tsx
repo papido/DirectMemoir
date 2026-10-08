@@ -116,7 +116,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               ]}
             >
               <Text style={[styles.genreBadgeText, { color: "#22D3EE" }]}>
-                🎬 35s Micro-Scene (4 Scenes • 10-seconds each)
+                {room.project_type === "friend_scene"
+                  ? "🎬 24s Friend-Scene (4 Scenes • 5 seconds each)"
+                  : "🎬 35s Micro-Scene (4 Scenes • 10 seconds each)"}
               </Text>
             </View>
           )}
@@ -124,7 +126,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <Text style={styles.billboardSub}>
             {isEnsemble
               ? `Ensemble Directing Room (${members.length} Directors)`
-              : "Turn-Based Writers Room (4 Scenes = 35s Micro-Scene)"}
+              : room.project_type === "friend_scene"
+                ? "Friend-Scene crew room (4 scenes, 24s movie)"
+                : "Turn-Based Writers Room (4 Scenes = 35s Micro-Scene)"}
           </Text>
         </View>
 

@@ -351,10 +351,10 @@ def stitch_master_film(
                 print(f"⚠️ Normalization notice on clip {idx}, using original: {norm_err}")
                 normalized_video_paths.append(clip_path)
 
-        # Still cards are rendered as two-second video clips with exact text
-        # overlaid by FFmpeg, so image model typography cannot change the title.
+        # Still cards are rendered as two-second video clips. The intro stays
+        # image-only; the outro retains its lesson text.
         def render_story_card(image_url: str, label: str, text: str) -> str:
-            if not image_url or not text:
+            if not image_url or (label != "intro" and not text):
                 raise RuntimeError(f"Missing {label} image or text")
             image_path = os.path.join(tmp_dir, f"{label}.png")
             with requests.get(image_url, stream=True, timeout=(8, 30)) as response:
@@ -362,12 +362,12 @@ def stitch_master_film(
                 with open(image_path, "wb") as image_file:
                     for chunk in response.iter_content(chunk_size=8192):
                         image_file.write(chunk)
-            text_path = os.path.join(tmp_dir, f"{label}.txt")
-            with open(text_path, "w", encoding="utf-8") as text_file:
-                text_file.write(textwrap.fill(text.strip(), width=32))
             card_path = os.path.join(tmp_dir, f"{label}.mp4")
-            y = "60" if label == "intro" else "(h-text_h)/2"
-            font_size = "25" if label == "intro" else "27"
+            video_filter = "scale=854:480:force_original_aspect_ratio=increase,crop=854:480,setsar=1,fps=25"
+            if label != "intro":
+                text_path = os.path.join(tmp_dir, f"{label}.txt")
+                with open(text_path, "w", encoding="utf-8") as text_file:
+                    text_file.write(textwrap.fill(text.strip(), width=32))
             normalized_genre = (genre or "").lower()
             if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
@@ -384,19 +384,17 @@ def stitch_master_film(
             else:
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                 font_color = "white"
-            text_box = ""
-            text_filter = (
-                "scale=854:480:force_original_aspect_ratio=increase,"
-                "crop=854:480,setsar=1,fps=25,"
-                f"drawtext=fontfile={font_file}:"
-                f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"
-                f"{text_box}shadowcolor=black@0.8:shadowx=2:shadowy=2:"
-                f"x=(w-text_w)/2:y={y}"
-            )
+            if label != "intro":
+                video_filter += (
+                    f",drawtext=fontfile={font_file}:"
+                    f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize=27:"
+                    "shadowcolor=black@0.8:shadowx=2:shadowy=2:"
+                    "x=(w-text_w)/2:y=(h-text_h)/2"
+                )
             subprocess.run([
                 "ffmpeg", "-y", "-loop", "1", "-framerate", "25", "-i", image_path,
                 "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-t", "2", "-vf", text_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-t", "2", "-vf", video_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-shortest", card_path,
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return card_path

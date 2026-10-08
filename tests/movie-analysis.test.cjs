@@ -103,23 +103,25 @@ function storyService() {
   };
 }
 
-test('one GPT call supplies four scenes; the outro is generated only after Scene 4', async () => {
+test('one Friend-Scene analysis supplies four scenes; the outro is generated after Scene 4', async () => {
   const service = storyService();
-  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 200);
+  const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn together.' };
+  assert.equal((await service.send(create)).status, 200);
   assert.equal(service.calls.openai.length, 1);
   const request = service.calls.openai[0];
   assert.equal(request.model, 'gpt-5.6-luna');
   assert.equal(request.response_format.json_schema.strict, true);
-  assert.match(request.messages[1].content, /Interstellar/);
+  assert.match(request.messages[1].content, /Four friends explore Saturn/);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
+  assert.equal(service.saved().created_by, owner);
   for (const key of ['blueprint', 'initial_state', 'story_state', 'scene_deltas']) {
     assert.equal(service.saved()[key], undefined);
   }
   assert.equal(service.calls.fal[0].image_size, 'landscape_16_9');
-  assert.match(service.calls.fal[0].prompt, /Saturn/);
-  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 200);
+  assert.match(service.calls.fal[0].prompt, /environment-only/);
+  assert.equal((await service.send(create)).status, 200);
   assert.equal(service.calls.openai.length, 1);
-  assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'Wave' })).status, 409);
+  assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'Wave' })).status, 200);
   for (let scene = 1; scene <= 3; scene++) {
     assert.equal((await service.send({ action: 'scene', scene, prompt: movie[shared.MOVIE_SCENE_KEYS[scene - 1]].video_prompt })).status, 200);
   }
@@ -147,16 +149,18 @@ test('micro-scene count preserves legacy movies and enables four scenes for new 
   assert.equal(movieSceneCount('friends_highlights', 6), 6);
 });
 
-test('movie analysis requires a session, creator permission and a movie title', async () => {
+test('new movies require a crew session and a Friend-Scene plot', async () => {
   const service = storyService();
-  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' }, false)).status, 401);
+  const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends go on a trip.' };
+  assert.equal((await service.send(create, false)).status, 401);
   service.actor(outsider);
-  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 403);
+  assert.equal((await service.send(create)).status, 403);
   service.actor(member);
-  assert.equal((await service.send({ action: 'create', movieTitle: 'Interstellar' })).status, 403);
-  service.actor(owner);
-  assert.equal((await service.send({ action: 'create', movieTitle: ' ' })).status, 400);
+  assert.equal((await service.send({ action: 'create', projectType: 'micro_scene', movieTitle: 'Interstellar' })).status, 400);
+  assert.equal((await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: ' ' })).status, 400);
   assert.equal(service.calls.openai.length, 0);
+  assert.equal((await service.send(create)).status, 200);
+  assert.equal(service.saved().created_by, member);
 });
 
 test('analysis migration preserves legacy films and crew-only read access', async () => {
@@ -238,13 +242,12 @@ test('four-scene migration snapshots scene count and completes the primary turn 
 });
 
 
-test('Friend-Scene saves any scene first, preserves simple input and uses a character intro photo', async () => {
+test('Friend-Scene saves any scene first and preserves simple input', async () => {
   const service = storyService();
-  const create = await service.send({ action: 'create', movieTitle: 'A Weekend Together', projectType: 'friend_scene' });
+  const create = await service.send({ action: 'create', storyPlot: 'A weekend together', projectType: 'friend_scene' });
   assert.equal(create.status, 200);
   assert.equal(service.saved().project_type, 'friend_scene');
-  assert.match(service.calls.fal[0].prompt, /Show the group of friends clearly/);
-  assert.doesNotMatch(service.calls.fal[0].prompt, /No people/);
+  assert.match(service.calls.fal[0].prompt, /No humans or animals/);
   const prompt = 'The friend on the left says, "Jom, kita pergi!"';
   const scene4 = await service.send({ action: 'scene', scene: 4, prompt });
   assert.equal(scene4.status, 200);

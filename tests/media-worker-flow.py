@@ -56,6 +56,8 @@ assert all("-ss" not in command for command in scenes)
 cards = [command for command in commands if "-loop" in command]
 assert len(cards) == 2
 assert all(command[command.index("-t") + 1] == "2" for command in cards)
+assert "drawtext=" not in cards[0][cards[0].index("-vf") + 1], "Keep the intro card image-only"
+assert "drawtext=" in cards[1][cards[1].index("-vf") + 1], "Keep the lesson text on the outro card"
 assert len(playlist) == 6
 assert "intro.mp4" in playlist[0] and "outro.mp4" in playlist[-1]
 assert all(f"norm_{index}.mp4" in playlist[index + 1] for index in range(4))

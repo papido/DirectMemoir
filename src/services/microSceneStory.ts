@@ -62,10 +62,16 @@ async function invokeStory(body: Record<string, unknown>): Promise<{
   return data;
 }
 
-export async function createMicroSceneStory(roomId: string, movieId: string, movieTitle: string, projectType: "micro_scene" | "friend_scene" = "micro_scene") {
+export async function createMicroSceneStory(
+  roomId: string,
+  movieId: string,
+  movieTitle: string,
+  projectType: "micro_scene" | "friend_scene" = "friend_scene",
+) {
   return (await invokeStory({
     action: "create",
     roomId,
+    movieId,
     movieTitle: projectType === "micro_scene" ? movieTitle : undefined,
     storyPlot: projectType === "friend_scene" ? movieTitle : undefined,
     projectType,

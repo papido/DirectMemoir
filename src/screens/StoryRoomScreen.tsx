@@ -1649,6 +1649,8 @@ ${sDialogue ? `Dialogue: "${sDialogue}"\n` : ""}${sSound ? `Sound: ${sSound}\n` 
           <Text style={styles.headerSub}>
             {currentProjectType === "friends_highlights"
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
+              : currentProjectType === "friend_scene"
+                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • 24s Friend-Scene`
               : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns === 4 ? "35s" : "23s"} Micro-Scene`}
           </Text>
         </View>

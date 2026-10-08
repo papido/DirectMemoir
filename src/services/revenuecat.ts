@@ -40,11 +40,12 @@ function hasValidPurchaseKey(): boolean {
 
 let isConfigured = false;
 
-const CREDIT_PRODUCT_IDS: Record<number, { appStore: string; other: string }> = {
-  4: { appStore: "directmemoir_4_credits", other: "4cred" },
-  7: { appStore: "directmemoir_7_credits", other: "7cred" },
-  16: { appStore: "directmemoir_16_credits", other: "16cred" },
-};
+const CREDIT_PRODUCT_IDS: Record<number, { appStore: string; other: string }> =
+  {
+    4: { appStore: "directmemoir_4_credits", other: "4cred" },
+    7: { appStore: "directmemoir_7_credits", other: "7cred" },
+    16: { appStore: "directmemoir_16_credits", other: "16cred" },
+  };
 
 const preferredCreditProductId = (credits: number): string => {
   const ids = CREDIT_PRODUCT_IDS[credits];
@@ -66,7 +67,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
     id: "pack_creator",
     identifier: preferredCreditProductId(7),
     title: "Creator Pack (7 Credits)",
-    subtitle: "1 Clean Film + 3 Highlights (or retakes)",
+    subtitle: "1 Clean Film + 3 Scenes",
     credits: 7,
     priceString: "$2.99",
     popular: true,
@@ -75,7 +76,7 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
     id: "pack_director",
     identifier: preferredCreditProductId(16),
     title: "Director Pass (16 Credits)",
-    subtitle: "4 Full Clean Films OR 16 Highlights",
+    subtitle: "4 Full Clean Films OR 16 Scenes",
     credits: 16,
     priceString: "$5.99",
     bestValue: true,
@@ -91,15 +92,15 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
  */
 export async function setupRevenueCat(appUserID?: string): Promise<void> {
   if (Platform.OS === "web" || isExpoGo) {
-    console.log(
-      "[RevenueCat] Purchases are unavailable in Web / Expo Go.",
-    );
+    console.log("[RevenueCat] Purchases are unavailable in Web / Expo Go.");
     return;
   }
 
   if (isConfigured) return;
   if (!hasValidPurchaseKey()) {
-    console.error("[RevenueCat] Missing or invalid platform API key; purchases disabled.");
+    console.error(
+      "[RevenueCat] Missing or invalid platform API key; purchases disabled.",
+    );
     return;
   }
 
@@ -277,33 +278,58 @@ export async function purchasePackage(
 /**
  * Purchase a consumable credit pack through the native store.
  */
-export async function purchaseCreditPackage(
-  pkg: CreditPackage,
-): Promise<{ success: boolean; credits: number; transactionId?: string; error?: string }> {
+export async function purchaseCreditPackage(pkg: CreditPackage): Promise<{
+  success: boolean;
+  credits: number;
+  transactionId?: string;
+  error?: string;
+}> {
   if (Platform.OS === "web" || isExpoGo || !isConfigured) {
-    return { success: false, credits: 0, error: "Purchases are unavailable. Please try again later." };
+    return {
+      success: false,
+      credits: 0,
+      error: "Purchases are unavailable. Please try again later.",
+    };
   }
 
   try {
     const offerings = await Purchases.getOfferings();
     const ids = CREDIT_PRODUCT_IDS[pkg.credits];
-    const candidateIds = [pkg.identifier, ids?.appStore, ids?.other]
-      .filter((id): id is string => Boolean(id));
+    const candidateIds = [pkg.identifier, ids?.appStore, ids?.other].filter(
+      (id): id is string => Boolean(id),
+    );
     const targetPkg = candidateIds
-      .map((id) => offerings.current?.availablePackages.find(
-        (p: PurchasesPackage) => p.product.identifier === id,
-      ))
+      .map((id) =>
+        offerings.current?.availablePackages.find(
+          (p: PurchasesPackage) => p.product.identifier === id,
+        ),
+      )
       .find((candidate) => Boolean(candidate));
     if (!targetPkg) {
-      return { success: false, credits: 0, error: "This credit pack is currently unavailable." };
+      return {
+        success: false,
+        credits: 0,
+        error: "This credit pack is currently unavailable.",
+      };
     }
     const { transaction } = await Purchases.purchasePackage(targetPkg);
-    return { success: true, credits: pkg.credits, transactionId: transaction.transactionIdentifier };
+    return {
+      success: true,
+      credits: pkg.credits,
+      transactionId: transaction.transactionIdentifier,
+    };
   } catch (err: any) {
-    if (err.userCancelled || err.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) {
+    if (
+      err.userCancelled ||
+      err.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR
+    ) {
       return { success: false, credits: 0 };
     }
-    return { success: false, credits: 0, error: "Purchase could not be completed. Please try again." };
+    return {
+      success: false,
+      credits: 0,
+      error: "Purchase could not be completed. Please try again.",
+    };
   }
 }
 

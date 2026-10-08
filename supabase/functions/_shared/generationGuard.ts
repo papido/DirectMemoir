@@ -28,6 +28,44 @@ export async function handleMeteredGeneration(req: Request, db: any,
       if (error) throw error;
       if (!member) return reply(403, { error: "You are not a member of this project" });
     }
+    const isSceneRender = body.isFinal !== true && body.exportClean !== true &&
+      body.exportWatermarked !== true;
+    if (isSceneRender) {
+      const sceneIndex = Number(body.turnIndex ?? body.room?.target_scene_index);
+      if (!Number.isInteger(sceneIndex) || sceneIndex < 1 || sceneIndex > 6) {
+        return reply(400, { error: "A valid scene number is required" });
+      }
+      const movieId = typeof body.movieId === "string" ? body.movieId : room.id;
+      const reservation = room.scene_claims?.[`${movieId}:${sceneIndex}`];
+      const hasLegacyPrimaryReservation = movieId === room.id &&
+        room.active_claim_user_id === auth.user.id &&
+        room.active_claim_scene_index === sceneIndex;
+      if (reservation?.user_id !== auth.user.id && !(reservation == null && hasLegacyPrimaryReservation)) {
+        return reply(409, { error: "This scene is reserved for another crew member." });
+      }
+      // Reservations may be made early, but the server also enforces the
+      // previous-scene lock before spending credits or starting a render.
+      if (sceneIndex > 1) {
+        const { data: movieStory, error: storyError } = await db.from("micro_scene_stories")
+          .select("project_type, scene_clips")
+          .eq("room_id", room.id).eq("movie_id", movieId).maybeSingle();
+        if (storyError) throw storyError;
+        if (movieStory || movieId === room.id) {
+          let previousClip = movieStory?.scene_clips?.[String(sceneIndex - 1)]?.clip_video_url;
+          // Older primary Micro-Scene movies kept their clip URLs in story_turns.
+          if (!previousClip && movieId === room.id) {
+            const { data: previousTurn, error: turnError } = await db.from("story_turns")
+              .select("clip_video_url")
+              .eq("room_id", room.id).eq("turn_index", sceneIndex - 1).maybeSingle();
+            if (turnError) throw turnError;
+            previousClip = previousTurn?.clip_video_url;
+          }
+          if (!previousClip) {
+            return reply(409, { error: `Finish Scene ${sceneIndex - 1} before generating this scene.` });
+          }
+        }
+      }
+    }
     // Normalize flags once; charging and rendering use exactly the same values.
     body.isFinal = body.isFinal === true;
     body.exportClean = body.exportClean === true;

@@ -75,13 +75,20 @@ interface RoomState {
     roomId: string,
     sceneIndex: number,
     username?: string,
+    movieId?: string,
   ) => Promise<{
     success: boolean;
     error?: string;
     claimed_by?: string;
-    expires_at?: string;
+    assigned_to?: string;
+    expires_at?: string | null;
+    scene_claims?: StoryRoom["scene_claims"];
   }>;
-  releaseSceneClaim: (roomId: string) => Promise<boolean>;
+  releaseSceneClaim: (
+    roomId: string,
+    movieId?: string,
+    sceneIndex?: number,
+  ) => Promise<boolean>;
 }
 
 export const useRoomStore = create<RoomState>((set, get) => {
@@ -307,7 +314,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
               p_bpm: bpm,
               p_musical_key: musicalKey,
               p_user_id: user.id,
-              p_project_type: "micro_scene",
+              p_project_type: "friend_scene",
               p_duration_mode: durationMode,
               p_reference_images: uploadedImageUrls,
               p_character_a_desc: characterADesc?.trim() || null,
@@ -344,7 +351,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             character_b_url: uploadedImageUrls[1] || null,
             character_a_desc: characterADesc?.trim() || null,
             character_b_desc: characterBDesc?.trim() || null,
-            project_type: "micro_scene" as const,
+            project_type: "friend_scene" as const,
             duration_mode: durationMode,
           };
 
@@ -1939,11 +1946,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
       roomId: string,
       sceneIndex: number,
       username?: string,
+      movieId?: string,
     ): Promise<{
       success: boolean;
       error?: string;
       claimed_by?: string;
-      expires_at?: string;
+      assigned_to?: string;
+      expires_at?: string | null;
+      scene_claims?: StoryRoom["scene_claims"];
     }> => {
       const user = useAuthStore.getState().user;
       if (!user) return { success: false, error: "Not authenticated" };
@@ -1951,7 +1961,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       // Local mock rooms have no database row to claim. Production rooms must
       // always receive an affirmative response from the atomic claim RPC.
       if (roomId.startsWith("room_")) {
-        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        const expiresAt = null;
         set((state) => ({
           activeRoom:
             state.activeRoom?.id === roomId
@@ -1981,12 +1991,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
 
       try {
-        const { data, error } = await supabase.rpc("claim_scene", {
-          p_room_id: roomId,
-          p_scene_index: sceneIndex,
-          p_user_id: user.id,
-          p_username: username || user.username || "Director",
-        });
+        const { data, error } = movieId
+          ? await supabase.rpc("claim_scene_for_movie", {
+              p_room_id: roomId,
+              p_movie_id: movieId,
+              p_scene_index: sceneIndex,
+              p_user_id: user.id,
+              p_username: username || user.username || "Director",
+            })
+          : await supabase.rpc("claim_scene", {
+              p_room_id: roomId,
+              p_scene_index: sceneIndex,
+              p_user_id: user.id,
+              p_username: username || user.username || "Director",
+            });
 
         if (error) {
           console.warn("claim_scene RPC error:", error);
@@ -1997,9 +2015,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         }
 
         if (data?.success) {
-          const expiresAt =
-            data.expires_at ||
-            new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          const expiresAt = data.expires_at ?? null;
           set((state) => ({
             activeRoom:
               state.activeRoom?.id === roomId
@@ -2010,6 +2026,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
                     active_claim_username:
                       username || user.username || "Director",
                     active_claim_expires_at: expiresAt,
+                    ...(movieId && data.scene_claims
+                      ? { scene_claims: data.scene_claims }
+                      : {}),
                   }
                 : state.activeRoom,
             userRooms: state.userRooms.map((room) =>
@@ -2021,16 +2040,27 @@ export const useRoomStore = create<RoomState>((set, get) => {
                     active_claim_username:
                       username || user.username || "Director",
                     active_claim_expires_at: expiresAt,
+                    ...(movieId && data.scene_claims
+                      ? { scene_claims: data.scene_claims }
+                      : {}),
                   }
                 : room,
             ),
           }));
-          return { success: true, expires_at: expiresAt };
+          return {
+            success: true,
+            expires_at: expiresAt,
+            scene_claims: movieId ? data.scene_claims : undefined,
+          };
         } else {
           return {
             success: false,
-            error: data?.error || "Could not claim scene",
+            error:
+              data?.error === "scene_assigned_to_another_user"
+                ? "This scene is assigned to another crew member."
+                : data?.error || "Could not claim scene",
             claimed_by: data?.claimed_by,
+            assigned_to: data?.assigned_to,
           };
         }
       } catch (err: any) {
@@ -2041,28 +2071,71 @@ export const useRoomStore = create<RoomState>((set, get) => {
       }
     },
 
-    releaseSceneClaim: async (roomId: string): Promise<boolean> => {
+    releaseSceneClaim: async (
+      roomId: string,
+      movieId?: string,
+      sceneIndex?: number,
+    ): Promise<boolean> => {
       const user = useAuthStore.getState().user;
       if (!user) return false;
+      let releaseResult: any = null;
 
       try {
-        await supabase.rpc("release_scene_claim", {
-          p_room_id: roomId,
-          p_user_id: user.id,
-        });
-
-        const currentActive = get().activeRoom;
-        if (currentActive && currentActive.id === roomId) {
-          set({
-            activeRoom: {
-              ...currentActive,
-              active_claim_scene_index: null,
-              active_claim_user_id: null,
-              active_claim_username: null,
-              active_claim_expires_at: null,
-            },
-          });
+        if (roomId.startsWith("room_")) {
+          const localRoom =
+            get().activeRoom?.id === roomId
+              ? get().activeRoom
+              : get().userRooms.find((room) => room.id === roomId);
+          if (localRoom?.active_claim_user_id !== user.id) return false;
+        } else {
+          const { data, error } = movieId && sceneIndex
+            ? await supabase.rpc("release_scene_reservation", {
+                p_room_id: roomId,
+                p_movie_id: movieId,
+                p_scene_index: sceneIndex,
+                p_user_id: user.id,
+              })
+            : await supabase.rpc("release_scene_claim", {
+                p_room_id: roomId,
+                p_user_id: user.id,
+              });
+          if (error) throw error;
+          if (data?.success === false) return false;
+          releaseResult = data;
         }
+
+        set((state) => {
+          const currentActive = state.activeRoom;
+          const clearedClaim = {
+            ...(releaseResult?.active_claim_scene_index !== undefined
+              ? {
+                  active_claim_scene_index: releaseResult.active_claim_scene_index,
+                  active_claim_user_id: releaseResult.active_claim_user_id,
+                  active_claim_username: releaseResult.active_claim_username,
+                  active_claim_expires_at: releaseResult.active_claim_expires_at,
+                }
+              : !movieId
+                ? {
+                    active_claim_scene_index: null,
+                    active_claim_user_id: null,
+                    active_claim_username: null,
+                    active_claim_expires_at: null,
+                  }
+                : {}),
+            ...(releaseResult?.scene_claims
+              ? { scene_claims: releaseResult.scene_claims }
+              : {}),
+          };
+          return {
+            activeRoom:
+              currentActive?.id === roomId
+                ? { ...currentActive, ...clearedClaim }
+                : currentActive,
+            userRooms: state.userRooms.map((room) =>
+              room.id === roomId ? { ...room, ...clearedClaim } : room,
+            ),
+          };
+        });
         return true;
       } catch (err) {
         console.warn("release_scene_claim notice:", err);

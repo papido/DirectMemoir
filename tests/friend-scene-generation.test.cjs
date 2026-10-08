@@ -22,6 +22,7 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
   let handler;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
+    rpc: async () => ({ data: null, error: null }),
     from(table) {
       let update;
       const result = () => {

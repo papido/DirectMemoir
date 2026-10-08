@@ -164,7 +164,9 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
                 ]}
               >
                 <Text style={[styles.tagText, { color: "#10B981" }]}>
-                  {room.scene_count === 4 ? "35s Micro-Scene" : "23s Micro-Scene"}
+                  {room.project_type === "friend_scene"
+                    ? "24s Friend-Scene"
+                    : room.scene_count === 4 ? "35s Micro-Scene" : "23s Micro-Scene"}
                 </Text>
               </View>
             )}

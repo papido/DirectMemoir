@@ -35,7 +35,7 @@ async function readProviderError(response: Response): Promise<string> {
 }
 
 function outroImagePrompt(moral: string) {
-  return `Create a cinematic landscape 16:9, text-free epilogue background for a short film. Reflect this story lesson only through calm color, light, and ordinary objects: ${moral}. Show a quiet, unoccupied environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Environment only; do not depict story events or action. Keep the center visually simple for a separate text overlay. Do not include people, text, letters, logos, watermarks, panels, or borders.`;
+  return `Create a cinematic landscape 16:9, text-free epilogue background for a short film. Reflect this story lesson only through scenery, calm color, light, weather, and inanimate objects: ${moral}. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; no humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Do not depict story events or action. Keep the center visually simple for a separate text overlay. No text, letters, logos, watermarks, panels, or borders.`;
 }
 
 function storySceneCount(story: Record<string, unknown>): number {
@@ -48,6 +48,14 @@ function storySceneCount(story: Record<string, unknown>): number {
 }
 
 async function analyzeMovie(key: string, storySeed: string, isFriendScene = false) {
+  const instruction = isFriendScene
+    ? MOVIE_ANALYSIS_INSTRUCTION
+        .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
+        .replace("one coherent 10-second cinematic shot", "one coherent 5-second cinematic shot")
+        .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
+        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. Plan four independent 5-second moments featuring the same group of friends. Each scene must make sense on its own and scenes can be directed in any order. Keep video_prompt as an optional simple hint, with no mandatory dialogue."
+    : `${MOVIE_ANALYSIS_INSTRUCTION}\nFor this Micro-Scene, count the words in outro_moral before responding. If it has more than 10 words, rewrite it to 10 words or fewer.`;
+
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -58,13 +66,7 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
         json_schema: { name: "movie_analysis", strict: true, schema: MOVIE_ANALYSIS_SCHEMA },
       },
       messages: [
-        { role: "system", content: isFriendScene
-          ? MOVIE_ANALYSIS_INSTRUCTION
-            .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
-            .replace("one coherent 10-second cinematic shot", "one coherent 5-second cinematic shot")
-            .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
-            + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. Plan four independent 5-second moments featuring the same group of friends. Each scene must make sense on its own and scenes can be directed in any order. Keep video_prompt as an optional simple hint, with no mandatory dialogue."
-          : MOVIE_ANALYSIS_INSTRUCTION },
+        { role: "system", content: instruction },
         { role: "user", content: isFriendScene
           ? `User Plot (create an original story from this premise): ${JSON.stringify(storySeed)}`
           : `Input Movie: ${JSON.stringify(storySeed)}` },
@@ -76,6 +78,9 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
   const content = result.choices?.[0]?.message?.content;
   if (typeof content !== "string") throw new Error("Movie analysis returned no JSON");
   const parsed = JSON.parse(content);
+  if (object(parsed) && typeof parsed.outro_moral === "string") {
+    parsed.outro_moral = parsed.outro_moral.trim().split(/\s+/u).slice(0, 10).join(" ");
+  }
   return validateMovieAnalysis(parsed);
 }
 
@@ -137,7 +142,7 @@ Deno.serve(async (req) => {
     const { data: room, error: roomError } = await admin.from("story_rooms")
       .select("id, created_by, project_type")
       .eq("id", roomId).single();
-    if (roomError || !room || !["micro_scene", "friend_scene"].includes(room.project_type)) return reply({ error: "Micro-scene room not found" }, 404);
+    if (roomError || !room || !["micro_scene", "friend_scene"].includes(room.project_type)) return reply({ error: "Movie crew room not found" }, 404);
     const { data: member } = await admin.from("room_members").select("room_id")
       .eq("room_id", roomId).eq("user_id", auth.user.id).maybeSingle();
     if (room.created_by !== auth.user.id && !member) return reply({ error: "Crew membership required" }, 403);
@@ -166,19 +171,17 @@ Deno.serve(async (req) => {
 
     if (body.action === "create") {
       if (existing) return reply({ story: existing });
-      if (room.created_by !== auth.user.id) return reply({ error: "Only the room creator can start a movie" }, 403);
-      const projectType = body.projectType === "friend_scene" ? "friend_scene" : "micro_scene";
-      const isFriendScene = projectType === "friend_scene";
-      const storySeed = (typeof (isFriendScene ? body.storyPlot : body.movieTitle) === "string"
-        ? (isFriendScene ? body.storyPlot : body.movieTitle).trim()
-        : "").slice(0, isFriendScene ? 1000 : 160);
-      if (!storySeed) return reply({ error: isFriendScene ? "Describe a plot for your Friend-Scene" : "Enter a movie title in the updated app" }, 400);
-      const analysis = await analyzeMovie(openaiKey, storySeed, isFriendScene);
-      const opening = analysis.scene_1_act1 as Record<string, string>;
+      if (body.projectType !== "friend_scene") {
+        return reply({ error: "New movies must use Friend-Scene. Update DirectMemoir to continue." }, 400);
+      }
+      const storySeed = typeof body.storyPlot === "string" ? body.storyPlot.trim().slice(0, 1000) : "";
+      if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
+      const analysis = await analyzeMovie(openaiKey, storySeed, true);
       const introUrl = await generateCard(falKey, roomId, movieId, "intro",
-        `Create a cinematic landscape 16:9 opening image for "${analysis.movie_title}". Intro hook: ${analysis.intro_hook}. Opening scene: ${opening.visual_description}. Visual direction: ${opening.video_prompt}. ${isFriendScene ? "Show the group of friends clearly, with distinct faces and clothing. This image will define the exact characters in all four scenes." : "Show the world, environment, objects, and atmosphere only. No people, faces, bodies, silhouettes, hands, or figures."} Leave the upper third uncluttered for a small title overlay. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`);
+        `Create a cinematic landscape 16:9 opening image for "${analysis.movie_title}". Use the intro hook and opening scene only to guide the scenery, setting, architecture, weather, lighting, and inanimate objects. Make it an environment-only establishing image; do not illustrate people or actions described in the story. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame naturally with scenery; do not reserve blank space for text. No title band, black bar, banner, plaque, text panel, border, text, letters, logos, or watermark.`);
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
-        room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: projectType,
+        room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
+        created_by: auth.user.id,
         movie_analysis: analysis, epilogue: analysis.outro_moral,
         intro_image_url: introUrl,
       }).select().single();

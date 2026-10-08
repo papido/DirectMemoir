@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -11,16 +11,11 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Keyboard,
 } from "react-native";
 import {
-  Plus,
   Sparkles,
-  Film,
   UserPlus,
   ArrowRight,
-  MessageCircle,
-  MessageSquare,
   Clapperboard,
   Users,
   ClipboardPaste,
@@ -37,7 +32,7 @@ import { defaultDirectorAvatarUrl } from "../constants/avatar";
 
 interface HomeScreenProps {
   onOpenCreate: () => void;
-  onOpenCrew?: (openCreate?: boolean, movieType?: "micro_scene" | "friend_scene") => void;
+  onOpenCrew?: (openCreate?: boolean) => void;
   onOpenCrewRoom?: (roomId: string) => void;
   onOpenRoom: (room: StoryRoom) => void;
   onOpenPremiere: (room: StoryRoom) => void;
@@ -57,34 +52,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const { userRooms, joinRoomById } = useRoomStore();
   const [joinCode, setJoinCode] = useState("");
   const [isJoining, setIsJoining] = useState(false);
-  const [containerHeight, setContainerHeight] = useState(0);
-  const [contentHeight, setContentHeight] = useState(0);
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
-  const scrollViewRef = useRef<ScrollView>(null);
-
-  useEffect(() => {
-    const showEvent =
-      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvent =
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-
-    const showSub = Keyboard.addListener(showEvent, () => {
-      setIsKeyboardVisible(true);
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 50);
-    });
-
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setIsKeyboardVisible(false);
-      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
 
   // Identify latest active room if user is already participating in one
   const activeRoom = userRooms.find((r) => r.status !== "completed");
@@ -231,16 +198,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          ref={scrollViewRef}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={isKeyboardVisible}
-          bounces={isKeyboardVisible}
+          bounces
           overScrollMode="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
-          onContentSizeChange={(_w, h) => setContentHeight(h)}
         >
           {/* Create Room Hero Banner */}
           <View style={styles.heroCard}>
@@ -252,42 +215,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <View style={styles.modeToggleCol}>
               <View style={[styles.modeToggleTab, styles.modeToggleTabActive]}>
                 <View style={[styles.modeIconWrap, styles.modeIconWrapActive]}>
-                  <Film size={16} color="#FFF" />
+                  <Clapperboard size={16} color="#FFF" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.modeToggleTabText,
-                        styles.modeToggleTabTextActive,
-                      ]}
-                    >
-                      Micro-Scene
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={[styles.modeToggleTabText, styles.modeToggleTabTextActive]}>
+                      Friend-Scene
                     </Text>
                     <View style={styles.durationBadge}>
-                      <Text style={styles.durationBadgeText}>35s</Text>
+                      <Text style={styles.durationBadgeText}>24s</Text>
                     </View>
                   </View>
                   <Text style={styles.modeToggleSubText}>
-                    Direct continuous 4 scenes with live voice dialogue &
-                    lip-sync
+                    Create an intro, four 5-second scenes, and an outro with your friends.
                   </Text>
                 </View>
               </View>
             </View>
 
-            <Text style={styles.heroTitle}>
-              Direct a Micro-Scene With Friends
-            </Text>
+            <Text style={styles.heroTitle}>Direct a Friend-Scene With Friends</Text>
             <Text style={styles.heroDesc}>
-              Direct continuous scenes with your friends! 4 scenes beautifully
-              stitch together.
+              Make a 24-second movie with friends. Choose a scene and direct it with a simple prompt.
             </Text>
 
             <TouchableOpacity
@@ -302,23 +250,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
             >
               <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>Start Micro-Scene (35s)</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.heroCard}>
-            <Text style={styles.heroTitle}>Friend-Scene</Text>
-            <Text style={styles.heroDesc}>
-              Make a 24-second movie with friends: intro, four 5-second scenes, and outro.
-              Claim scenes in any order and direct each one with a simple prompt.
-            </Text>
-            <TouchableOpacity
-              style={styles.createBtn}
-              onPress={() => onOpenCrew ? onOpenCrew(userRooms.length === 0, "friend_scene") : onOpenCreate()}
-              activeOpacity={0.8}
-            >
-              <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>Start Friend-Scene (24s)</Text>
+              <Text style={styles.createBtnText}>
+                Start Friend-Scene (24s)
+              </Text>
             </TouchableOpacity>
           </View>
 

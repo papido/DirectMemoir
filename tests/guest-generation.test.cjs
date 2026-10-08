@@ -145,15 +145,24 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_share
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
 }).outputText,{exports:exportsObject,Request,Response,console:{error(){}}});
 const guard=exportsObject.handleMeteredGeneration;
-function fixture({valid=true,owner=user,member=false,reservation={accepted:true},success=true}={}) {
+function fixture({valid=true,owner=user,member=false,reservation={accepted:true},success=true,claimUser=user,legacyClaimUser=claimUser,claimScene=1,assignedUser=user,previousClip=true,legacyPreviousClip=false,storyExists=true}={}) {
  const calls=[]; let generated=0; let seenBody;
  const db={auth:{getUser:async()=>({data:{user:valid?{id:user}:null}})},
-  from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:table==='story_rooms'?{id:room,created_by:owner}:member?{user_id:user}:null})};return chain;},
+  from:table=>{
+   const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>{
+    if(table==='story_rooms')return{data:{id:room,created_by:owner,active_claim_user_id:legacyClaimUser,active_claim_scene_index:claimScene,scene_claims:{[`movie_1:${claimScene}`]:{user_id:claimUser,username:'Director'},[`${room}:${claimScene}`]:{user_id:claimUser,username:'Director'}}}};
+    if(table==='room_members')return{data:member?{user_id:user}:null};
+    if(table==='micro_scene_stories')return{data:storyExists?{project_type:'micro_scene',scene_clips:previousClip?{'1':{clip_video_url:'https://example.invalid/previous.mp4'}}:{}}:null};
+    if(table==='story_turns')return{data:legacyPreviousClip?{clip_video_url:'https://example.invalid/legacy.mp4'}:null};
+    return{data:{scene_assignments:{'1':assignedUser}}};
+   }};
+   return chain;
+  },
   rpc:async(name,args)=>{calls.push([name,args]);return{data:name==='reserve_generation'?reservation:null};}};
  const generate=async req=>{generated++; const body=await req.json(); seenBody=body; assert.equal(body.room.created_by,owner);
   return new Response(JSON.stringify({success}),{status:success?200:500});};
  return {calls,generated:()=>generated,seenBody:()=>seenBody,send:(body={},token=true)=>guard(new Request('https://example.invalid',{
-  method:'POST',headers:token?{Authorization:'Bearer token'}:{},body:JSON.stringify({requestId:job,roomId:room,...body})
+  method:'POST',headers:token?{Authorization:'Bearer token'}:{},body:JSON.stringify({requestId:job,roomId:room,turnIndex:1,movieId:'movie_1',...body})
  }),db,generate)};
 }
 test('unverified users and non-members cannot reach generation',async()=>{
@@ -177,6 +186,35 @@ test('metering cannot be bypassed by spoofed owner, depleted credits or request 
  assert.equal(f.calls[0][1].p_user_id,user);assert.equal(f.calls[0][1].p_cost,1);
  assert.equal(f.calls[1][1].p_success,true);
 });
+test('scene rendering requires the matching reservation and ignores legacy assignee data',async()=>{
+ for(const config of [{claimUser:other},{claimScene:2}]){
+  const f=fixture(config);const response=await f.send();
+  assert.ok(response.status===403||response.status===409);
+  assert.equal(f.generated(),0);assert.equal(f.calls.length,0);
+ }
+ const allowed=fixture({assignedUser:other});
+ assert.equal((await allowed.send()).status,200);
+ assert.equal(allowed.generated(),1);
+ const staleLegacy=fixture({claimUser:other,legacyClaimUser:user});
+ assert.equal((await staleLegacy.send({movieId:room})).status,409);
+ assert.equal(staleLegacy.generated(),0);
+});
+test('future scenes stay blocked until the previous scene has a saved clip',async()=>{
+ const blocked=fixture({claimScene:2,previousClip:false});
+ const blockedResponse=await blocked.send({turnIndex:2});
+ assert.equal(blockedResponse.status,409);
+ assert.match((await blockedResponse.json()).error,/Finish Scene 1/);
+ assert.equal(blocked.generated(),0);
+ assert.equal(blocked.calls.length,0);
+
+ const allowed=fixture({claimScene:2});
+ assert.equal((await allowed.send({turnIndex:2})).status,200);
+ assert.equal(allowed.generated(),1);
+
+ const legacy=fixture({claimScene:2,storyExists:false,legacyPreviousClip:true});
+ assert.equal((await legacy.send({turnIndex:2,movieId:room})).status,200);
+ assert.equal(legacy.generated(),1);
+});
 test('an interrupted client can poll the same in-flight generation safely',async()=>{
  const pending=fixture({reservation:{accepted:false,status:'reserved'}});
  const response=await pending.send();
@@ -195,7 +233,7 @@ test('background generation keeps one reservation and returns its result to a re
  const renderDone=new Promise(resolve=>{releaseRender=resolve});
  let status='new';let generated=0;let settledResponse;
  const db={auth:{getUser:async()=>({data:{user:{id:user}}})},
-  from:()=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:{id:room,created_by:user}})};return chain},
+  from:table=>{const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:table==='story_rooms'?{id:room,created_by:user,active_claim_user_id:user,active_claim_scene_index:1,scene_claims:{'movie_1:1':{user_id:user,username:'Director'}}}:{scene_assignments:{'1':user}}})};return chain},
   rpc:async(name,args)=>{
    if(name==='reserve_generation'){
     if(status==='new'){status='reserved';return{data:{accepted:true}}}
@@ -206,7 +244,7 @@ test('background generation keeps one reservation and returns its result to a re
    return{error:null}
   }};
  const send=()=>backgroundGuard(new Request('https://example.invalid',{
-  method:'POST',headers:{Authorization:'Bearer token'},body:JSON.stringify({requestId:job,roomId:room})
+  method:'POST',headers:{Authorization:'Bearer token'},body:JSON.stringify({requestId:job,roomId:room,movieId:'movie_1',turnIndex:1})
  }),db,async()=>{generated++;await renderDone;return Response.json({success:true,blockVideoUrl:'https://example.invalid/scene.mp4'})});
  const initial=await send();
  assert.equal(initial.status,202);
