@@ -298,7 +298,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const currentUser = useAuthStore((s) => s.user);
   const {
     userRooms,
@@ -412,12 +412,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvent =
       Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const showSubscription = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates.height);
-    });
-    const hideSubscription = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-    });
+    const showSubscription = Keyboard.addListener(showEvent, () =>
+      setIsKeyboardVisible(true),
+    );
+    const hideSubscription = Keyboard.addListener(hideEvent, () =>
+      setIsKeyboardVisible(false),
+    );
 
     return () => {
       showSubscription.remove();
@@ -4688,7 +4688,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             onPress={handleCloseSceneTitleModal}
           />
           <KeyboardAvoidingView
-            style={styles.formatModalKAV}
+            style={[
+              styles.formatModalKAV,
+              {
+                justifyContent: isKeyboardVisible ? "flex-end" : "center",
+              },
+            ]}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
             pointerEvents="box-none"
           >
@@ -4698,12 +4703,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 maxWidth: 400,
                 maxHeight: Math.max(
                   1,
-                  windowHeight - keyboardHeight - insets.top - 24,
+                  windowHeight - insets.top - insets.bottom - 24,
                 ),
                 flexShrink: 1,
               }}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 12 }}
+              contentInsetAdjustmentBehavior="never"
+              contentContainerStyle={{
+                flexGrow: 1,
+                justifyContent: isKeyboardVisible ? "flex-end" : "center",
+                paddingBottom: 0,
+              }}
             >
               <View style={styles.formatModalCard}>
                 <View style={styles.modalHeader}>
@@ -6098,10 +6108,10 @@ const styles = StyleSheet.create({
   },
   formatModalKAV: {
     flex: 1,
-    justifyContent: "center",
+    justifyContent: "flex-end",
     alignItems: "center",
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingBottom: 4,
   },
   formatModalCard: {
     width: "100%",
