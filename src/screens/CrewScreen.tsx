@@ -63,6 +63,7 @@ import { movieAnalysisTitle, movieAnalysisScene } from "../utils/movieAnalysis";
 import { saveVideoToDevice, promptAndSaveVideo } from "../services/sharing";
 import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
+import { ShareCreditModal } from "../components/ShareCreditModal";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
 import {
   StoryRoom,
@@ -323,6 +324,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   // Selected Room ID in Crew Tab
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
+  const [creditRecipient, setCreditRecipient] = useState<RoomMember | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
@@ -388,7 +390,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("");
-  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [pendingHomeMovieHint, setPendingHomeMovieHint] = useState(false);
   const lastHomeStartRequestRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1711,6 +1712,29 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   }, [selectedRoom?.id]);
 
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const channel = supabase
+      .channel(`profile_credits_${currentUser.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `id=eq.${currentUser.id}`,
+        },
+        () => {
+          void useAuthStore.getState().refreshProfile();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id]);
+
   // Periodic refresh when viewing a room to guarantee live sync of crew members and room status
   useEffect(() => {
     if (!selectedRoom?.id) return;
@@ -2924,21 +2948,42 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 {/* Admin Member (Host, always crowned and shown first) */}
                 {adminMember && (
                   <View style={styles.memberAvatarCol}>
-                    <View style={styles.avatarBorderWrapper}>
-                      <Image
-                        source={{
-                          uri:
-                            (isAdminSelf
-                              ? currentUser?.avatar_url
-                              : adminProfile?.avatar_url) ||
-                            `https://api.dicebear.com/7.x/bottts/png?seed=${adminMember.user_id || "admin"}`,
-                        }}
-                        style={styles.memberAvatarImg}
-                      />
-                      <View style={styles.adminCrownBadge}>
-                        <Crown size={10} color="#000" />
+                    {isAdminSelf ? (
+                      <View style={styles.avatarBorderWrapper}>
+                        <Image
+                          source={{
+                            uri:
+                              currentUser?.avatar_url ||
+                              `https://api.dicebear.com/7.x/bottts/png?seed=${adminMember.user_id || "admin"}`,
+                          }}
+                          style={styles.memberAvatarImg}
+                        />
+                        <View style={styles.adminCrownBadge}>
+                          <Crown size={10} color="#000" />
+                        </View>
                       </View>
-                    </View>
+                    ) : (
+                      <TouchableOpacity
+                        onPress={() => setCreditRecipient(adminMember)}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Share a credit with ${adminProfile?.username || "the host"}`}
+                      >
+                        <View style={styles.avatarBorderWrapper}>
+                          <Image
+                            source={{
+                              uri:
+                                adminProfile?.avatar_url ||
+                                `https://api.dicebear.com/7.x/bottts/png?seed=${adminMember.user_id || "admin"}`,
+                            }}
+                            style={styles.memberAvatarImg}
+                          />
+                          <View style={styles.adminCrownBadge}>
+                            <Crown size={10} color="#000" />
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    )}
                     <Text style={styles.memberNameText} numberOfLines={1}>
                       {adminProfile?.username ||
                         (isAdminSelf
@@ -2963,18 +3008,36 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       : `Director ${idx + 2}`);
                   return (
                     <View key={m.user_id || idx} style={styles.memberAvatarCol}>
-                      <View style={styles.avatarBorderWrapperMuted}>
-                        <Image
-                          source={{
-                            uri:
-                              (isDirectorSelf
-                                ? currentUser?.avatar_url
-                                : m.profile?.avatar_url) ||
-                              `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id || idx}`,
-                          }}
-                          style={styles.memberAvatarImg}
-                        />
-                      </View>
+                      {isDirectorSelf ? (
+                        <View style={styles.avatarBorderWrapperMuted}>
+                          <Image
+                            source={{
+                              uri:
+                                currentUser?.avatar_url ||
+                                `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id || idx}`,
+                            }}
+                            style={styles.memberAvatarImg}
+                          />
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          onPress={() => setCreditRecipient(m)}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Share a credit with ${directorName}`}
+                        >
+                          <View style={styles.avatarBorderWrapperMuted}>
+                            <Image
+                              source={{
+                                uri:
+                                  m.profile?.avatar_url ||
+                                  `https://api.dicebear.com/7.x/bottts/png?seed=${m.user_id || idx}`,
+                              }}
+                              style={styles.memberAvatarImg}
+                            />
+                          </View>
+                        </TouchableOpacity>
+                      )}
                       <Text style={styles.memberNameText} numberOfLines={1}>
                         {isDirectorSelf
                           ? `${directorName} (You)`
@@ -3278,7 +3341,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           <Text
                             style={[
                               styles.carouselSceneTitle,
-                              { marginBottom: 8 },
+                              { marginBottom: 8, transform: [{ translateY: 8 }] },
                             ]}
                             numberOfLines={1}
                           >
@@ -3291,30 +3354,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               justifyContent: "center",
                             }}
                           >
-                            <View
-                              style={{
-                                width: "100%",
-                                aspectRatio: 16 / 9,
-                                borderRadius: THEME.radius.md,
-                                borderWidth: 1,
-                                borderColor: THEME.colors.border,
-                                overflow: "hidden",
-                              }}
-                            >
-                              <Image
-                                source={{
-                                  uri: currentMovie.story.intro_image_url,
-                                }}
-                                style={StyleSheet.absoluteFill}
-                                resizeMode="contain"
-                              />
-                            </View>
                             <TouchableOpacity
                               onPress={() => void handleRetakeIntroImage()}
                               disabled={Boolean(generatingIntroMovieId) || introRetakeLimitReached}
                               activeOpacity={0.8}
                               style={{
-                                marginTop: 8,
+                                marginBottom: 8,
                                 alignSelf: "flex-end",
                                 paddingHorizontal: 12,
                                 paddingVertical: 7,
@@ -3350,6 +3395,24 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     : `Retake picture (${introRetakesUsed}/5)`}
                               </Text>
                             </TouchableOpacity>
+                            <View
+                              style={{
+                                width: "100%",
+                                aspectRatio: 16 / 9,
+                                borderRadius: THEME.radius.md,
+                                borderWidth: 1,
+                                borderColor: THEME.colors.border,
+                                overflow: "hidden",
+                              }}
+                            >
+                              <Image
+                                source={{
+                                  uri: currentMovie.story.intro_image_url,
+                                }}
+                                style={StyleSheet.absoluteFill}
+                                resizeMode="contain"
+                              />
+                            </View>
                           </View>
                         </View>
                       )}
@@ -3435,7 +3498,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           ? prevTurnForChaining.last_frame_url
                           : null;
                       const sceneFallbackPhoto = isFriendScene
-                        ? currentMovie.story?.intro_image_url
+                        ? currentMovie.story?.custom_intro_image_url ||
+                          currentMovie.story?.intro_image_url
                         : isFriendsHighlights && sceneNum > 1
                           ? null
                           : movieCharA || movieRef0;
@@ -3509,7 +3573,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         setPreviewTitle(
                           `${moviePrefix}Scene ${sceneNum} (${sceneSeconds}s Cut)`,
                         );
-                        setPreviewPrompt(turn?.scene_text || null);
                         setPreviewWatermarked(false);
                         setPreviewIsMasterCut(false);
                       };
@@ -4411,7 +4474,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           setPreviewTitle(
                             `${currentMovie.title} (Final ${masterCutLabel})`,
                           );
-                          setPreviewPrompt(null);
                           setPreviewWatermarked(Boolean(watermarkedVideo));
                           setPreviewIsMasterCut(true);
                         };
@@ -5092,6 +5154,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         />
       )}
 
+      {selectedRoom && (
+        <ShareCreditModal
+          visible={creditRecipient !== null}
+          recipient={creditRecipient}
+          roomId={selectedRoom.id}
+          onClose={() => setCreditRecipient(null)}
+        />
+      )}
+
       {/* Scene Video Preview Modal & Micro-Scene Master Cut */}
       {previewVideoUrl && (
         <ScenePreviewModal
@@ -5113,7 +5184,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewShot1Url(null);
             setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
-            setPreviewPrompt(null);
             setPreviewWatermarked(false);
             setPreviewIsMasterCut(false);
           }}

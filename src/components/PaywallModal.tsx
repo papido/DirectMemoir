@@ -17,7 +17,6 @@ import {
   Check,
   Film,
   ShieldCheck,
-  Gift,
 } from "lucide-react-native";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useAuthStore } from "../stores/authStore";
@@ -287,18 +286,6 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                 </>
               )}
             </TouchableOpacity>
-
-            {/* Free Referral Incentive Notice */}
-            <View style={styles.referralHintCard}>
-              <Gift size={14} color="#F59E0B" />
-              <Text style={styles.referralHintText}>
-                Want free credits?{" "}
-                <Text style={{ color: "#F59E0B", fontWeight: "700" }}>
-                  Invite friends to your crew room
-                </Text>{" "}
-                to earn +1 credit for every friend who joins!
-              </Text>
-            </View>
 
             {/* Restore & Security */}
             <View style={styles.footerRow}>
@@ -583,22 +570,5 @@ const styles = StyleSheet.create({
     color: THEME.colors.textDim,
     fontSize: 11,
     marginLeft: 4,
-  },
-  referralHintCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(245, 158, 11, 0.1)",
-    borderRadius: THEME.radius.md,
-    padding: 10,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.25)",
-    gap: 8,
-  },
-  referralHintText: {
-    color: "rgba(255, 255, 255, 0.8)",
-    fontSize: 11,
-    lineHeight: 15,
-    flex: 1,
   },
 });

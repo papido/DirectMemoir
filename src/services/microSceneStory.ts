@@ -93,3 +93,16 @@ export async function retryMicroSceneOutroImage(roomId: string, movieId: string)
 export async function retryMicroSceneIntroImage(roomId: string, movieId: string) {
   return invokeStory({ action: "retry_intro", roomId, movieId });
 }
+
+export async function saveCustomIntroImage(
+  roomId: string,
+  movieId: string,
+  imageUrl: string | null,
+) {
+  return invokeStory({
+    action: "set_custom_intro_image",
+    roomId,
+    movieId,
+    imageUrl,
+  });
+}

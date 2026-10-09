@@ -219,6 +219,21 @@ Deno.serve(async (req) => {
       .select("*").eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
     if (lookupError) throw lookupError;
 
+    if (body.action === "set_custom_intro_image") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      const imageUrl = body.imageUrl;
+      if (imageUrl !== null &&
+          (typeof imageUrl !== "string" || !/^https:\/\//i.test(imageUrl))) {
+        return reply({ error: "A hosted image URL or null is required" }, 400);
+      }
+      const { data: story, error } = await admin.from("micro_scene_stories").update({
+        custom_intro_image_url: imageUrl,
+        updated_at: new Date().toISOString(),
+      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+      if (error) throw error;
+      return reply({ story });
+    }
+
     if (body.action === "retry_outro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       if (existing.outro_image_url) return reply({ story: existing });

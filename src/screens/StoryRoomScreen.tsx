@@ -31,7 +31,6 @@ import {
   Square,
   Volume2,
   Eye,
-  EyeOff,
   Play,
   X,
   ImageIcon,
@@ -73,6 +72,7 @@ import { movieAnalysisScene } from "../utils/movieAnalysis";
 import {
   createMicroSceneStory,
   refreshSoloFriendScene,
+  saveCustomIntroImage,
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
@@ -233,6 +233,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   );
   const [isSavingChar, setIsSavingChar] = useState(false);
   const [isSubmittingRender, setIsSubmittingRender] = useState(false);
+  const [isSavingCustomIntroImage, setIsSavingCustomIntroImage] =
+    useState(false);
   const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
@@ -246,7 +248,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isLoadingMovieStory, setIsLoadingMovieStory] = useState(false);
   const [movieStoryError, setMovieStoryError] = useState<string | null>(null);
   const [movieStoryRetry, setMovieStoryRetry] = useState(0);
-  const loadedIntroImage = loadedMovieStory?.intro_image_url || null;
+  const generatedIntroImage = loadedMovieStory?.intro_image_url || null;
+  const customIntroImage = loadedMovieStory?.custom_intro_image_url || null;
+  const loadedIntroImage =
+    customIntroImage || generatedIntroImage;
 
   useEffect(() => {
     setLoadedMovieStory(room.story || null);
@@ -519,13 +524,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [recordingField, setRecordingField] = useState<string | null>(null);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isUploadingVoice, setIsUploadingVoice] = useState(false);
-  const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewShot1Url, setPreviewShot1Url] = useState<string | null>(null);
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewSceneTitle, setPreviewSceneTitle] = useState<string>("");
-  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [isScreenplayExpanded, setIsScreenplayExpanded] = useState(false);
 
   React.useEffect(() => {
@@ -1661,6 +1664,142 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     }
   };
 
+  const applyCustomIntroStory = async (story: MicroSceneStory) => {
+    setLoadedMovieStory(story);
+    useRoomStore.setState((state) => ({
+      activeRoom:
+        state.activeRoom?.id === room.id
+          ? { ...state.activeRoom, story }
+          : state.activeRoom,
+    }));
+
+    try {
+      const moviesKey = `@cinerelay_short_movies_${room.id}`;
+      const storedMovies = await AsyncStorage.getItem(moviesKey);
+      if (storedMovies) {
+        const movies = JSON.parse(storedMovies) as Array<Record<string, any>>;
+        const updatedMovies = movies.map((movie) =>
+          movie.id === activeMovieId ? { ...movie, story } : movie,
+        );
+        await AsyncStorage.setItem(moviesKey, JSON.stringify(updatedMovies));
+      }
+    } catch (storageError) {
+      console.warn("Could not update cached custom intro picture:", storageError);
+    }
+  };
+
+  const handlePickCustomIntroImage = async (
+    source: "camera" | "gallery",
+  ) => {
+    if (!room.id || isSavingCustomIntroImage) return;
+    setIsSavingCustomIntroImage(true);
+    try {
+      const permission = source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission Required",
+          source === "camera"
+            ? "Camera access is needed to take your picture."
+            : "Photo library access is needed to choose your picture.",
+        );
+        return;
+      }
+
+      const result = source === "camera"
+        ? await ImagePicker.launchCameraAsync({
+            mediaTypes: ["images"],
+            allowsEditing: false,
+            quality: 0.8,
+          })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ["images"],
+            allowsEditing: false,
+            quality: 0.8,
+          });
+      const imageUri = !result.canceled ? result.assets?.[0]?.uri : undefined;
+      if (!imageUri) return;
+
+      const imageUrl = await uploadReferenceImage(room.id, imageUri, 99);
+      const { story } = await saveCustomIntroImage(
+        room.id,
+        activeMovieId,
+        imageUrl,
+      );
+      await applyCustomIntroStory(story);
+    } catch (error) {
+      Alert.alert(
+        "Picture Upload Failed",
+        error instanceof Error
+          ? error.message
+          : "Could not upload your picture. Please try again.",
+      );
+    } finally {
+      setIsSavingCustomIntroImage(false);
+    }
+  };
+
+  const handleAddCustomIntroImage = () => {
+    if (isSavingCustomIntroImage) return;
+    Alert.alert("Add Your Picture", "Choose how to add your picture.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Photo Gallery",
+        onPress: () => void handlePickCustomIntroImage("gallery"),
+      },
+      {
+        text: "Snap Camera",
+        onPress: () => void handlePickCustomIntroImage("camera"),
+      },
+    ]);
+  };
+
+  const removeCustomIntroImage = async () => {
+    if (!customIntroImage || isSavingCustomIntroImage) return;
+    setIsSavingCustomIntroImage(true);
+    try {
+      const { story } = await saveCustomIntroImage(
+        room.id,
+        activeMovieId,
+        null,
+      );
+      await applyCustomIntroStory(story);
+    } catch (error) {
+      Alert.alert(
+        "Picture Removal Failed",
+        error instanceof Error
+          ? error.message
+          : "Could not remove your picture. Please try again.",
+      );
+    } finally {
+      setIsSavingCustomIntroImage(false);
+    }
+  };
+
+  const handleRemoveCustomIntroImage = () => {
+    if (!customIntroImage || isSavingCustomIntroImage) return;
+    if (!generatedIntroImage) {
+      Alert.alert(
+        "Intro Image Unavailable",
+        "The generated intro image must be ready before removing your picture.",
+      );
+      return;
+    }
+    Alert.alert(
+      "Remove Your Picture?",
+      "The generated intro image will become the scene visual reference.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove Picture",
+          style: "destructive",
+          onPress: () => void removeCustomIntroImage(),
+        },
+      ],
+    );
+  };
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -1999,20 +2138,146 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               <View style={styles.singleLeadCharCard}>
                 <View style={styles.leadCharActiveRow}>
                   <Image
-                    source={{ uri: introSceneReference }}
+                    source={{ uri: generatedIntroImage || introSceneReference }}
                     style={styles.leadCharActiveThumb}
                     resizeMode="cover"
                   />
                   <View style={styles.leadCharActiveInfo}>
                     <View style={styles.modalSelectedBadgeRow}>
                       <CheckCircle size={15} color="#10B981" />
-                      <Text style={styles.modalSelectedBadgeText}>Generated Intro Image</Text>
+                      <Text style={styles.modalSelectedBadgeText}>
+                        {generatedIntroImage
+                          ? "Generated Intro Image"
+                          : "Intro Reference Image"}
+                      </Text>
                     </View>
                     <Text style={styles.modalSelectedSubText}>
-                      This image is the visual reference for {isFriendScene ? "every scene" : "Scene 1"}.
+                      {customIntroImage
+                        ? `Your picture is the visual reference for ${isFriendScene ? "every scene" : "Scene 1"}.`
+                        : `This image is the visual reference for ${isFriendScene ? "every scene" : "Scene 1"}.`}
                     </Text>
                   </View>
                 </View>
+                {customIntroImage ? (
+                  <View
+                    style={{
+                      marginHorizontal: 10,
+                      marginTop: 6,
+                      marginBottom: 10,
+                      minHeight: 58,
+                      padding: 6,
+                      borderRadius: THEME.radius.md,
+                      borderWidth: 1,
+                      borderColor: "rgba(16, 185, 129, 0.35)",
+                      backgroundColor: "rgba(16, 185, 129, 0.06)",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <Image
+                      source={{ uri: customIntroImage }}
+                      style={{
+                        width: 42,
+                        height: 46,
+                        borderRadius: THEME.radius.sm,
+                        backgroundColor: THEME.colors.surfaceSubtle,
+                      }}
+                      resizeMode="cover"
+                      accessibilityLabel="Your uploaded intro picture"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modalSelectedBadgeText}>
+                        Your Picture
+                      </Text>
+                      <Text style={styles.modalSelectedSubText}>
+                        Used as the scene visual reference.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={handleRemoveCustomIntroImage}
+                      disabled={isSavingCustomIntroImage}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove your picture"
+                      style={{
+                        minHeight: 32,
+                        paddingHorizontal: 8,
+                        borderRadius: THEME.radius.sm,
+                        borderWidth: 1,
+                        borderColor: "rgba(239, 68, 68, 0.4)",
+                        backgroundColor: "rgba(239, 68, 68, 0.08)",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        opacity: isSavingCustomIntroImage ? 0.6 : 1,
+                      }}
+                    >
+                      {isSavingCustomIntroImage ? (
+                        <ActivityIndicator size="small" color="#EF4444" />
+                      ) : (
+                        <X size={13} color="#EF4444" />
+                      )}
+                      <Text
+                        style={{
+                          color: "#EF4444",
+                          fontSize: 11,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Remove
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={{
+                      minHeight: 42,
+                      marginTop: 6,
+                      marginHorizontal: 10,
+                      marginBottom: 10,
+                      paddingHorizontal: 12,
+                      borderRadius: THEME.radius.md,
+                      borderWidth: 1,
+                      borderStyle: "dashed",
+                      borderColor: "rgba(139, 92, 246, 0.65)",
+                      backgroundColor: "rgba(139, 92, 246, 0.08)",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      opacity: isSavingCustomIntroImage ? 0.65 : 1,
+                    }}
+                    onPress={handleAddCustomIntroImage}
+                    disabled={isSavingCustomIntroImage}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add your own picture using gallery or camera"
+                  >
+                    {isSavingCustomIntroImage ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={THEME.colors.primaryLight}
+                      />
+                    ) : (
+                      <ImagePlus
+                        size={15}
+                        color={THEME.colors.primaryLight}
+                      />
+                    )}
+                    <Text
+                      style={{
+                        color: THEME.colors.primaryLight,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {isSavingCustomIntroImage
+                        ? "Uploading picture..."
+                        : "Add Your Picture"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
@@ -2156,40 +2421,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-              style={styles.previewToggleBtn}
-              onPress={() => setShowPromptPreview(!showPromptPreview)}
-              activeOpacity={0.8}
-            >
-              {showPromptPreview ? (
-                <EyeOff size={13} color="#F59E0B" />
-              ) : (
-                <Eye size={13} color="#F59E0B" />
-              )}
-              <Text style={styles.previewToggleBtnText}>
-                {showPromptPreview ? "Hide Prompt" : "Preview Prompt"}
-              </Text>
-            </TouchableOpacity>
           </View>
 
-          {/* Live 5s Prompt Template Preview */}
-          {showPromptPreview && (
-            <View style={styles.promptPreviewCard}>
-              <Text style={styles.promptPreviewTitle}>
-                {isFriendScene ? "YOUR SCENE PROMPT:" : "ASSEMBLED 5s PROMPT TEMPLATE:"}
-              </Text>
-              <Text style={styles.promptPreviewContent}>
-                {format5sPrompt()}
-              </Text>
-            </View>
-          )}
-
-          {isLoadingMovieStory && (
-            <View style={styles.promptPreviewCard}>
-              <ActivityIndicator color="#8B5CF6" />
-              <Text style={styles.promptPreviewContent}>Analyzing movie scenes and generating the intro image...</Text>
-            </View>
-          )}
           {movieStoryError && (
             <View style={styles.promptPreviewCard}>
               <Text style={styles.promptPreviewContent}>{movieStoryError}</Text>
@@ -2372,7 +2605,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              (isLoading || isSubmittingRender || isSavingChar || isLoadingMovieStory || !!movieStoryError) && styles.disabledSubmitBtn,
+              (isLoading || isSubmittingRender || isSavingChar || !!movieStoryError) && styles.disabledSubmitBtn,
             ]}
             onPress={handleSubmit}
             disabled={isLoading || isSubmittingRender || isSavingChar || isLoadingMovieStory || !!movieStoryError}
@@ -2406,7 +2639,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             setPreviewShot1Url(null);
             setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
-            setPreviewPrompt(null);
           }}
         />
       )}
@@ -3004,20 +3236,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
-  previewToggleBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(245, 158, 11, 0.15)",
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: THEME.radius.sm,
-    gap: 5,
-  },
-  previewToggleBtnText: {
-    color: "#F59E0B",
-    fontSize: 11,
-    fontWeight: "700",
-  },
   promptPreviewCard: {
     backgroundColor: "rgba(0, 0, 0, 0.45)",
     borderRadius: THEME.radius.md,
@@ -3025,13 +3243,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(139, 92, 246, 0.3)",
     marginBottom: 14,
-  },
-  promptPreviewTitle: {
-    color: THEME.colors.primaryLight,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-    marginBottom: 6,
   },
   promptPreviewContent: {
     color: THEME.colors.textMuted,

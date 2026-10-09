@@ -38,7 +38,6 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   shot2VideoUrl,
   audioUrl,
   title,
-  prompt,
   watermarked = false,
   canSave = false,
   showSaveButton = canSave,

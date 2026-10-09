@@ -528,11 +528,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
         }
 
         // Step 4: Ensure user profile and membership record exist in DB
-        let isFirstTimeJoining = false;
         try {
           // Auth creates the profile; clients cannot insert balances.
 
-          // Check if user was already a member to prevent duplicate referral rewards
           const { data: existingMember } = await supabase
             .from("room_members")
             .select("user_id")
@@ -559,8 +557,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
               );
               return false;
             }
-
-            isFirstTimeJoining = true;
           }
 
           await supabase.from("room_members").upsert({
@@ -578,41 +574,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
               .update({ turn_order: nextTurnOrder })
               .eq("id", targetRoom.id);
             targetRoom.turn_order = nextTurnOrder;
-          }
-
-          // Viral Referral Bonus: Award creator +1 credit if this friend has never earned a referral credit for this room
-          if (targetRoom.created_by && targetRoom.created_by !== user.id) {
-            try {
-              // Attempt atomic claim_referral_reward RPC (idempotent with UNIQUE(invitee_id, room_id))
-              const { data: claimResult, error: claimErr } = await supabase.rpc(
-                "claim_referral_reward",
-                {
-                  p_host_id: targetRoom.created_by,
-                  p_invitee_id: user.id,
-                  p_room_id: targetRoom.id,
-                  p_credits: 1,
-                },
-              );
-
-              if (!claimErr && claimResult) {
-                if (claimResult.rewarded) {
-                  console.log(
-                    `🎁 Awarded +1 viral referral credit to room creator ${targetRoom.created_by} for new friend ${user.id}`,
-                  );
-                } else {
-                  console.log(
-                    `ℹ️ Referral bonus previously awarded or not applicable: ${claimResult.message}`,
-                  );
-                }
-              } else if (claimErr) {
-                console.warn("Referral verification failed:", claimErr);
-              }
-            } catch (referralErr) {
-              console.warn(
-                "Notice: Could not award referral credit:",
-                referralErr,
-              );
-            }
           }
         } catch (dbErr) {
           const dbMessage = dbErr instanceof Error ? dbErr.message : String(dbErr);
@@ -956,16 +917,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 (m) => m.user_id === newMember.user_id,
               );
               if (exists) return state;
-
-              // The join RPC already awards the host; reload its authoritative balance.
-              const currentUserId = useAuthStore.getState().user?.id;
-              if (
-                currentUserId &&
-                state.activeRoom?.created_by === currentUserId &&
-                newMember.user_id !== currentUserId
-              ) {
-                void useAuthStore.getState().refreshProfile();
-              }
 
               return { members: [...state.members, newMember] };
             });

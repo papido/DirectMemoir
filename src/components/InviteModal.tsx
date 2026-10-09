@@ -16,8 +16,6 @@ import {
   Check,
   Share2,
   Film,
-  Gift,
-  Zap,
   Users,
   User,
   Lock,
@@ -137,7 +135,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Viral Referral Reward Card */}
+          {/* Crew capacity */}
           {(() => {
             const currentCrewCount = Math.max(1, memberCount);
             const isCrewFull = currentCrewCount >= MAX_CREW_MEMBERS;
@@ -259,7 +257,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({
                   </View>
                 </View>
 
-                {isCrewFull ? (
+                {isCrewFull && (
                   <View
                     style={{
                       backgroundColor: "rgba(239, 68, 68, 0.15)",
@@ -291,34 +289,6 @@ export const InviteModal: React.FC<InviteModalProps> = ({
                       -member limit. New directors cannot join until an existing
                       member leaves.
                     </Text>
-                  </View>
-                ) : (
-                  <View style={styles.referralBanner}>
-                    <View style={styles.referralIconBox}>
-                      <Gift size={20} color="#F59E0B" />
-                    </View>
-                    <View style={styles.referralTextGroup}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 5,
-                        }}
-                      >
-                        <Text style={styles.referralTitle}>
-                          Invite Friends & Earn Credits
-                        </Text>
-                        <View style={styles.rewardTag}>
-                          <Zap size={10} color="#10B981" fill="#10B981" />
-                          <Text style={styles.rewardTagText}>+1</Text>
-                        </View>
-                      </View>
-                      <Text style={styles.referralSub}>
-                        Get 1 free scene credit instantly for every new friend
-                        who joins this room! ({currentCrewCount}/
-                        {MAX_CREW_MEMBERS} Crew)
-                      </Text>
-                    </View>
                   </View>
                 )}
 
@@ -553,54 +523,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     marginLeft: 8,
-  },
-  referralBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(245, 158, 11, 0.12)",
-    borderRadius: THEME.radius.md,
-    padding: 12,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.35)",
-  },
-  referralIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 10,
-  },
-  referralTextGroup: {
-    flex: 1,
-  },
-  referralTitle: {
-    color: "#FFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  rewardTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(16, 185, 129, 0.2)",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.4)",
-    gap: 3,
-  },
-  rewardTagText: {
-    color: "#10B981",
-    fontSize: 10,
-    fontWeight: "700",
-  },
-  referralSub: {
-    color: "rgba(255, 255, 255, 0.75)",
-    fontSize: 11,
-    marginTop: 2,
-    lineHeight: 15,
   },
 });

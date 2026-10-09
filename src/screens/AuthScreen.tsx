@@ -146,7 +146,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <View style={styles.creditGiftBadge}>
               <Zap size={14} color="#F59E0B" fill="#F59E0B" />
               <Text style={styles.creditGiftText}>
-                2 Free Scenes (1x per device)
+                4 Free Scenes on Registration
               </Text>
             </View>
           )}
