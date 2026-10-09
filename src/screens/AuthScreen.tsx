@@ -22,7 +22,6 @@ import {
   User,
   Sparkles,
   ChevronRight,
-  Zap,
   X,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
@@ -139,17 +138,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </Text>
           <Text style={styles.brandSubtitle}>
             {linkingGuest
-              ? "Link a sign-in method to keep your guest projects and credits when you change devices."
+              ? "Link a sign-in method to keep your guest projects when you change devices."
               : "Collaborative AI Short Films With Friends"}
           </Text>
-          {!linkingGuest && (
-            <View style={styles.creditGiftBadge}>
-              <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-              <Text style={styles.creditGiftText}>
-                4 Free Scenes on Registration
-              </Text>
-            </View>
-          )}
         </View>
 
         {/* Error notification */}
@@ -382,22 +373,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: "center",
     marginBottom: 14,
-  },
-  creditGiftBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(245, 158, 11, 0.12)",
-    paddingVertical: 5,
-    paddingHorizontal: 12,
-    borderRadius: THEME.radius.full,
-    borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.3)",
-  },
-  creditGiftText: {
-    color: "#F59E0B",
-    fontSize: 12,
-    fontWeight: "700",
-    marginLeft: 6,
   },
   errorBox: {
     backgroundColor: "rgba(239, 68, 68, 0.15)",

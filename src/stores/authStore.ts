@@ -72,15 +72,16 @@ export async function getOrCreateDeviceId(): Promise<string> {
 }
 
 /**
- * Get device-bound remaining free welcome credits (max 4 trial credits once per device)
+ * Get the locally cached credit balance. New installs start at zero; the
+ * server remains authoritative for account balances.
  */
 export async function getDeviceRemainingCredits(): Promise<number> {
   const claimed = await AsyncStorage.getItem(DEVICE_CLAIMED_KEY);
   if (!claimed) {
-    // First time on this device -> Grant 4 free scene trial credits and mark claimed
+    // Mark the local ledger initialized without creating credits.
     await AsyncStorage.setItem(DEVICE_CLAIMED_KEY, "true");
-    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "4");
-    return 4;
+    await AsyncStorage.setItem(DEVICE_CREDITS_KEY, "0");
+    return 0;
   }
   const stored = await AsyncStorage.getItem(DEVICE_CREDITS_KEY);
   return stored !== null ? Math.max(0, parseInt(stored, 10)) : 0;
@@ -250,7 +251,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoading: true, error: null });
       await pendingCreditSync;
       const deviceId = await getOrCreateDeviceId();
-      const localDeviceCredits = await getDeviceRemainingCredits();
+      await getDeviceRemainingCredits();
 
       if (get().session?.user?.is_anonymous) {
         // Email must be verified before a password can be attached to a guest.
@@ -271,7 +272,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           data: {
             username,
             device_id: deviceId,
-            initial_device_credits: localDeviceCredits,
           },
         },
       });

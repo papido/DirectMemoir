@@ -303,7 +303,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
 
                 <Text style={styles.helperText}>
                   ✨ 0-friction access. Start co-directing immediately. You can
-                  register an account later to save your credits permanently.
+                  register an account later to keep your projects across devices.
                 </Text>
 
                 <TouchableOpacity

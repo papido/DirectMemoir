@@ -16,7 +16,7 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
   await db.exec(`create role anon; create role authenticated; create role service_role;
    create schema auth;
    create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
-   create table auth.users(id uuid primary key,is_anonymous boolean default true,raw_user_meta_data jsonb default '{}');
+   create table auth.users(id uuid primary key,is_anonymous boolean default true,raw_user_meta_data jsonb default '{}',created_at timestamptz default now());
    create table public.profiles(id uuid primary key,username text unique,avatar_url text,credits_balance int default 2,device_id text);
    create table public.device_welcome_claims(device_id text primary key,user_id uuid,credits_remaining int);
    create table public.story_rooms(id uuid primary key,created_by uuid,status text default 'lobby');
@@ -38,10 +38,11 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
   `);
   await db.exec(fs.readFileSync('supabase/migrations/20260923085107_secure_guest_generation.sql','utf8'));
   await db.exec(fs.readFileSync('supabase/migrations/20260929104110_expire_stalled_generation_reservations.sql','utf8'));
+  await db.exec(fs.readFileSync('supabase/migrations/20261009130000_disable_signup_and_invite_credit_grants.sql','utf8'));
   await db.exec('create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user()');
   await db.query(`insert into auth.users(id,raw_user_meta_data) values($1,'{"device_id":"device-a"}'),($2,'{"device_id":"device-a"}')`, [user,other]);
   let balances = (await db.query('select credits_balance from profiles order by id')).rows.map(x=>x.credits_balance);
-  assert.deepEqual(balances,[2,0]);
+  assert.deepEqual(balances,[0,0]);
   await db.query(`insert into auth.users(id,raw_user_meta_data) values($1,'{"device_id":"old-device","legacy_guest":true}')`,[legacy]);
   assert.equal((await db.query('select credits_balance from profiles where id=$1',[legacy])).rows[0].credits_balance,0);
   await db.query('insert into story_rooms(id,created_by) values($1,$2)',[room,user]);
@@ -55,6 +56,9 @@ test('guest trial, reservations, refunds, limits and permissions are enforced in
   await db.query('insert into room_members(room_id,user_id) values($1,$2)',[room,user]);
   await assert.rejects(db.query('insert into story_rooms(id,created_by) values($1,$2)',[job,other]));
   await db.exec('reset role');
+  // Simulate credits already purchased by an account; joining or syncing must
+  // preserve that balance even though new accounts receive no signup grant.
+  await db.query('update profiles set credits_balance=2 where id=$1',[user]);
   await db.query('update auth.users set is_anonymous=false where id=$1',[user]);
   assert.equal((await db.query('select credits_balance from profiles where id=$1',[user])).rows[0].credits_balance,2);
   const reserve = (id=job,cost=1) => db.query('select reserve_generation($1,$2,$3,$4) as result',[id,user,room,cost]);

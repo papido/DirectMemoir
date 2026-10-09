@@ -87,9 +87,9 @@ test('rejected requests and declined deductions warn without blocking the queue'
   assert.equal(f.warnings.length, 2);
 });
 
-test('reading a spent trial balance never upgrades one credit back to two', async () => {
+test('a new local device ledger starts at zero and never invents credits', async () => {
   const f = loadStore();
-  assert.equal(await f.exports.getDeviceRemainingCredits(), 2);
+  assert.equal(await f.exports.getDeviceRemainingCredits(), 0);
   await f.exports.setDeviceRemainingCredits(1);
   assert.equal(await f.exports.getDeviceRemainingCredits(), 1);
   await f.exports.setDeviceRemainingCredits(0);
@@ -106,7 +106,7 @@ test('guest sign-in creates a verified session and never invents an offline iden
     assert.equal(args.options.captchaToken, 'verified-token');
     return { data: { session: { user: { id: 'user-a', is_anonymous: true } } } };
   } };
-  f.store.setState({ syncDeviceCreditsWithServer: async () => 2 });
+  f.store.setState({ syncDeviceCreditsWithServer: async () => 0 });
   await f.store.getState().signInAsGuest();
   assert.equal(f.store.getState().session.user.is_anonymous, true);
   assert.equal(f.store.getState().user.id, 'user-a');
@@ -132,7 +132,7 @@ test('email sign-in and sign-up send a fresh Turnstile token to Supabase', async
       return { data: { session: { user: { id: 'user-a' } } } };
     },
   };
-  f.store.setState({ syncDeviceCreditsWithServer: async () => 2 });
+  f.store.setState({ syncDeviceCreditsWithServer: async () => 0 });
   assert.equal(await f.store.getState().signInWithEmail('a@example.com', 'pass'), true);
   f.store.setState({ user: null, session: null });
   assert.equal(await f.store.getState().signUpWithEmail('a@example.com', 'pass', 'A'), true);

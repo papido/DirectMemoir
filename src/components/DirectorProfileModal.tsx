@@ -358,11 +358,6 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
                 }}
                 onBusyChange={setIsUploadingPhoto}
               />
-              <Text style={styles.photoHint}>
-                {hasDirectorPhoto
-                  ? "Your selected photo is your Director avatar and your Scene visual reference."
-                  : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
-              </Text>
               <TouchableOpacity
                 onPress={handleChoosePhoto}
                 accessibilityRole="button"

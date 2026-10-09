@@ -404,11 +404,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </Text>
           </View>
 
-          <Text style={styles.profilePhotoHint}>
-            {hasProfilePhoto
-              ? "Your selected photo is your Director avatar and your Scene visual reference."
-              : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
-          </Text>
           <TouchableOpacity
             onPress={handleChooseProfilePhoto}
             activeOpacity={0.75}
@@ -417,7 +412,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           >
             <Text style={styles.changeProfilePhotoText}>Change Photo</Text>
           </TouchableOpacity>
-
         </View>
 
         {/* Studio Credits Card Banner */}

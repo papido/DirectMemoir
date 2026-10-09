@@ -191,7 +191,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const isFriendsHighlights =
     (room.project_type || currentProjectType) === "friends_highlights";
-  const isFriendScene = (room.project_type || currentProjectType) === "friend_scene";
+  const isFriendScene =
+    (room.project_type || currentProjectType) === "friend_scene";
   const sceneSeconds = 5;
   const maxTurns = movieSceneCount(
     room.project_type || currentProjectType,
@@ -244,11 +245,18 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const renderSubmissionRef = React.useRef(false);
   const preparationControllerRef = React.useRef<AbortController | null>(null);
   const mountedRef = React.useRef(true);
-  const [referenceStage, setReferenceStage] = useState<SceneReferenceStage | null>(null);
-  const [composedReferencePreview, setComposedReferencePreview] = useState<string | null>(null);
+  const [referenceStage, setReferenceStage] =
+    useState<SceneReferenceStage | null>(null);
+  const [composedReferencePreview, setComposedReferencePreview] = useState<
+    string | null
+  >(null);
   const [personChoices, setPersonChoices] = useState<ExtractedPerson[]>([]);
-  const [referenceUnavailableReason, setReferenceUnavailableReason] = useState<string | null>(null);
-  const personSelectionResolverRef = React.useRef<((id: number | null) => void) | null>(null);
+  const [referenceUnavailableReason, setReferenceUnavailableReason] = useState<
+    string | null
+  >(null);
+  const personSelectionResolverRef = React.useRef<
+    ((id: number | null) => void) | null
+  >(null);
   const [isSavingCustomIntroImage, setIsSavingCustomIntroImage] =
     useState(false);
   const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
@@ -260,7 +268,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   >(undefined);
 
   const activeMovieId = room.movie_id || room.id;
-  const [loadedMovieStory, setLoadedMovieStory] = useState<MicroSceneStory | null>(room.story || null);
+  const [loadedMovieStory, setLoadedMovieStory] =
+    useState<MicroSceneStory | null>(room.story || null);
   const [isLoadingMovieStory, setIsLoadingMovieStory] = useState(false);
   const [movieStoryError, setMovieStoryError] = useState<string | null>(null);
   const [movieStoryRetry, setMovieStoryRetry] = useState(0);
@@ -269,7 +278,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const loadedIntroImage = generatedIntroImage;
   const referenceCacheScope = `${room.id}:${activeMovieId}`;
   const previousReferenceSourcesRef = React.useRef({
-    scope: referenceCacheScope, intro: generatedIntroImage, person: customIntroImage,
+    scope: referenceCacheScope,
+    intro: generatedIntroImage,
+    person: customIntroImage,
   });
 
   const finishPersonSelection = (id: number | null) => {
@@ -296,14 +307,20 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   useEffect(() => {
     const previous = previousReferenceSourcesRef.current;
-    if (previous.scope !== referenceCacheScope || previous.intro !== generatedIntroImage || previous.person !== customIntroImage) {
+    if (
+      previous.scope !== referenceCacheScope ||
+      previous.intro !== generatedIntroImage ||
+      previous.person !== customIntroImage
+    ) {
       preparationControllerRef.current?.abort();
       finishPersonSelection(null);
       setComposedReferencePreview(null);
       void invalidateSceneReferenceCache(previous.scope);
     }
     previousReferenceSourcesRef.current = {
-      scope: referenceCacheScope, intro: generatedIntroImage, person: customIntroImage,
+      scope: referenceCacheScope,
+      intro: generatedIntroImage,
+      person: customIntroImage,
     };
   }, [referenceCacheScope, generatedIntroImage, customIntroImage]);
 
@@ -315,27 +332,51 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       isFriendsHighlights ||
       (room.story && !isFriendScene) ||
       room.id.startsWith("room_")
-    ) return;
+    )
+      return;
     let cancelled = false;
     setIsLoadingMovieStory(true);
     const loadStory = async () => {
       try {
-        const { data, error } = await supabase.from("micro_scene_stories")
-          .select("*").eq("room_id", room.id).eq("movie_id", activeMovieId).maybeSingle();
+        const { data, error } = await supabase
+          .from("micro_scene_stories")
+          .select("*")
+          .eq("room_id", room.id)
+          .eq("movie_id", activeMovieId)
+          .maybeSingle();
         if (error) throw error;
-        const story = data || await createMicroSceneStory(
-          room.id, activeMovieId, room.current_scene_title || room.title, isFriendScene ? "friend_scene" : "micro_scene",
-        );
+        const story =
+          data ||
+          (await createMicroSceneStory(
+            room.id,
+            activeMovieId,
+            room.current_scene_title || room.title,
+            isFriendScene ? "friend_scene" : "micro_scene",
+          ));
         if (!cancelled) setLoadedMovieStory(story as MicroSceneStory);
       } catch (error) {
-        if (!cancelled) setMovieStoryError(error instanceof Error ? error.message : "Unable to load movie scenes");
+        if (!cancelled)
+          setMovieStoryError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load movie scenes",
+          );
       } finally {
         if (!cancelled) setIsLoadingMovieStory(false);
       }
     };
     void loadStory();
-    return () => { cancelled = true; };
-  }, [room.id, activeMovieId, isFriendsHighlights, isFriendScene, room.story, movieStoryRetry]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    room.id,
+    activeMovieId,
+    isFriendsHighlights,
+    isFriendScene,
+    room.story,
+    movieStoryRetry,
+  ]);
 
   React.useEffect(() => {
     let isMounted = true;
@@ -606,9 +647,12 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
 
   const currentTurnIndex = activeSceneIndex;
   const movieScene = movieAnalysisScene(loadedMovieStory, currentTurnIndex);
-  const movieScenePrompt = isFriendScene ? undefined : movieScene
-    ? loadedMovieStory?.scene_inputs?.[String(currentTurnIndex)] || movieScene.video_prompt
-    : undefined;
+  const movieScenePrompt = isFriendScene
+    ? undefined
+    : movieScene
+      ? loadedMovieStory?.scene_inputs?.[String(currentTurnIndex)] ||
+        movieScene.video_prompt
+      : undefined;
   useEffect(() => {
     if (isFriendScene) setSceneText("");
     else if (movieScenePrompt) setSceneText(movieScenePrompt);
@@ -616,16 +660,17 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   useEffect(() => {
     setMovieSceneDescription(movieScene?.visual_description || "");
   }, [activeMovieId, currentTurnIndex, movieScene?.visual_description]);
-  const directorPhoto = currentUser?.avatar_url?.startsWith("https://") &&
+  const directorPhoto =
+    currentUser?.avatar_url?.startsWith("https://") &&
     !currentUser.avatar_url.includes("dicebear.com")
       ? currentUser.avatar_url
       : null;
-  const isMicroSceneFirst = !isFriendsHighlights && (currentTurnIndex === 1 || isFriendScene);
+  const isMicroSceneFirst =
+    !isFriendsHighlights && (currentTurnIndex === 1 || isFriendScene);
   const introSceneReference = isMicroSceneFirst ? loadedIntroImage : null;
-  const leadPhoto =
-    isMicroSceneFirst
-      ? introSceneReference
-      : currentTurnIndex === 1 && directorPhoto
+  const leadPhoto = isMicroSceneFirst
+    ? introSceneReference
+    : currentTurnIndex === 1 && directorPhoto
       ? directorPhoto
       : charA;
   const hasDirectorPhoto = Boolean(directorPhoto);
@@ -782,7 +827,8 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   // Auto-extract a near-final screenshot (~4.8s) from the previous scene if not yet captured
   React.useEffect(() => {
     if (
-      !isFriendsHighlights && !isFriendScene &&
+      !isFriendsHighlights &&
+      !isFriendScene &&
       currentTurnIndex > 1 &&
       !chainedPrevFrame &&
       prevSceneVideoUrl &&
@@ -1108,9 +1154,20 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     });
 
   const handleSubmit = async (useGeneratedIntroOnly = false) => {
-    if (renderSubmissionRef.current || isLoading || isSavingChar || isSavingCustomIntroImage || isLoadingMovieStory || movieStoryError) return;
+    if (
+      renderSubmissionRef.current ||
+      isLoading ||
+      isSavingChar ||
+      isSavingCustomIntroImage ||
+      isLoadingMovieStory ||
+      movieStoryError
+    )
+      return;
     if (isFriendScene && !sceneText.trim()) {
-      Alert.alert("Scene Prompt Needed", "Write a scene prompt or tap Fill Hints.");
+      Alert.alert(
+        "Scene Prompt Needed",
+        "Write a scene prompt or tap Fill Hints.",
+      );
       return;
     }
     // 1. Credit Check: Render/retake requires 1 credit
@@ -1142,7 +1199,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     } else if (movieScene) {
       finalPrompt = format5sPrompt();
       shotData = {
-        shot_1_subject: movieSceneDescription.trim() || movieScene.visual_description,
+        shot_1_subject:
+          movieSceneDescription.trim() || movieScene.visual_description,
         shot_1_action: finalPrompt,
       };
     } else if (isDirectedScene) {
@@ -1204,10 +1262,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     const controller = new AbortController();
     preparationControllerRef.current = controller;
     try {
-      let photoForScene =
-        isMicroSceneFirst
-          ? introSceneReference
-          : !isFriendsHighlights && currentTurnIndex > 1
+      let photoForScene = isMicroSceneFirst
+        ? introSceneReference
+        : !isFriendsHighlights && currentTurnIndex > 1
           ? chainedPrevFrame || leadPhoto
           : leadPhoto;
       if (!photoForScene) {
@@ -1219,25 +1276,41 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         );
         return;
       }
-      if (isMicroSceneFirst && customIntroImage && generatedIntroImage && !useGeneratedIntroOnly) {
+      if (
+        isMicroSceneFirst &&
+        customIntroImage &&
+        generatedIntroImage &&
+        !useGeneratedIntroOnly
+      ) {
         // Keep the exact person selection and reference for retakes, including
         // after restarting the app. Both sources must still match this movie.
-        const savedTurn = loadedMovieStory?.scene_clips?.[String(currentTurnIndex)];
+        const savedTurn =
+          loadedMovieStory?.scene_clips?.[String(currentTurnIndex)];
         let savedReference = savedTurn?.reference_image_urls?.[0];
         let savedComposition = savedTurn?.reference_composition;
         if (!savedComposition) {
           try {
-            const raw = await AsyncStorage.getItem(`@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`);
+            const raw = await AsyncStorage.getItem(
+              `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
+            );
             const saved = raw ? JSON.parse(raw) : null;
             savedReference = saved?.character_a_url;
             savedComposition = saved?.reference_composition;
-          } catch { /* Preparing a fresh reference remains available. */ }
+          } catch {
+            /* Preparing a fresh reference remains available. */
+          }
         }
         if (controller.signal.aborted || !mountedRef.current) return;
-        if (savedComposition?.kind === "person_composite" && savedComposition.pipeline_version === 1 &&
-            Number.isInteger(savedComposition.instance_id) && savedComposition.instance_id > 0 &&
-            savedComposition.intro_image_url === generatedIntroImage && savedComposition.person_image_url === customIntroImage &&
-            savedReference?.startsWith("https://") && await hasReadableImage(savedReference)) {
+        if (
+          savedComposition?.kind === "person_composite" &&
+          savedComposition.pipeline_version === 1 &&
+          Number.isInteger(savedComposition.instance_id) &&
+          savedComposition.instance_id > 0 &&
+          savedComposition.intro_image_url === generatedIntroImage &&
+          savedComposition.person_image_url === customIntroImage &&
+          savedReference?.startsWith("https://") &&
+          (await hasReadableImage(savedReference))
+        ) {
           photoForScene = savedReference;
           shotData = { ...shotData, reference_composition: savedComposition };
           setComposedReferencePreview(savedReference);
@@ -1248,20 +1321,29 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             introImageUrl: generatedIntroImage,
             personImageUrl: customIntroImage,
             signal: controller.signal,
-            selectPerson: (people) => new Promise<number | null>((resolve) => {
-              if (controller.signal.aborted || !mountedRef.current) { resolve(null); return; }
-              personSelectionResolverRef.current = resolve;
-              setPersonChoices(people);
-            }),
+            selectPerson: (people) =>
+              new Promise<number | null>((resolve) => {
+                if (controller.signal.aborted || !mountedRef.current) {
+                  resolve(null);
+                  return;
+                }
+                personSelectionResolverRef.current = resolve;
+                setPersonChoices(people);
+              }),
             onStage: (stage) => {
-              if (!controller.signal.aborted && mountedRef.current) setReferenceStage(stage);
+              if (!controller.signal.aborted && mountedRef.current)
+                setReferenceStage(stage);
             },
             onPreview: (uri) => {
-              if (!controller.signal.aborted && mountedRef.current) setComposedReferencePreview(uri);
+              if (!controller.signal.aborted && mountedRef.current)
+                setComposedReferencePreview(uri);
             },
           });
           photoForScene = prepared.imageUrl;
-          shotData = { ...shotData, reference_composition: prepared.composition };
+          shotData = {
+            ...shotData,
+            reference_composition: prepared.composition,
+          };
         }
       }
       if (controller.signal.aborted || !mountedRef.current) return;
@@ -1294,8 +1376,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
 
       if (
-        (!finalCharA?.startsWith("https://") ||
-          !(await hasReadableImage(finalCharA)))
+        !finalCharA?.startsWith("https://") ||
+        !(await hasReadableImage(finalCharA))
       ) {
         Alert.alert(
           "Invalid Photo",
@@ -1326,7 +1408,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       const isFriendsScene2PlusDirect =
         isFriendsHighlights && currentTurnIndex > 1;
       const effectiveCharA =
-        !isFriendsHighlights && !isFriendScene && currentTurnIndex > 1 && chainedPrevFrame
+        !isFriendsHighlights &&
+        !isFriendScene &&
+        currentTurnIndex > 1 &&
+        chainedPrevFrame
           ? chainedPrevFrame
           : isFriendsHighlights
             ? finalCharA || null
@@ -1337,12 +1422,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 : null) ||
               storeRoom?.character_a_url ||
               null;
-      const effectiveCharB = isFriendScene ? null : isFriendsScene2PlusDirect
-        ? finalCharB || null
-        : finalCharB ||
-          room.character_b_url ||
-          storeRoom?.character_b_url ||
-          null;
+      const effectiveCharB = isFriendScene
+        ? null
+        : isFriendsScene2PlusDirect
+          ? finalCharB || null
+          : finalCharB ||
+            room.character_b_url ||
+            storeRoom?.character_b_url ||
+            null;
       const effectiveDescA = isFriendsScene2PlusDirect
         ? descA || ""
         : descA !== undefined
@@ -1442,19 +1529,33 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         onBack();
       } else {
         setIsSubmittingRender(false);
-        Alert.alert("Scene Could Not Start", useRoomStore.getState().error || "Please try again.");
+        Alert.alert(
+          "Scene Could Not Start",
+          useRoomStore.getState().error || "Please try again.",
+        );
       }
     } catch (error) {
-      if (!mountedRef.current || controller.signal.aborted ||
-          (error instanceof SceneReferenceError && error.code === "CANCELLED")) return;
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        (error instanceof SceneReferenceError && error.code === "CANCELLED")
+      )
+        return;
       setComposedReferencePreview(null);
-      if (error instanceof SceneReferenceError && error.code === "UNSUPPORTED") {
+      if (
+        error instanceof SceneReferenceError &&
+        error.code === "UNSUPPORTED"
+      ) {
         setReferenceUnavailableReason(error.message);
       } else {
-        Alert.alert("Scene Could Not Start", error instanceof Error ? error.message : "Please try again.");
+        Alert.alert(
+          "Scene Could Not Start",
+          error instanceof Error ? error.message : "Please try again.",
+        );
       }
     } finally {
-      if (preparationControllerRef.current === controller) preparationControllerRef.current = null;
+      if (preparationControllerRef.current === controller)
+        preparationControllerRef.current = null;
       renderSubmissionRef.current = false;
       if (mountedRef.current) {
         if (controller.signal.aborted) setComposedReferencePreview(null);
@@ -1574,13 +1675,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         const clearPhoto = (record: any) => {
           if (!record || typeof record !== "object") return record;
           const cleaned = { ...record };
-          if (cleaned.character_a_url === photoUrl) cleaned.character_a_url = null;
+          if (cleaned.character_a_url === photoUrl)
+            cleaned.character_a_url = null;
           if (cleaned.original_character_a_url === photoUrl) {
             cleaned.original_character_a_url = null;
           }
           if (Array.isArray(cleaned.reference_images)) {
-            cleaned.reference_images = cleaned.reference_images.map((url: string) =>
-              url === photoUrl ? "" : url,
+            cleaned.reference_images = cleaned.reference_images.map(
+              (url: string) => (url === photoUrl ? "" : url),
             );
           }
           return cleaned;
@@ -1616,7 +1718,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
   const handleChangePhoto = () => {
     const options: NonNullable<Parameters<typeof Alert.alert>[2]> = [
-      { text: "Snap Camera", onPress: () => void handlePickFromCamera("front") },
+      {
+        text: "Snap Camera",
+        onPress: () => void handlePickFromCamera("front"),
+      },
       { text: "Photo Gallery", onPress: () => void handlePickFromGallery() },
     ];
     if (leadPhoto) {
@@ -1812,19 +1917,22 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         await AsyncStorage.setItem(moviesKey, JSON.stringify(updatedMovies));
       }
     } catch (storageError) {
-      console.warn("Could not update cached custom intro picture:", storageError);
+      console.warn(
+        "Could not update cached custom intro picture:",
+        storageError,
+      );
     }
   };
 
-  const handlePickCustomIntroImage = async (
-    source: "camera" | "gallery",
-  ) => {
-    if (!room.id || isSavingCustomIntroImage || renderSubmissionRef.current) return;
+  const handlePickCustomIntroImage = async (source: "camera" | "gallery") => {
+    if (!room.id || isSavingCustomIntroImage || renderSubmissionRef.current)
+      return;
     setIsSavingCustomIntroImage(true);
     try {
-      const permission = source === "camera"
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission =
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
           "Permission Required",
@@ -1835,17 +1943,18 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         return;
       }
 
-      const result = source === "camera"
-        ? await ImagePicker.launchCameraAsync({
-            mediaTypes: ["images"],
-            allowsEditing: false,
-            quality: 0.8,
-          })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ["images"],
-            allowsEditing: false,
-            quality: 0.8,
-          });
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ["images"],
+              allowsEditing: false,
+              quality: 0.8,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ["images"],
+              allowsEditing: false,
+              quality: 0.8,
+            });
       const imageUri = !result.canceled ? result.assets?.[0]?.uri : undefined;
       if (!imageUri) return;
 
@@ -1884,7 +1993,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const removeCustomIntroImage = async () => {
-    if (!customIntroImage || isSavingCustomIntroImage || renderSubmissionRef.current) return;
+    if (
+      !customIntroImage ||
+      isSavingCustomIntroImage ||
+      renderSubmissionRef.current
+    )
+      return;
     setIsSavingCustomIntroImage(true);
     try {
       const { story } = await saveCustomIntroImage(
@@ -1906,7 +2020,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleRemoveCustomIntroImage = () => {
-    if (!customIntroImage || isSavingCustomIntroImage || renderSubmissionRef.current) return;
+    if (
+      !customIntroImage ||
+      isSavingCustomIntroImage ||
+      renderSubmissionRef.current
+    )
+      return;
     if (!generatedIntroImage) {
       Alert.alert(
         "Intro Image Unavailable",
@@ -1944,7 +2063,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
               : currentProjectType === "friend_scene"
                 ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Friend-Scene`
-              : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Micro-Scene`}
+                : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Micro-Scene`}
           </Text>
         </View>
         <CreditBadge />
@@ -2016,7 +2135,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         <View style={styles.characterContinuityCard}>
           <View style={styles.characterContinuityHeader}>
             <View style={styles.charHeaderLeft}>
-              {currentTurnIndex > 1 && !isFriendsHighlights && !isFriendScene ? (
+              {currentTurnIndex > 1 &&
+              !isFriendsHighlights &&
+              !isFriendScene ? (
                 <Film size={16} color="#06B6D4" />
               ) : (
                 <UserCheck size={16} color="#EC4899" />
@@ -2032,7 +2153,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </Text>
             </View>
             {currentTurnIndex > 1 &&
-            !isFriendsHighlights && !isFriendScene &&
+            !isFriendsHighlights &&
+            !isFriendScene &&
             prevSceneVideoUrl ? (
               <TouchableOpacity
                 style={styles.recaptureFrameBtn}
@@ -2210,7 +2332,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     accessibilityLabel="Change selected photo"
                   >
                     <ImagePlus size={15} color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>Change Photo</Text>
+                    <Text style={styles.modalChangePhotoText}>
+                      Change Photo
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -2388,10 +2512,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         color={THEME.colors.primaryLight}
                       />
                     ) : (
-                      <ImagePlus
-                        size={15}
-                        color={THEME.colors.primaryLight}
-                      />
+                      <ImagePlus size={15} color={THEME.colors.primaryLight} />
                     )}
                     <Text
                       style={{
@@ -2408,19 +2529,44 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 )}
                 {composedReferencePreview && (
                   <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
-                    <Text style={[styles.modalSelectedBadgeText, { marginBottom: 6 }]}>Combined Scene Reference</Text>
-                    <Image source={{ uri: composedReferencePreview }} resizeMode="contain"
-                      style={{ width: "100%", height: 180, borderRadius: THEME.radius.md, backgroundColor: THEME.colors.surfaceSubtle }}
-                      accessibilityLabel="Your extracted person in the generated intro image" />
+                    <Text
+                      style={[
+                        styles.modalSelectedBadgeText,
+                        { marginBottom: 6 },
+                      ]}
+                    >
+                      Combined Scene Reference
+                    </Text>
+                    <Image
+                      source={{ uri: composedReferencePreview }}
+                      resizeMode="contain"
+                      style={{
+                        width: "100%",
+                        height: 180,
+                        borderRadius: THEME.radius.md,
+                        backgroundColor: THEME.colors.surfaceSubtle,
+                      }}
+                      accessibilityLabel="Your extracted person in the generated intro image"
+                    />
                   </View>
                 )}
               </View>
             ) : (
               <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
-                <ActivityIndicator size="small" color="#06B6D4" style={{ marginRight: 10 }} />
+                <ActivityIndicator
+                  size="small"
+                  color="#06B6D4"
+                  style={{ marginRight: 10 }}
+                />
                 <View style={styles.emptyLeadCharTextCol}>
-                  <Text style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}>Loading Intro Image...</Text>
-                  <Text style={styles.emptyLeadCharSub}>Preparing the generated image as Scene 1's visual reference.</Text>
+                  <Text
+                    style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
+                  >
+                    Loading Intro Image...
+                  </Text>
+                  <Text style={styles.emptyLeadCharSub}>
+                    Preparing the generated image as Scene 1's visual reference.
+                  </Text>
                 </View>
               </View>
             )
@@ -2441,7 +2587,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     </Text>
                   </View>
                   <Text style={styles.modalSelectedSubText}>
-                    {charA ? "Reference photo ready. Choose Change Photo to replace it."
+                    {charA
+                      ? "Reference photo ready. Choose Change Photo to replace it."
                       : "Your uploaded Director photo is ready as this scene's reference."}
                   </Text>
                 </View>
@@ -2461,7 +2608,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     accessibilityLabel="Change selected photo"
                   >
                     <ImagePlus size={15} color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>Change Photo</Text>
+                    <Text style={styles.modalChangePhotoText}>
+                      Change Photo
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -2473,7 +2622,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                   <View style={styles.leadPhotoUploadingStatus}>
                     <ActivityIndicator size="small" color="#06B6D4" />
                     <Text style={styles.modalChangePhotoText}>
-                      {isRemovingVisualPhoto ? "Deleting..." : "Uploading photo..."}
+                      {isRemovingVisualPhoto
+                        ? "Deleting..."
+                        : "Uploading photo..."}
                     </Text>
                   </View>
                 ) : (
@@ -2508,14 +2659,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 )}
               </View>
             </View>
-          )}
-          {!(currentTurnIndex > 1 && !isFriendsHighlights && !isFriendScene) &&
-            !isMicroSceneFirst && (
-            <Text style={styles.visualCharacterPhotoHint}>
-              {hasDirectorPhoto
-                ? "Your selected photo is your Director avatar and your Scene visual reference."
-                : "Choose a clear, front-facing photo that shows your face and upper body for your Director avatar."}
-            </Text>
           )}
         </View>
 
@@ -2556,20 +2699,23 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 </Text>
               </TouchableOpacity>
             </View>
-
           </View>
 
           {movieStoryError && (
             <View style={styles.promptPreviewCard}>
               <Text style={styles.promptPreviewContent}>{movieStoryError}</Text>
-              <TouchableOpacity onPress={() => setMovieStoryRetry((value) => value + 1)}>
+              <TouchableOpacity
+                onPress={() => setMovieStoryRetry((value) => value + 1)}
+              >
                 <Text style={styles.fillHintBtnText}>Retry</Text>
               </TouchableOpacity>
             </View>
           )}
           {isFriendScene ? (
             <View style={styles.shotCard}>
-              <Text style={styles.fieldLabel}>Scene {currentTurnIndex} Prompt</Text>
+              <Text style={styles.fieldLabel}>
+                Scene {currentTurnIndex} Prompt
+              </Text>
               <TextInput
                 style={[styles.fieldInput, styles.fieldInputMulti]}
                 multiline
@@ -2585,7 +2731,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           ) : movieScene ? (
             <View style={styles.shotCard}>
               <Text style={styles.fieldLabel}>{movieScene.title}</Text>
-              <Text style={styles.fieldLabel}>Scene Description (editable)</Text>
+              <Text style={styles.fieldLabel}>
+                Scene Description (editable)
+              </Text>
               <TextInput
                 style={[styles.fieldInput, styles.fieldInputMulti]}
                 multiline
@@ -2607,150 +2755,169 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 placeholderTextColor={THEME.colors.textDim}
               />
             </View>
-          ) : !isLoadingMovieStory && !movieStoryError && (
-          <View style={styles.shotCard}>
-            {/* Keyboard Microphone Voice Dictation Tip */}
-            <View style={styles.keyboardMicTipBanner}>
-              <View style={styles.keyboardMicTipIconBadge}>
-                <Mic size={13} color="#38BDF8" />
+          ) : (
+            !isLoadingMovieStory &&
+            !movieStoryError && (
+              <View style={styles.shotCard}>
+                {/* Keyboard Microphone Voice Dictation Tip */}
+                <View style={styles.keyboardMicTipBanner}>
+                  <View style={styles.keyboardMicTipIconBadge}>
+                    <Mic size={13} color="#38BDF8" />
+                  </View>
+                  <Text style={styles.keyboardMicTipText}>
+                    <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
+                    Use the microphone on your keyboard to speak and dictate
+                    directly into the text box.
+                  </Text>
+                </View>
+
+                {/* 1. Subject */}
+                <Text style={styles.fieldLabel}>
+                  1. Subject (Character & Setting)
+                </Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    activeFriendsTheme
+                      ? activeFriendsTheme.subject(
+                          currentUser?.username || `Friend ${currentTurnIndex}`,
+                        )
+                      : currentTurnIndex === 1
+                        ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
+                        : currentTurnIndex === 2
+                          ? "Leo and Mia sprinting across the breakroom toward the central kitchen island."
+                          : "Leo and Mia standing side-by-side at the kitchen counter sharing the doughnut."
+                  }
+                  placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
+                  value={shot1Subject}
+                  onChangeText={setShot1Subject}
+                  keyboardAppearance="dark"
+                />
+
+                {/* 2. Camera */}
+                <Text style={styles.fieldLabel}>
+                  2. Camera (Movement & Framing)
+                </Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    activeFriendsTheme
+                      ? activeFriendsTheme.camera
+                      : currentTurnIndex === 1
+                        ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
+                        : currentTurnIndex === 2
+                          ? "Dynamic low-angle tracking shot with rapid cuts showing sneakers and slow-motion sprint."
+                          : "Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows."
+                  }
+                  placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
+                  value={shot1Camera}
+                  onChangeText={setShot1Camera}
+                  keyboardAppearance="dark"
+                />
+
+                {/* 3. Action */}
+                <Text style={styles.fieldLabel}>
+                  3. Action & Performance (5s continuous motion)
+                </Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    activeFriendsTheme
+                      ? activeFriendsTheme.action(
+                          currentUser?.username || `Friend ${currentTurnIndex}`,
+                        )
+                      : currentTurnIndex === 1
+                        ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
+                        : currentTurnIndex === 2
+                          ? "Both lunge forward, sliding hands across countertop until touching opposite sides of the box."
+                          : "Leo slices the doughnut in half, hands half to Mia, and they clink halves like a toast."
+                  }
+                  placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
+                  value={shot1Action}
+                  onChangeText={setShot1Action}
+                  keyboardAppearance="dark"
+                />
+
+                {/* 4. Dialogue */}
+                <Text style={styles.fieldLabel}>4. Dialogue (Optional)</Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    activeFriendsTheme
+                      ? `e.g. ${activeFriendsTheme.dialogue(currentUser?.username || `Friend ${currentTurnIndex}`)}`
+                      : currentTurnIndex === 1
+                        ? 'e.g. Says: "There can only be one."'
+                        : currentTurnIndex === 2
+                          ? 'e.g. Says: "Not on my watch, Leo!" while running.'
+                          : 'e.g. Says: "Truce. But coffee is on you next time."'
+                  }
+                  placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
+                  value={shot1Dialogue}
+                  onChangeText={setShot1Dialogue}
+                  keyboardAppearance="dark"
+                />
+
+                {/* 5. Sound FX & Ambience */}
+                <Text style={styles.fieldLabel}>5. Sound FX & Ambience</Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.fieldInputMulti]}
+                  placeholder={
+                    activeFriendsTheme
+                      ? activeFriendsTheme.sound
+                      : currentTurnIndex === 1
+                        ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
+                        : currentTurnIndex === 2
+                          ? "Fast energetic timpani drum roll, sliding squeak on polished floor, whoosh FX."
+                          : "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter."
+                  }
+                  placeholderTextColor={THEME.colors.textDim}
+                  multiline
+                  numberOfLines={2}
+                  value={shot1Sound}
+                  onChangeText={setShot1Sound}
+                  keyboardAppearance="dark"
+                />
               </View>
-              <Text style={styles.keyboardMicTipText}>
-                <Text style={styles.keyboardMicTipTitle}>Tip: </Text>
-                Use the microphone on your keyboard to speak and dictate
-                directly into the text box.
-              </Text>
-            </View>
-
-            {/* 1. Subject */}
-            <Text style={styles.fieldLabel}>
-              1. Subject (Character & Setting)
-            </Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputMulti]}
-              placeholder={
-                activeFriendsTheme
-                  ? activeFriendsTheme.subject(
-                      currentUser?.username || `Friend ${currentTurnIndex}`,
-                    )
-                  : currentTurnIndex === 1
-                    ? "Leo and Mia spotting a single glazed doughnut in an open pastry box on the counter."
-                    : currentTurnIndex === 2
-                      ? "Leo and Mia sprinting across the breakroom toward the central kitchen island."
-                      : "Leo and Mia standing side-by-side at the kitchen counter sharing the doughnut."
-              }
-              placeholderTextColor={THEME.colors.textDim}
-              multiline
-              numberOfLines={2}
-              value={shot1Subject}
-              onChangeText={setShot1Subject}
-              keyboardAppearance="dark"
-            />
-
-            {/* 2. Camera */}
-            <Text style={styles.fieldLabel}>
-              2. Camera (Movement & Framing)
-            </Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputMulti]}
-              placeholder={
-                activeFriendsTheme
-                  ? activeFriendsTheme.camera
-                  : currentTurnIndex === 1
-                    ? "Dramatic slow push-in alternating between tense extreme close-ups of eyes and the doughnut."
-                    : currentTurnIndex === 2
-                      ? "Dynamic low-angle tracking shot with rapid cuts showing sneakers and slow-motion sprint."
-                      : "Warm, cinematic medium two-shot with soft natural daylight streaming through breakroom windows."
-              }
-              placeholderTextColor={THEME.colors.textDim}
-              multiline
-              numberOfLines={2}
-              value={shot1Camera}
-              onChangeText={setShot1Camera}
-              keyboardAppearance="dark"
-            />
-
-            {/* 3. Action */}
-            <Text style={styles.fieldLabel}>
-              3. Action & Performance (5s continuous motion)
-            </Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputMulti]}
-              placeholder={
-                activeFriendsTheme
-                  ? activeFriendsTheme.action(
-                      currentUser?.username || `Friend ${currentTurnIndex}`,
-                    )
-                  : currentTurnIndex === 1
-                    ? "Leo and Mia freeze mid-step, locking eyes across the breakroom with intense determination."
-                    : currentTurnIndex === 2
-                      ? "Both lunge forward, sliding hands across countertop until touching opposite sides of the box."
-                      : "Leo slices the doughnut in half, hands half to Mia, and they clink halves like a toast."
-              }
-              placeholderTextColor={THEME.colors.textDim}
-              multiline
-              numberOfLines={2}
-              value={shot1Action}
-              onChangeText={setShot1Action}
-              keyboardAppearance="dark"
-            />
-
-            {/* 4. Dialogue */}
-            <Text style={styles.fieldLabel}>4. Dialogue (Optional)</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputMulti]}
-              placeholder={
-                activeFriendsTheme
-                  ? `e.g. ${activeFriendsTheme.dialogue(currentUser?.username || `Friend ${currentTurnIndex}`)}`
-                  : currentTurnIndex === 1
-                    ? 'e.g. Says: "There can only be one."'
-                    : currentTurnIndex === 2
-                      ? 'e.g. Says: "Not on my watch, Leo!" while running.'
-                      : 'e.g. Says: "Truce. But coffee is on you next time."'
-              }
-              placeholderTextColor={THEME.colors.textDim}
-              multiline
-              numberOfLines={2}
-              value={shot1Dialogue}
-              onChangeText={setShot1Dialogue}
-              keyboardAppearance="dark"
-            />
-
-            {/* 5. Sound FX & Ambience */}
-            <Text style={styles.fieldLabel}>5. Sound FX & Ambience</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.fieldInputMulti]}
-              placeholder={
-                activeFriendsTheme
-                  ? activeFriendsTheme.sound
-                  : currentTurnIndex === 1
-                    ? "Western standoff whistling whistle, ticking clock, dramatic tension drone."
-                    : currentTurnIndex === 2
-                      ? "Fast energetic timpani drum roll, sliding squeak on polished floor, whoosh FX."
-                      : "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter."
-              }
-              placeholderTextColor={THEME.colors.textDim}
-              multiline
-              numberOfLines={2}
-              value={shot1Sound}
-              onChangeText={setShot1Sound}
-              keyboardAppearance="dark"
-            />
-          </View>
+            )
           )}
 
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              (isLoading || isSubmittingRender || isSavingChar || isSavingCustomIntroImage || !!movieStoryError) && styles.disabledSubmitBtn,
+              (isLoading ||
+                isSubmittingRender ||
+                isSavingChar ||
+                isSavingCustomIntroImage ||
+                !!movieStoryError) &&
+                styles.disabledSubmitBtn,
             ]}
             onPress={() => void handleSubmit()}
-            disabled={isLoading || isSubmittingRender || isSavingChar || isSavingCustomIntroImage || isLoadingMovieStory || !!movieStoryError}
+            disabled={
+              isLoading ||
+              isSubmittingRender ||
+              isSavingChar ||
+              isSavingCustomIntroImage ||
+              isLoadingMovieStory ||
+              !!movieStoryError
+            }
             activeOpacity={0.8}
           >
             {isLoading || isSubmittingRender ? (
               <>
                 <ActivityIndicator color="#FFF" />
-                {referenceStage && <Text style={[styles.submitBtnText, { marginLeft: 8 }]}>{referenceStage}</Text>}
+                {referenceStage && (
+                  <Text style={[styles.submitBtnText, { marginLeft: 8 }]}>
+                    {referenceStage}
+                  </Text>
+                )}
               </>
             ) : (
               <>
@@ -2762,31 +2929,64 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             )}
           </TouchableOpacity>
           {referenceStage && referenceStage !== "Choose a person" && (
-            <TouchableOpacity onPress={cancelReferencePreparation} accessibilityRole="button"
-              style={{ alignSelf: "center", padding: 12 }}>
-              <Text style={{ color: THEME.colors.textDim }}>Cancel preparation</Text>
+            <TouchableOpacity
+              onPress={cancelReferencePreparation}
+              accessibilityRole="button"
+              style={{ alignSelf: "center", padding: 12 }}
+            >
+              <Text style={{ color: THEME.colors.textDim }}>
+                Cancel preparation
+              </Text>
             </TouchableOpacity>
           )}
         </View>
       </ScrollView>
 
-      <PersonSelectionModal people={personChoices} onSelect={finishPersonSelection}
-        onCancel={cancelReferencePreparation} />
+      <PersonSelectionModal
+        people={personChoices}
+        onSelect={finishPersonSelection}
+        onCancel={cancelReferencePreparation}
+      />
 
-      <Modal visible={referenceUnavailableReason !== null} transparent animationType="none"
-        onRequestClose={() => setReferenceUnavailableReason(null)}>
+      <Modal
+        visible={referenceUnavailableReason !== null}
+        transparent
+        animationType="none"
+        onRequestClose={() => setReferenceUnavailableReason(null)}
+      >
         <View style={styles.fullFrameBackdrop}>
           <View style={[styles.fullFrameModalContainer, { padding: 20 }]}>
-            <Text style={styles.fullFrameModalTitle}>Picture Blending Unavailable</Text>
-            <Text style={{ color: THEME.colors.textDim, marginTop: 12, marginBottom: 20 }}>
-              {referenceUnavailableReason}{"\n\n"}You can render using the generated intro image without your picture.
+            <Text style={styles.fullFrameModalTitle}>
+              Picture Blending Unavailable
             </Text>
-            <TouchableOpacity style={styles.submitBtn} accessibilityRole="button"
-              onPress={() => { setReferenceUnavailableReason(null); void handleSubmit(true); }}>
-              <Text style={styles.submitBtnText}>Render with Intro Only (1 Credit)</Text>
+            <Text
+              style={{
+                color: THEME.colors.textDim,
+                marginTop: 12,
+                marginBottom: 20,
+              }}
+            >
+              {referenceUnavailableReason}
+              {"\n\n"}You can render using the generated intro image without
+              your picture.
+            </Text>
+            <TouchableOpacity
+              style={styles.submitBtn}
+              accessibilityRole="button"
+              onPress={() => {
+                setReferenceUnavailableReason(null);
+                void handleSubmit(true);
+              }}
+            >
+              <Text style={styles.submitBtnText}>
+                Render with Intro Only (1 Credit)
+              </Text>
             </TouchableOpacity>
-            <TouchableOpacity style={{ alignSelf: "center", padding: 14 }} accessibilityRole="button"
-              onPress={() => setReferenceUnavailableReason(null)}>
+            <TouchableOpacity
+              style={{ alignSelf: "center", padding: 14 }}
+              accessibilityRole="button"
+              onPress={() => setReferenceUnavailableReason(null)}
+            >
               <Text style={{ color: THEME.colors.textDim }}>Cancel</Text>
             </TouchableOpacity>
           </View>

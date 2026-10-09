@@ -70,7 +70,7 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
    - Public Storage bucket `story-media` for audio/video assets.
    - Supabase Deno Edge Functions for AI orchestration and RevenueCat webhooks.
    - Multi-provider Auth: Email + Password, Google, Apple ID, and Instant Guest
-     Access (4 free credits upon signup).
+     Access. Credits are purchased in-app; new accounts do not receive a signup grant.
 
 ---
 
