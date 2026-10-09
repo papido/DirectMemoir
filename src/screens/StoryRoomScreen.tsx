@@ -76,6 +76,14 @@ import {
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
+import { PersonSelectionModal } from "../components/PersonSelectionModal";
+import type { ExtractedPerson } from "../../modules/scene-reference-composer";
+import {
+  invalidateSceneReferenceCache,
+  prepareSceneReference,
+  SceneReferenceError,
+  type SceneReferenceStage,
+} from "../services/sceneReferenceComposer";
 
 // Rotating cinematic themes for 1-person solo showcase in Friends Highlights
 export const FRIENDS_HIGHLIGHT_THEMES = [
@@ -233,6 +241,14 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   );
   const [isSavingChar, setIsSavingChar] = useState(false);
   const [isSubmittingRender, setIsSubmittingRender] = useState(false);
+  const renderSubmissionRef = React.useRef(false);
+  const preparationControllerRef = React.useRef<AbortController | null>(null);
+  const mountedRef = React.useRef(true);
+  const [referenceStage, setReferenceStage] = useState<SceneReferenceStage | null>(null);
+  const [composedReferencePreview, setComposedReferencePreview] = useState<string | null>(null);
+  const [personChoices, setPersonChoices] = useState<ExtractedPerson[]>([]);
+  const [referenceUnavailableReason, setReferenceUnavailableReason] = useState<string | null>(null);
+  const personSelectionResolverRef = React.useRef<((id: number | null) => void) | null>(null);
   const [isSavingCustomIntroImage, setIsSavingCustomIntroImage] =
     useState(false);
   const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
@@ -250,8 +266,46 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [movieStoryRetry, setMovieStoryRetry] = useState(0);
   const generatedIntroImage = loadedMovieStory?.intro_image_url || null;
   const customIntroImage = loadedMovieStory?.custom_intro_image_url || null;
-  const loadedIntroImage =
-    customIntroImage || generatedIntroImage;
+  const loadedIntroImage = generatedIntroImage;
+  const referenceCacheScope = `${room.id}:${activeMovieId}`;
+  const previousReferenceSourcesRef = React.useRef({
+    scope: referenceCacheScope, intro: generatedIntroImage, person: customIntroImage,
+  });
+
+  const finishPersonSelection = (id: number | null) => {
+    const resolve = personSelectionResolverRef.current;
+    personSelectionResolverRef.current = null;
+    setPersonChoices([]);
+    resolve?.(id);
+  };
+
+  const cancelReferencePreparation = () => {
+    preparationControllerRef.current?.abort();
+    finishPersonSelection(null);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      preparationControllerRef.current?.abort();
+      personSelectionResolverRef.current?.(null);
+      personSelectionResolverRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const previous = previousReferenceSourcesRef.current;
+    if (previous.scope !== referenceCacheScope || previous.intro !== generatedIntroImage || previous.person !== customIntroImage) {
+      preparationControllerRef.current?.abort();
+      finishPersonSelection(null);
+      setComposedReferencePreview(null);
+      void invalidateSceneReferenceCache(previous.scope);
+    }
+    previousReferenceSourcesRef.current = {
+      scope: referenceCacheScope, intro: generatedIntroImage, person: customIntroImage,
+    };
+  }, [referenceCacheScope, generatedIntroImage, customIntroImage]);
 
   useEffect(() => {
     setLoadedMovieStory(room.story || null);
@@ -1053,8 +1107,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       );
     });
 
-  const handleSubmit = async () => {
-    if (isLoadingMovieStory || movieStoryError) return;
+  const handleSubmit = async (useGeneratedIntroOnly = false) => {
+    if (renderSubmissionRef.current || isLoading || isSavingChar || isSavingCustomIntroImage || isLoadingMovieStory || movieStoryError) return;
     if (isFriendScene && !sceneText.trim()) {
       Alert.alert("Scene Prompt Needed", "Write a scene prompt or tap Fill Hints.");
       return;
@@ -1144,196 +1198,270 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       return;
     }
 
-    const photoForScene =
-      isMicroSceneFirst
-        ? introSceneReference
-        : !isFriendsHighlights && currentTurnIndex > 1
-        ? chainedPrevFrame || leadPhoto
-        : leadPhoto;
-    if (!photoForScene) {
-      Alert.alert(
-        isMicroSceneFirst ? "Intro Image Not Ready" : "Photo Required",
+    renderSubmissionRef.current = true;
+    setIsSubmittingRender(true);
+    if (useGeneratedIntroOnly) setComposedReferencePreview(null);
+    const controller = new AbortController();
+    preparationControllerRef.current = controller;
+    try {
+      let photoForScene =
         isMicroSceneFirst
-          ? "The generated intro image is still loading. Please wait a moment and try again."
-          : "Upload a photo in Visual Character Reference before rendering this scene.",
-      );
-      return;
-    }
-    if (!(await hasReadableImage(photoForScene))) {
-      Alert.alert(
-        "Invalid Photo",
-        "The selected photo cannot be opened. Choose another photo before rendering.",
-      );
-      return;
-    }
-
-    let finalCharA = photoForScene;
-    if (
-      finalCharA &&
-      (finalCharA.startsWith("file://") ||
-        finalCharA.startsWith("content://") ||
-        finalCharA.startsWith("ph://"))
-    ) {
-      try {
-        finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
-        setCharA(finalCharA);
-      } catch (err) {
-        console.warn("Failed to upload lead character photo on submit:", err);
+          ? introSceneReference
+          : !isFriendsHighlights && currentTurnIndex > 1
+          ? chainedPrevFrame || leadPhoto
+          : leadPhoto;
+      if (!photoForScene) {
         Alert.alert(
-          "Photo Upload Failed",
-          "Please choose the photo again and retry.",
+          isMicroSceneFirst ? "Intro Image Not Ready" : "Photo Required",
+          isMicroSceneFirst
+            ? "The generated intro image is still loading. Please wait a moment and try again."
+            : "Upload a photo in Visual Character Reference before rendering this scene.",
         );
         return;
       }
-    }
-
-    if (
-      (!finalCharA?.startsWith("https://") ||
-        !(await hasReadableImage(finalCharA)))
-    ) {
-      Alert.alert(
-        "Invalid Photo",
-        "The photo is unavailable. Remove it and take another photo.",
-      );
-      return;
-    }
-
-    let finalCharB = charB;
-    if (
-      finalCharB &&
-      (finalCharB.startsWith("file://") ||
-        finalCharB.startsWith("content://") ||
-        finalCharB.startsWith("ph://"))
-    ) {
-      try {
-        finalCharB = await uploadReferenceImage(room.id, finalCharB, 11);
-        setCharB(finalCharB);
-      } catch (err) {
-        console.warn("Failed to upload character B photo on submit:", err);
+      if (isMicroSceneFirst && customIntroImage && generatedIntroImage && !useGeneratedIntroOnly) {
+        // Keep the exact person selection and reference for retakes, including
+        // after restarting the app. Both sources must still match this movie.
+        const savedTurn = loadedMovieStory?.scene_clips?.[String(currentTurnIndex)];
+        let savedReference = savedTurn?.reference_image_urls?.[0];
+        let savedComposition = savedTurn?.reference_composition;
+        if (!savedComposition) {
+          try {
+            const raw = await AsyncStorage.getItem(`@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`);
+            const saved = raw ? JSON.parse(raw) : null;
+            savedReference = saved?.character_a_url;
+            savedComposition = saved?.reference_composition;
+          } catch { /* Preparing a fresh reference remains available. */ }
+        }
+        if (controller.signal.aborted || !mountedRef.current) return;
+        if (savedComposition?.kind === "person_composite" && savedComposition.pipeline_version === 1 &&
+            Number.isInteger(savedComposition.instance_id) && savedComposition.instance_id > 0 &&
+            savedComposition.intro_image_url === generatedIntroImage && savedComposition.person_image_url === customIntroImage &&
+            savedReference?.startsWith("https://") && await hasReadableImage(savedReference)) {
+          photoForScene = savedReference;
+          shotData = { ...shotData, reference_composition: savedComposition };
+          setComposedReferencePreview(savedReference);
+        } else {
+          const prepared = await prepareSceneReference({
+            roomId: room.id,
+            scope: referenceCacheScope,
+            introImageUrl: generatedIntroImage,
+            personImageUrl: customIntroImage,
+            signal: controller.signal,
+            selectPerson: (people) => new Promise<number | null>((resolve) => {
+              if (controller.signal.aborted || !mountedRef.current) { resolve(null); return; }
+              personSelectionResolverRef.current = resolve;
+              setPersonChoices(people);
+            }),
+            onStage: (stage) => {
+              if (!controller.signal.aborted && mountedRef.current) setReferenceStage(stage);
+            },
+            onPreview: (uri) => {
+              if (!controller.signal.aborted && mountedRef.current) setComposedReferencePreview(uri);
+            },
+          });
+          photoForScene = prepared.imageUrl;
+          shotData = { ...shotData, reference_composition: prepared.composition };
+        }
       }
-    }
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (!(await hasReadableImage(photoForScene))) {
+        Alert.alert(
+          "Invalid Photo",
+          "The selected photo cannot be opened. Choose another photo before rendering.",
+        );
+        return;
+      }
 
-    const storeRoom = useRoomStore.getState().activeRoom;
-    // For Micro-Scene (Scene 2 & 3): Screenshot of last second of prior scene REPLACES the lead character photo.
-    // For Friends Highlights: Every scene uses the character photo reference directly (never chained frames).
-    // For Friends Highlights Scene 2+: Empty unless the user explicitly uploaded a photo for this scene!
-    const isFriendsScene2PlusDirect =
-      isFriendsHighlights && currentTurnIndex > 1;
-    const effectiveCharA =
-      !isFriendsHighlights && !isFriendScene && currentTurnIndex > 1 && chainedPrevFrame
-        ? chainedPrevFrame
-        : isFriendsHighlights
-          ? finalCharA || null
-          : finalCharA ||
-            room.original_character_a_url ||
-            (!isFrameScreenshot(room.character_a_url)
-              ? room.character_a_url
-              : null) ||
-            storeRoom?.character_a_url ||
-            null;
-    const effectiveCharB = isFriendScene ? null : isFriendsScene2PlusDirect
-      ? finalCharB || null
-      : finalCharB ||
-        room.character_b_url ||
-        storeRoom?.character_b_url ||
-        null;
-    const effectiveDescA = isFriendsScene2PlusDirect
-      ? descA || ""
-      : descA !== undefined
-        ? descA
-        : room.character_a_desc || storeRoom?.character_a_desc || "";
-    const effectiveDescB = isFriendsScene2PlusDirect
-      ? descB || ""
-      : descB !== undefined
-        ? descB
-        : room.character_b_desc || storeRoom?.character_b_desc || "";
-    const effectiveRefs = [effectiveCharA, effectiveCharB].filter(
-      Boolean,
-    ) as string[];
+      let finalCharA = photoForScene;
+      if (
+        finalCharA &&
+        (finalCharA.startsWith("file://") ||
+          finalCharA.startsWith("content://") ||
+          finalCharA.startsWith("ph://"))
+      ) {
+        try {
+          finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
+          setCharA(finalCharA);
+        } catch (err) {
+          console.warn("Failed to upload lead character photo on submit:", err);
+          Alert.alert(
+            "Photo Upload Failed",
+            "Please choose the photo again and retry.",
+          );
+          return;
+        }
+      }
 
-    // Save characters to persistent movie storage WITHOUT destroying original lead character photo
-    try {
-      const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
-      const existingRaw = await AsyncStorage.getItem(movieCharKey);
-      const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
-      const originalA =
-        currentTurnIndex === 1
-          ? isFriendsHighlights
-            ? finalCharA
+      if (
+        (!finalCharA?.startsWith("https://") ||
+          !(await hasReadableImage(finalCharA)))
+      ) {
+        Alert.alert(
+          "Invalid Photo",
+          "The photo is unavailable. Remove it and take another photo.",
+        );
+        return;
+      }
+
+      let finalCharB = charB;
+      if (
+        finalCharB &&
+        (finalCharB.startsWith("file://") ||
+          finalCharB.startsWith("content://") ||
+          finalCharB.startsWith("ph://"))
+      ) {
+        try {
+          finalCharB = await uploadReferenceImage(room.id, finalCharB, 11);
+          setCharB(finalCharB);
+        } catch (err) {
+          console.warn("Failed to upload character B photo on submit:", err);
+        }
+      }
+
+      const storeRoom = useRoomStore.getState().activeRoom;
+      // For Micro-Scene (Scene 2 & 3): Screenshot of last second of prior scene REPLACES the lead character photo.
+      // For Friends Highlights: Every scene uses the character photo reference directly (never chained frames).
+      // For Friends Highlights Scene 2+: Empty unless the user explicitly uploaded a photo for this scene!
+      const isFriendsScene2PlusDirect =
+        isFriendsHighlights && currentTurnIndex > 1;
+      const effectiveCharA =
+        !isFriendsHighlights && !isFriendScene && currentTurnIndex > 1 && chainedPrevFrame
+          ? chainedPrevFrame
+          : isFriendsHighlights
+            ? finalCharA || null
             : finalCharA ||
-              existingChars.original_character_a_url ||
-              room.original_character_a_url
-          : existingChars.original_character_a_url ||
-            room.original_character_a_url ||
-            (!isFrameScreenshot(finalCharA) ? finalCharA : null);
+              room.original_character_a_url ||
+              (!isFrameScreenshot(room.character_a_url)
+                ? room.character_a_url
+                : null) ||
+              storeRoom?.character_a_url ||
+              null;
+      const effectiveCharB = isFriendScene ? null : isFriendsScene2PlusDirect
+        ? finalCharB || null
+        : finalCharB ||
+          room.character_b_url ||
+          storeRoom?.character_b_url ||
+          null;
+      const effectiveDescA = isFriendsScene2PlusDirect
+        ? descA || ""
+        : descA !== undefined
+          ? descA
+          : room.character_a_desc || storeRoom?.character_a_desc || "";
+      const effectiveDescB = isFriendsScene2PlusDirect
+        ? descB || ""
+        : descB !== undefined
+          ? descB
+          : room.character_b_desc || storeRoom?.character_b_desc || "";
+      const effectiveRefs = [effectiveCharA, effectiveCharB].filter(
+        Boolean,
+      ) as string[];
 
-      if (!isFriendsHighlights || currentTurnIndex === 1) {
+      // Save characters to persistent movie storage WITHOUT destroying original lead character photo
+      try {
+        const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+        const existingRaw = await AsyncStorage.getItem(movieCharKey);
+        const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
+        const originalA =
+          currentTurnIndex === 1
+            ? isFriendsHighlights
+              ? finalCharA
+              : finalCharA ||
+                existingChars.original_character_a_url ||
+                room.original_character_a_url
+            : existingChars.original_character_a_url ||
+              room.original_character_a_url ||
+              (!isFrameScreenshot(finalCharA) ? finalCharA : null);
+
+        if (!isFriendsHighlights || currentTurnIndex === 1) {
+          await AsyncStorage.setItem(
+            movieCharKey,
+            JSON.stringify({
+              ...existingChars,
+              original_character_a_url: originalA,
+              character_a_url:
+                currentTurnIndex === 1
+                  ? finalCharA
+                  : originalA || existingChars.character_a_url,
+              character_b_url: effectiveCharB,
+              character_a_desc: effectiveDescA,
+              character_b_desc: effectiveDescB,
+            }),
+          );
+        }
+      } catch (saveErr) {
+        console.warn("Failed to persist movie chars on submit:", saveErr);
+      }
+
+      // Save scene-specific character photo for retakes
+      try {
+        const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
         await AsyncStorage.setItem(
-          movieCharKey,
+          sceneCharKey,
           JSON.stringify({
-            ...existingChars,
-            original_character_a_url: originalA,
-            character_a_url:
-              currentTurnIndex === 1
-                ? finalCharA
-                : originalA || existingChars.character_a_url,
+            character_a_url: effectiveCharA,
             character_b_url: effectiveCharB,
             character_a_desc: effectiveDescA,
             character_b_desc: effectiveDescB,
+            reference_images: effectiveRefs,
+            reference_composition: shotData?.reference_composition,
           }),
         );
+      } catch (err) {
+        console.warn("Failed to persist scene char for retake:", err);
       }
-    } catch (saveErr) {
-      console.warn("Failed to persist movie chars on submit:", saveErr);
-    }
 
-    // Save scene-specific character photo for retakes
-    try {
-      const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
-      await AsyncStorage.setItem(
-        sceneCharKey,
-        JSON.stringify({
-          character_a_url: effectiveCharA,
-          character_b_url: effectiveCharB,
-          character_a_desc: effectiveDescA,
-          character_b_desc: effectiveDescB,
-          reference_images: effectiveRefs,
-        }),
-      );
-    } catch (err) {
-      console.warn("Failed to persist scene char for retake:", err);
-    }
-
-    const updatedRoom: StoryRoom = {
-      ...room,
-      story: loadedMovieStory,
-      movie_id: activeMovieId,
-      target_scene_index: currentTurnIndex,
-      original_character_a_url: isFriendsScene2PlusDirect
-        ? room.original_character_a_url
-        : currentTurnIndex === 1
-          ? finalCharA
-          : room.original_character_a_url ||
-            (!isFrameScreenshot(finalCharA) ? finalCharA : null),
-      character_a_url: effectiveCharA,
-      character_b_url: effectiveCharB,
-      character_a_desc: effectiveDescA,
-      character_b_desc: effectiveDescB,
-      reference_images: isFriendsScene2PlusDirect
-        ? effectiveRefs
-        : effectiveRefs.length > 0
+      const updatedRoom: StoryRoom = {
+        ...room,
+        story: loadedMovieStory,
+        movie_id: activeMovieId,
+        target_scene_index: currentTurnIndex,
+        original_character_a_url: isFriendsScene2PlusDirect
+          ? room.original_character_a_url
+          : currentTurnIndex === 1
+            ? finalCharA
+            : room.original_character_a_url ||
+              (!isFrameScreenshot(finalCharA) ? finalCharA : null),
+        character_a_url: effectiveCharA,
+        character_b_url: effectiveCharB,
+        character_a_desc: effectiveDescA,
+        character_b_desc: effectiveDescB,
+        reference_images: isFriendsScene2PlusDirect
           ? effectiveRefs
-          : room.reference_images || [],
-    };
+          : effectiveRefs.length > 0
+            ? effectiveRefs
+            : room.reference_images || [],
+      };
 
-    setIsSubmittingRender(true);
-    const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
-    if (ok) {
-      // Always return back to Film Crew screen after submitting video prompt
-      onBack();
-    } else {
-      setIsSubmittingRender(false);
-      Alert.alert("Scene Could Not Start", useRoomStore.getState().error || "Please try again.");
+      if (controller.signal.aborted || !mountedRef.current) return;
+      setReferenceStage(null);
+      const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
+      if (!mountedRef.current) return;
+      if (ok) {
+        // Always return back to Film Crew screen after submitting video prompt
+        onBack();
+      } else {
+        setIsSubmittingRender(false);
+        Alert.alert("Scene Could Not Start", useRoomStore.getState().error || "Please try again.");
+      }
+    } catch (error) {
+      if (!mountedRef.current || controller.signal.aborted ||
+          (error instanceof SceneReferenceError && error.code === "CANCELLED")) return;
+      setComposedReferencePreview(null);
+      if (error instanceof SceneReferenceError && error.code === "UNSUPPORTED") {
+        setReferenceUnavailableReason(error.message);
+      } else {
+        Alert.alert("Scene Could Not Start", error instanceof Error ? error.message : "Please try again.");
+      }
+    } finally {
+      if (preparationControllerRef.current === controller) preparationControllerRef.current = null;
+      renderSubmissionRef.current = false;
+      if (mountedRef.current) {
+        if (controller.signal.aborted) setComposedReferencePreview(null);
+        finishPersonSelection(null);
+        setReferenceStage(null);
+        setIsSubmittingRender(false);
+      }
     }
   };
 
@@ -1691,7 +1819,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   const handlePickCustomIntroImage = async (
     source: "camera" | "gallery",
   ) => {
-    if (!room.id || isSavingCustomIntroImage) return;
+    if (!room.id || isSavingCustomIntroImage || renderSubmissionRef.current) return;
     setIsSavingCustomIntroImage(true);
     try {
       const permission = source === "camera"
@@ -1741,7 +1869,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleAddCustomIntroImage = () => {
-    if (isSavingCustomIntroImage) return;
+    if (isSavingCustomIntroImage || renderSubmissionRef.current) return;
     Alert.alert("Add Your Picture", "Choose how to add your picture.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -1756,7 +1884,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const removeCustomIntroImage = async () => {
-    if (!customIntroImage || isSavingCustomIntroImage) return;
+    if (!customIntroImage || isSavingCustomIntroImage || renderSubmissionRef.current) return;
     setIsSavingCustomIntroImage(true);
     try {
       const { story } = await saveCustomIntroImage(
@@ -1778,7 +1906,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleRemoveCustomIntroImage = () => {
-    if (!customIntroImage || isSavingCustomIntroImage) return;
+    if (!customIntroImage || isSavingCustomIntroImage || renderSubmissionRef.current) return;
     if (!generatedIntroImage) {
       Alert.alert(
         "Intro Image Unavailable",
@@ -2153,7 +2281,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     </View>
                     <Text style={styles.modalSelectedSubText}>
                       {customIntroImage
-                        ? `Your picture is the visual reference for ${isFriendScene ? "every scene" : "Scene 1"}.`
+                        ? "Your person will be placed into this image when you render."
                         : `This image is the visual reference for ${isFriendScene ? "every scene" : "Scene 1"}.`}
                     </Text>
                   </View>
@@ -2191,12 +2319,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         Your Picture
                       </Text>
                       <Text style={styles.modalSelectedSubText}>
-                        Used as the scene visual reference.
+                        Your person will be extracted for the scene.
                       </Text>
                     </View>
                     <TouchableOpacity
                       onPress={handleRemoveCustomIntroImage}
-                      disabled={isSavingCustomIntroImage}
+                      disabled={isSavingCustomIntroImage || isSubmittingRender}
                       activeOpacity={0.8}
                       accessibilityRole="button"
                       accessibilityLabel="Remove your picture"
@@ -2249,7 +2377,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       opacity: isSavingCustomIntroImage ? 0.65 : 1,
                     }}
                     onPress={handleAddCustomIntroImage}
-                    disabled={isSavingCustomIntroImage}
+                    disabled={isSavingCustomIntroImage || isSubmittingRender}
                     activeOpacity={0.8}
                     accessibilityRole="button"
                     accessibilityLabel="Add your own picture using gallery or camera"
@@ -2277,6 +2405,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         : "Add Your Picture"}
                     </Text>
                   </TouchableOpacity>
+                )}
+                {composedReferencePreview && (
+                  <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
+                    <Text style={[styles.modalSelectedBadgeText, { marginBottom: 6 }]}>Combined Scene Reference</Text>
+                    <Image source={{ uri: composedReferencePreview }} resizeMode="contain"
+                      style={{ width: "100%", height: 180, borderRadius: THEME.radius.md, backgroundColor: THEME.colors.surfaceSubtle }}
+                      accessibilityLabel="Your extracted person in the generated intro image" />
+                  </View>
                 )}
               </View>
             ) : (
@@ -2605,14 +2741,17 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              (isLoading || isSubmittingRender || isSavingChar || !!movieStoryError) && styles.disabledSubmitBtn,
+              (isLoading || isSubmittingRender || isSavingChar || isSavingCustomIntroImage || !!movieStoryError) && styles.disabledSubmitBtn,
             ]}
-            onPress={handleSubmit}
-            disabled={isLoading || isSubmittingRender || isSavingChar || isLoadingMovieStory || !!movieStoryError}
+            onPress={() => void handleSubmit()}
+            disabled={isLoading || isSubmittingRender || isSavingChar || isSavingCustomIntroImage || isLoadingMovieStory || !!movieStoryError}
             activeOpacity={0.8}
           >
             {isLoading || isSubmittingRender ? (
-              <ActivityIndicator color="#FFF" />
+              <>
+                <ActivityIndicator color="#FFF" />
+                {referenceStage && <Text style={[styles.submitBtnText, { marginLeft: 8 }]}>{referenceStage}</Text>}
+              </>
             ) : (
               <>
                 <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
@@ -2622,8 +2761,37 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </>
             )}
           </TouchableOpacity>
+          {referenceStage && referenceStage !== "Choose a person" && (
+            <TouchableOpacity onPress={cancelReferencePreparation} accessibilityRole="button"
+              style={{ alignSelf: "center", padding: 12 }}>
+              <Text style={{ color: THEME.colors.textDim }}>Cancel preparation</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
+
+      <PersonSelectionModal people={personChoices} onSelect={finishPersonSelection}
+        onCancel={cancelReferencePreparation} />
+
+      <Modal visible={referenceUnavailableReason !== null} transparent animationType="none"
+        onRequestClose={() => setReferenceUnavailableReason(null)}>
+        <View style={styles.fullFrameBackdrop}>
+          <View style={[styles.fullFrameModalContainer, { padding: 20 }]}>
+            <Text style={styles.fullFrameModalTitle}>Picture Blending Unavailable</Text>
+            <Text style={{ color: THEME.colors.textDim, marginTop: 12, marginBottom: 20 }}>
+              {referenceUnavailableReason}{"\n\n"}You can render using the generated intro image without your picture.
+            </Text>
+            <TouchableOpacity style={styles.submitBtn} accessibilityRole="button"
+              onPress={() => { setReferenceUnavailableReason(null); void handleSubmit(true); }}>
+              <Text style={styles.submitBtnText}>Render with Intro Only (1 Credit)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={{ alignSelf: "center", padding: 14 }} accessibilityRole="button"
+              onPress={() => setReferenceUnavailableReason(null)}>
+              <Text style={{ color: THEME.colors.textDim }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* 5-Second Scene Video Preview Modal */}
       {previewVideoUrl && (

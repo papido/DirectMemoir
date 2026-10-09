@@ -1,0 +1,164 @@
+import { Platform } from "react-native";
+import * as FileSystem from "expo-file-system/legacy";
+import NativeComposer, {
+  type ExtractedPerson,
+} from "../../modules/scene-reference-composer";
+import { uploadReferenceImage } from "./supabase";
+import type { SceneReferenceComposition } from "../types";
+
+export type SceneReferenceStage = "Downloading pictures…" | "Extracting person…" |
+  "Choose a person" | "Combining pictures…" | "Uploading scene reference…";
+
+export class SceneReferenceError extends Error {
+  constructor(public readonly code: "UNSUPPORTED" | "CANCELLED" | "NO_PERSON", message: string) {
+    super(message);
+    this.name = "SceneReferenceError";
+  }
+}
+
+interface PreparedReference {
+  localUri: string;
+  imageUrl: string;
+  width: number;
+  height: number;
+  composition: SceneReferenceComposition;
+}
+
+// Exact source URLs, scope, and pipeline version form the key. Never overwrite
+// either source picture with a derivative, or reuse a derivative for new sources.
+const cache = new Map<string, { scope: string; reference: PreparedReference }>();
+const MAX_CACHED_REFERENCES = 8;
+
+const removeFile = async (uri: string) => {
+  try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch { /* Cache cleanup is best effort. */ }
+};
+
+export async function invalidateSceneReferenceCache(scope: string) {
+  const files: string[] = [];
+  for (const [key, entry] of cache) {
+    if (entry.scope === scope) {
+      cache.delete(key);
+      files.push(entry.reference.localUri);
+    }
+  }
+  await Promise.all(files.map(removeFile));
+}
+
+export async function sceneReferenceCapabilities() {
+  if (Platform.OS !== "ios") {
+    return { supported: false, reason: "Picture blending is available on supported iPhones and iPads." };
+  }
+  if (!NativeComposer) {
+    return { supported: false, reason: "Install the updated DirectMemoir app to blend your picture into a scene." };
+  }
+  return NativeComposer.getCapabilities();
+}
+
+export async function prepareSceneReference(options: {
+  roomId: string;
+  scope: string;
+  introImageUrl: string;
+  personImageUrl: string;
+  signal: AbortSignal;
+  selectPerson: (people: ExtractedPerson[]) => Promise<number | null>;
+  onStage: (stage: SceneReferenceStage) => void;
+  onPreview: (uri: string) => void;
+}): Promise<PreparedReference> {
+  const { roomId, scope, introImageUrl, personImageUrl, signal } = options;
+  const checkCancelled = () => {
+    if (signal.aborted) throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
+  };
+  checkCancelled();
+  const capabilities = await sceneReferenceCapabilities();
+  checkCancelled();
+  if (!capabilities.supported || !NativeComposer) {
+    throw new SceneReferenceError("UNSUPPORTED", capabilities.reason || "Picture blending is unavailable on this device.");
+  }
+  const key = JSON.stringify([scope, introImageUrl, personImageUrl, 1]);
+  const cached = cache.get(key);
+  if (cached && (await FileSystem.getInfoAsync(cached.reference.localUri)).exists) {
+    checkCancelled();
+    options.onPreview(cached.reference.localUri);
+    return cached.reference;
+  }
+  cache.delete(key);
+
+  const temporaryFiles: string[] = [];
+  let outputUri: string | null = null;
+  let retainOutput = false;
+  try {
+    if (!FileSystem.cacheDirectory) throw new Error("Picture preparation storage is unavailable.");
+    const directory = `${FileSystem.cacheDirectory}scene-reference-inputs/`;
+    await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const download = async (url: string, name: string) => {
+      if (!url.startsWith("https://")) throw new Error("A source picture is unavailable. Choose another picture.");
+      const uri = `${directory}${nonce}-${name}`;
+      temporaryFiles.push(uri);
+      const downloadTask = FileSystem.createDownloadResumable(url, uri);
+      const pauseDownload = () => { void downloadTask.pauseAsync().catch(() => {}); };
+      signal.addEventListener("abort", pauseDownload, { once: true });
+      let result: FileSystem.FileSystemDownloadResult | undefined;
+      try {
+        checkCancelled();
+        result = await downloadTask.downloadAsync();
+      } finally {
+        signal.removeEventListener("abort", pauseDownload);
+      }
+      checkCancelled();
+      if (!result || result.status !== 200) throw new Error("Could not download a picture. Check your connection and try again.");
+      return result.uri;
+    };
+    options.onStage("Downloading pictures…");
+    // Download sequentially so finally cannot clean up a still-running sibling.
+    const personUri = await download(personImageUrl, "person");
+    const backgroundUri = await download(introImageUrl, "background");
+    options.onStage("Extracting person…");
+    const people = await NativeComposer.extractPeople(personUri);
+    temporaryFiles.push(...people.map((person) => person.uri));
+    checkCancelled();
+    if (!people.length) {
+      throw new SceneReferenceError("NO_PERSON", "No person was found in Your Picture. Choose a clear picture of yourself and try again.");
+    }
+    let selectedId = people[0].id;
+    if (people.length > 1) {
+      options.onStage("Choose a person");
+      const selection = await options.selectPerson(people);
+      checkCancelled();
+      if (selection === null) throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
+      selectedId = selection;
+    }
+    const selected = people.find((person) => person.id === selectedId);
+    if (!selected) throw new Error("The selected person is unavailable. Try again.");
+    options.onStage("Combining pictures…");
+    const combined = await NativeComposer.compose(selected.uri, backgroundUri);
+    outputUri = combined.uri;
+    checkCancelled();
+    options.onPreview(combined.uri);
+    options.onStage("Uploading scene reference…");
+    const imageUrl = await uploadReferenceImage(roomId, combined.uri, 100);
+    checkCancelled();
+    const reference: PreparedReference = {
+      localUri: combined.uri,
+      imageUrl,
+      width: combined.width,
+      height: combined.height,
+      composition: {
+        kind: "person_composite", intro_image_url: introImageUrl,
+        person_image_url: personImageUrl, pipeline_version: 1, instance_id: selectedId,
+      },
+    };
+    cache.set(key, { scope, reference });
+    retainOutput = true;
+    while (cache.size > MAX_CACHED_REFERENCES) {
+      const oldestKey = cache.keys().next().value!;
+      const oldest = cache.get(oldestKey)!;
+      cache.delete(oldestKey);
+      await removeFile(oldest.reference.localUri);
+    }
+    return reference;
+  } finally {
+    await Promise.all(temporaryFiles.map(removeFile));
+    if (outputUri && !retainOutput) await removeFile(outputUri);
+  }
+}

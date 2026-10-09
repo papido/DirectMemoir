@@ -22,6 +22,40 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
+export interface ReferenceComposition {
+  kind: "person_composite";
+  intro_image_url: string;
+  person_image_url: string;
+  pipeline_version: 1;
+  instance_id: number;
+}
+
+/** A composition must explicitly belong to the current movie's source images.
+ * Older clients keep the generated-intro behavior; stale composites fail rather
+ * than silently rendering a different reference from the one the user prepared.
+ */
+export function resolveIntroSceneReference(options: {
+  enabled: boolean;
+  introImageUrl: string | null;
+  personImageUrl: string | null;
+  references?: string[];
+  composition?: ReferenceComposition;
+  isManagedReference: (url: string) => boolean;
+}): { imageUrl: string | null; isComposite: boolean } {
+  if (!options.enabled) return { imageUrl: null, isComposite: false };
+  const { composition, introImageUrl, personImageUrl } = options;
+  if (!composition) return { imageUrl: introImageUrl, isComposite: false };
+  const imageUrl = options.references?.[0];
+  if (composition.kind !== "person_composite" || composition.pipeline_version !== 1 ||
+      !Number.isInteger(composition.instance_id) || composition.instance_id < 1 ||
+      !introImageUrl || !personImageUrl || composition.intro_image_url !== introImageUrl ||
+      composition.person_image_url !== personImageUrl || typeof imageUrl !== "string" ||
+      imageUrl === introImageUrl || imageUrl === personImageUrl || !options.isManagedReference(imageUrl)) {
+    throw new Error("The combined reference is outdated or unavailable. Prepare your picture again before rendering.");
+  }
+  return { imageUrl, isComposite: true };
+}
+
 interface TurnData {
   id: string;
   turn_index: number;
@@ -44,6 +78,7 @@ interface TurnData {
   clip_video_url?: string;
   last_frame_url?: string;
   reference_image_urls?: string[];
+  reference_composition?: ReferenceComposition;
 }
 
 // -----------------------------------------------------------------------------
@@ -748,18 +783,26 @@ async function generateMedia(req: Request): Promise<Response> {
     }
     currentBlockTurns = [targetTurn];
     const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
-      .select("movie_analysis, blueprint, intro_image_url, scene_clips")
+      .select("movie_analysis, blueprint, intro_image_url, custom_intro_image_url, scene_clips")
       .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
     if (sceneStoryError) throw sceneStoryError;
     if (isFriendScene && !sceneStory?.intro_image_url) throw new Error("Friend-Scene needs its intro photo before rendering.");
     const movieAnalysis = sceneStory?.movie_analysis;
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
     const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
-    const introSceneReferenceUrl =
-      !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene) &&
-        typeof sceneStory?.intro_image_url === "string"
-        ? sceneStory.intro_image_url
-        : null;
+    const { imageUrl: introSceneReferenceUrl, isComposite: isComposedIntroReference } = resolveIntroSceneReference({
+      enabled: !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene),
+      introImageUrl: typeof sceneStory?.intro_image_url === "string" ? sceneStory.intro_image_url : null,
+      personImageUrl: typeof sceneStory?.custom_intro_image_url === "string" ? sceneStory.custom_intro_image_url : null,
+      references: targetTurn.reference_image_urls,
+      composition: targetTurn.reference_composition,
+      isManagedReference: (url) => {
+        if (!url.startsWith("https://") || !isR2PublicUrl(url)) return false;
+        try { return new URL(url).pathname.includes(`/reference-images/${roomId}/`); }
+        catch { return false; }
+      },
+    });
+    const compositeCharacterAnchor = "Use the combined reference as the exact starting frame. Preserve the person's facial features, hairstyle, skin tone, clothing, and identity, and preserve the generated background's setting, lighting, colors, and composition. Animate the person already present; do not add a duplicate person.";
     const storyContext = movieAnalysis ? [
       `Movie: ${movieAnalysis.movie_title}`,
       `Intro hook: ${movieAnalysis.intro_hook}`,
@@ -1064,7 +1107,9 @@ async function generateMedia(req: Request): Promise<Response> {
       const expanded = expandShorthand(t.scene_text);
       if (hasCharacters) {
         const char1Anchor = characterA
-          ? isIntroSceneReference
+          ? isComposedIntroReference
+            ? compositeCharacterAnchor
+            : isIntroSceneReference
             ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
             : "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
           : "";
@@ -1288,7 +1333,9 @@ async function generateMedia(req: Request): Promise<Response> {
         // - For Micro-Scene: Chains from previousLastFrameUrl if scene > 1, or uses characterA.
         if (isFriendScene) {
           sceneStartingImage = introSceneReferenceUrl;
-          charAnchor = "Use the intro photo as the exact starting frame and preserve its same indoor location throughout the shot. Place exactly one person in that room, facing the camera; keep all other people offscreen.";
+          charAnchor = isComposedIntroReference
+            ? compositeCharacterAnchor
+            : "Use the intro photo as the exact starting frame and preserve its same indoor location throughout the shot. Place exactly one person in that room, facing the camera; keep all other people offscreen.";
         } else if (isFriendsHighlights) {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
@@ -1304,7 +1351,9 @@ async function generateMedia(req: Request): Promise<Response> {
             charAnchor = "Use the reference frame for consistent character appearance where present and cinematic style. Transition to the distinct setting, camera framing, and action described in this movie act.";
           } else if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;
-            charAnchor = isIntroSceneReference
+            charAnchor = isComposedIntroReference
+              ? compositeCharacterAnchor
+              : isIntroSceneReference
               ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
               : "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity throughout the 5-second scene.";
             console.log(
@@ -1338,7 +1387,10 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
         const basePrompt = isFriendScene
-          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", introSceneReferenceUrl!)
+          ? [
+              isComposedIntroReference ? compositeCharacterAnchor : "",
+              await expandFriendScenePrompt(openAiKey, t.scene_text || "", introSceneReferenceUrl!),
+            ].filter(Boolean).join("\n\n")
           : movieAnalysis
           ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Dialogue must be spoken in natural English, translating any source line as needed. That person speaks one short sentence; no other speaker, narration, or extra dialogue. Avoid multi-step action.`.trim()
           : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` One speaker only; say this line in natural English, translating if needed: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat. Any dialogue must be in English; only the visible person speaks and all others stay silent.`.trim();
@@ -1458,7 +1510,7 @@ async function generateMedia(req: Request): Promise<Response> {
       turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
       shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
       last_frame_url: null, generated_at: generatedAt,
-      reference_image_urls: isFriendScene ? [introSceneReferenceUrl] : undefined,
+      reference_image_urls: introSceneReferenceUrl ? [introSceneReferenceUrl] : targetTurn.reference_image_urls,
     };
     const { error: saveSceneError } = await supabase.from("micro_scene_stories").update({
       scene_clips: { ...(sceneStory?.scene_clips || {}), [String(targetTurnNumber)]: savedScene },

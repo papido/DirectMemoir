@@ -2,7 +2,7 @@
   "expo": {
     "name": "DirectMemoir",
     "slug": "directmemoir",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -53,6 +53,8 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withRevenueCatSwiftFix",
+      "./plugins/withExpoSceneLifecycle",
       [
         "expo-audio",
         {

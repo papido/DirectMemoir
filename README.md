@@ -20,6 +20,9 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
      generated. Each scene starts with one empty prompt field and optional **Fill Hints**. AI
      adds filming direction while retaining the submitted prompt and dialogue
      verbatim, with every character anchored to the same generated intro photo.
+   - **Your Picture on iOS:** Render Scene extracts the selected person on the
+     device and places them over the generated intro before uploading the combined
+     reference. Photos containing several people open a person selector.
    - **Crew capacity:** Up to four members, including the host. Every scene card
      shows its reserved director; reservations rotate through the crew.
    - Real-time turn notifications & lock: Live updates on who is writing, scene
@@ -70,6 +73,54 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
      Access (4 free credits upon signup).
 
 ---
+
+## On-device scene reference composition
+
+The local Expo module in `modules/scene-reference-composer` uses Apple Vision
+(`VNGeneratePersonInstanceMaskRequest`, iOS 17+) for person extraction and Core
+Image for compositing. It selects the Neural Engine for Vision stages that report
+support for it; other stages use Apple's default device selection. Processing
+runs off the UI thread. The visible cutout is centered near the bottom of the
+intro background, with its original pose and proportions preserved.
+
+Both source images remain unchanged. The resulting JPEG goes through the existing
+R2 reference uploader and is saved with the scene's source metadata for rendering
+and retakes. Removing a picture or changing the intro invalidates the local
+composition cache. Preparation errors and cancellation stop before the metered
+render request is submitted. Source pictures already use the existing cloud
+upload flow; extraction and compositing themselves run locally.
+
+This feature requires a **new native app build**. Expo Go and older installed
+builds do not contain the module. Unsupported platforms, older iOS versions, and
+the simulator offer an explicit option to render with the generated intro only.
+Use a physical supported iPhone/iPad to check extraction quality and acceleration.
+
+For local iOS development:
+
+```sh
+npx expo prebuild --platform ios
+npx expo run:ios --device
+```
+
+For an EAS development build:
+
+```sh
+eas build --platform ios --profile development
+```
+
+App version `1.1.0` creates a separate runtime from the previous `1.0.0` binaries
+under the existing `appVersion` runtime policy. Deploy `orchestrate-media` together
+with the new client; its reference selection must support composite metadata.
+No database migration is needed for this feature.
+
+The iOS build includes a version-specific compatibility patch for RevenueCat
+5.32.0 under newer Swift compilers. The Expo plugin applies RevenueCat's upstream
+initializer relocation after Pod installation; newer SDK versions are untouched.
+See the [upstream Swift compatibility fix](https://github.com/RevenueCat/purchases-ios/commit/870899891ac9a05118ae6ee16d4ae189b2c1eac2).
+
+The iOS scene lifecycle plugin configures Expo's scene delegate to create the
+window, start React Native, and forward lifecycle events and deep links. This
+keeps generated native projects compatible with iOS 27's startup requirements.
 
 ## 🛠️ Architecture & Tech Stack
 
