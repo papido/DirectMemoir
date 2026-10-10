@@ -1517,10 +1517,10 @@ async function generateMedia(req: Request): Promise<Response> {
       last_frame_url: null, generated_at: generatedAt,
       reference_image_urls: introSceneReferenceUrl ? [introSceneReferenceUrl] : targetTurn.reference_image_urls,
     };
-    const { error: saveSceneError } = await supabase.from("micro_scene_stories").update({
-      scene_clips: { ...(sceneStory?.scene_clips || {}), [String(targetTurnNumber)]: savedScene },
-      updated_at: generatedAt,
-    }).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId);
+    const { error: saveSceneError } = await supabase.rpc("save_generated_movie_scene", {
+      p_room_id: roomId, p_movie_id: targetMovieId || roomId,
+      p_scene_index: targetTurnNumber, p_scene: savedScene,
+    });
     if (saveSceneError) throw saveSceneError;
     const { error: reservationReleaseError } = await supabase.rpc(
       "release_scene_reservation_after_generation",
@@ -1777,7 +1777,6 @@ async function generateMedia(req: Request): Promise<Response> {
               status: "in_progress",
               ...(isPrimaryMovie
                 ? {
-                    block_video_urls: updatedBlockUrls,
                     last_frame_url: finalLastFrameUrl,
                     final_video_url: storedVideoUrl,
                   }
@@ -1785,10 +1784,6 @@ async function generateMedia(req: Request): Promise<Response> {
               last_scene_rendered_at: generatedAt,
               video_expires_at: videoExpiresAt,
               video_expired: false,
-              active_claim_scene_index: null,
-              active_claim_user_id: null,
-              active_claim_username: null,
-              active_claim_expires_at: null,
             })
             .eq("id", roomId);
           if (inProgressRoomUpdateError) {

@@ -27,6 +27,7 @@ export interface MovieAnalysis {
 }
 
 export interface MicroSceneStory {
+  created_by?: string;
   project_type?: 'micro_scene' | 'friend_scene';
   scene_clips?: Record<string, StoryTurn>;
   room_id: string;

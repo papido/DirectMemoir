@@ -1513,7 +1513,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
               await supabase
                 .from("story_rooms")
                 .update({
-                  block_video_urls: updatedBlocks,
                   final_video_url: isFinal
                     ? edgeData?.masterVideoUrl || currentClipVideo
                     : targetRoom?.final_video_url || null,

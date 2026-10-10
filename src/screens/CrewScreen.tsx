@@ -44,6 +44,7 @@ import {
   ChevronDown,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
+import { usePersonalBlockStore } from "../stores/personalBlockStore";
 import { useRoomStore } from "../stores/roomStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -304,6 +305,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const { height: windowHeight } = useWindowDimensions();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const currentUser = useAuthStore((s) => s.user);
+  const personalBlocks = usePersonalBlockStore();
+  const blockedMemberIds = personalBlocks.ownerId === currentUser?.id ? personalBlocks.blockedIds : [];
+  useFocusEffect(useCallback(() => {
+    void usePersonalBlockStore.getState().refresh();
+  }, [currentUser?.id]));
   const {
     userRooms,
     activeRoom,
@@ -3334,6 +3340,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     snapToAlignment="start"
                   >
                     {!isFriendsHighlights &&
+                      !blockedMemberIds.includes(currentMovie.story?.created_by || "") &&
                       currentMovie.story?.intro_image_url && (
                         <View
                           style={[
@@ -3521,31 +3528,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         hasClipVideo || isThisSceneGenerating,
                       );
 
-                      // Every scene can be reserved early, but directing stays
-                      // locked until the prior scene has a generated clip.
-                      const prevTurnIndex = sceneNum - 1;
-                      const prevTurn = activeTurns.find(
-                        (t) => t.turn_index === prevTurnIndex,
-                      );
-                      const rawPrevBlockFallback =
-                        (isSelectedMovieActiveRoom
-                          ? selectedRoom?.block_video_urls?.[prevTurnIndex - 1]
-                          : null) ||
-                        currentMovie?.block_video_urls?.[prevTurnIndex - 1] ||
-                        null;
-                      const prevBlockFallback =
-                        prevTurnIndex > 1 &&
-                        rawPrevBlockFallback &&
-                        rawPrevBlockFallback === block0
-                          ? null
-                          : rawPrevBlockFallback;
-                      const prevTurnClip =
-                        prevTurn?.clip_video_url || prevBlockFallback || null;
-                      const isPrevSceneGenerated =
-                        sceneNum === 1 || Boolean(prevTurnClip);
-                      const isCurrentActiveTurn =
-                        !isCompleted && isPrevSceneGenerated;
-
+                      // Different assigned directors may work on different scenes concurrently.
+                      const isCurrentActiveTurn = !isCompleted;
                       const moviePrefix =
                         shortMovies.length > 0 && currentMovie.title
                           ? `${currentMovie.title.trim()} `
@@ -3653,9 +3637,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           return;
                         }
 
-                        if (
-                          !isPrevSceneGenerated && !isRetake
-                        ) return;
                         const claimResult = await useRoomStore
                           .getState()
                           .claimScene(
@@ -3901,6 +3882,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         reservedUserId && reservedUserId !== currentUser?.id,
                       );
                       const isThisSceneReserved = Boolean(reservedUserId);
+                      const sceneOwnerId = turn?.user_id || reservedUserId;
+                      if (sceneOwnerId && blockedMemberIds.includes(sceneOwnerId)) {
+                        return (
+                          <View key={sceneNum} style={styles.carouselSceneCard}>
+                            <Text style={styles.sceneNumberText}>SCENE {sceneNum}</Text>
+                            <Text style={styles.carouselSceneTitle}>Content hidden</Text>
+                            <Text style={{ color: THEME.colors.textMuted }}>
+                              You blocked this scene's director. Crew membership and completed group films are unchanged. Manage blocks in Profile.
+                            </Text>
+                          </View>
+                        );
+                      }
                       return (
                         <View key={sceneNum} style={styles.carouselSceneCard}>
                           {/* Top Header */}
@@ -3946,7 +3939,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   </Text>
                                 </View>
                               )
-                            ) : isCurrentActiveTurn || (isThisSceneReserved && isPrevSceneGenerated) ? (
+                            ) : isCurrentActiveTurn ? (
                               isClaimedByOther ? (
                                 <View
                                   style={[
@@ -4188,7 +4181,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     🎯 Director's Chair Reserved!
                                   </Text>
                                   <Text style={styles.carouselDirectPromptSub}>
-                                    You hold the lock. Tap to write script &
+                                    This scene is assigned to you. Tap to write script &
                                     render {sceneSeconds}s video.
                                   </Text>
                                 </TouchableOpacity>
@@ -4239,21 +4232,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </TouchableOpacity>
                               </>
                             )
-                          ) : (
-                            <>
-                              <View style={styles.carouselLockedBox}>
-                                <View style={styles.carouselLockedIconWrap}>
-                                  <Lock
-                                    size={16}
-                                    color={THEME.colors.textDim}
-                                  />
-                                </View>
-                                <Text style={styles.carouselLockedText}>
-                                  {`Scene ${sceneNum} Unlocks After Scene ${sceneNum - 1}`}
-                                </Text>
-                              </View>
-                            </>
-                          )}
+                          ) : null}
 
                           {/* Show storage duration only after this scene has a generated clip. */}
                           {hasClipVideo ? (
@@ -4291,7 +4270,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       );
                     })}
 
-                    {!isFriendsHighlights && (
+                    {!isFriendsHighlights && !blockedMemberIds.includes(currentMovie.story?.created_by || "") && (
                       <View
                         style={[
                           styles.carouselSceneCard,
@@ -5177,7 +5156,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           visible={creditRecipient !== null}
           recipient={creditRecipient}
           roomId={selectedRoom.id}
-          onClose={() => setCreditRecipient(null)}
+          onClose={() => {
+            setCreditRecipient(null);
+            void usePersonalBlockStore.getState().refresh();
+          }}
         />
       )}
 
@@ -5412,7 +5394,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderRadius: THEME.radius.lg,
     paddingHorizontal: 8,
-    paddingTop: 8,
+    paddingTop: 0,
     paddingBottom: 4,
     borderWidth: 1,
     borderColor: THEME.colors.border,

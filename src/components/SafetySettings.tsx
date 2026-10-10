@@ -3,6 +3,7 @@ import { Alert, Linking, Modal, ScrollView, Text, TouchableOpacity, View, StyleS
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../services/supabase";
 import { useRoomStore } from "../stores/roomStore";
+import { usePersonalBlockStore } from "../stores/personalBlockStore";
 import { reportErrorMessage } from "../services/reporting";
 import { THEME } from "../constants/theme";
 
@@ -22,13 +23,14 @@ export function SafetySettings() {
     } catch (error) { Alert.alert("Could not load blocked users", reportErrorMessage(error)); }
     finally { setBusy(false); }
   };
-  const unblock = (block: Block) => Alert.alert(`Unblock ${block.username}?`, "Shared crews will be visible again unless this person has also blocked you.", [
+  const unblock = (block: Block) => Alert.alert(`Unblock ${block.username}?`, "Their individual content will be visible again. Credit sharing remains disabled if they have also blocked you.", [
     { text: "Cancel", style: "cancel" }, { text: "Unblock", onPress: async () => {
       setBusy(true);
       try {
         const result = await supabase.rpc("unblock_crew_member", { p_blocked_user_id: block.user_id });
         if (result.error || result.data?.success !== true) throw result.error ?? new Error("Unblocking was not confirmed.");
         setBlocks((current) => current.filter((item) => item.user_id !== block.user_id));
+        await usePersonalBlockStore.getState().refresh();
         await useRoomStore.getState().fetchUserRooms();
       } catch (error) { Alert.alert("Could not unblock", reportErrorMessage(error)); }
       finally { setBusy(false); }
@@ -43,7 +45,7 @@ export function SafetySettings() {
       <Text style={styles.title}>Contact support</Text><Text selectable style={styles.sub}>{SUPPORT_EMAIL}</Text>
     </TouchableOpacity>
     <TouchableOpacity style={styles.row} onPress={() => setPage("rules")}><Text style={styles.title}>Community rules & safety</Text><Text style={styles.sub}>Content rules and how to report concerns</Text></TouchableOpacity>
-    <TouchableOpacity style={styles.row} onPress={() => void openBlocks()}><Text style={styles.title}>Blocked users</Text><Text style={styles.sub}>Manage blocks and restore shared crew access</Text></TouchableOpacity>
+    <TouchableOpacity style={styles.row} onPress={() => void openBlocks()}><Text style={styles.title}>Blocked users</Text><Text style={styles.sub}>Manage hidden content and credit-sharing restrictions</Text></TouchableOpacity>
     <Modal visible={page !== null} animationType="slide" onRequestClose={() => !busy && setPage(null)}>
       <View style={[styles.page, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
         <TouchableOpacity disabled={busy} style={styles.row} onPress={() => setPage(null)}><Text style={styles.title}>Close</Text></TouchableOpacity>
@@ -51,7 +53,7 @@ export function SafetySettings() {
           <Text style={styles.heading}>{page === "blocks" ? "Blocked users" : "Community rules & safety"}</Text>
           {busy && <ActivityIndicator color={THEME.colors.primaryLight} />}
           {page === "blocks" ? <>
-            <Text style={styles.copy}>Blocking hides shared crews for both people and prevents future joins and credit sharing. Other crew members keep access. Downloads already saved outside the app cannot be removed.</Text>
+            <Text style={styles.copy}>Blocking hides the member's individual scenes and movie intro/outro pictures from your crew carousel and prevents credit sharing between you. Everyone keeps crew access and membership. Completed group films remain visible and may include blocked members. Downloads already saved outside the app cannot be removed.</Text>
             {!busy && blocks.length === 0 && <Text style={styles.copy}>No blocked users.</Text>}
             {blocks.map((block) => <TouchableOpacity key={block.user_id} disabled={busy} style={styles.row} onPress={() => unblock(block)}><Text style={styles.title}>{block.username}</Text><Text style={styles.sub}>Tap to unblock</Text></TouchableOpacity>)}
           </> : <>

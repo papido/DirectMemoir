@@ -105,8 +105,8 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
       Alert.alert(
         isUnblocking ? "Member unblocked" : "Member blocked",
         isUnblocking
-          ? `${recipientName} can join rooms with you again.`
-          : `Shared crews containing ${recipientName} are now hidden for both of you. Neither of you can join each other's crews or share credits. Manage blocks in Profile.`,
+          ? `${recipientName}'s individual content is visible again. Credit sharing is available unless they have also blocked you.`
+          : `Their individual scenes are hidden from you and credit sharing is disabled between you. Shared crews and completed group films remain accessible. Manage blocks in Profile.`,
       );
       onClose();
       await useRoomStore.getState().fetchUserRooms();
@@ -126,8 +126,8 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
     Alert.alert(
       `${isUnblocking ? "Unblock" : "Block"} ${recipientName}?`,
       isUnblocking
-        ? `Allow ${recipientName} to join rooms with you again?`
-        : `All shared crews containing this person will be hidden for both of you, including crews you created. Other members keep access. This also prevents joining each other's crews and sharing credits. You can undo this in Profile → Blocked users.`,
+        ? `Show ${recipientName}'s individual content again?`
+        : `Hide this member's individual scenes from you and stop credit sharing between you. No one is removed from the crew. Completed group films remain visible and may include this member. You can undo this in Profile → Blocked users.`,
       [
         { text: "Cancel", style: "cancel" },
         {

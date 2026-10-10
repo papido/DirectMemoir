@@ -6,6 +6,7 @@ export const REPORT_REASONS = [
   { value: "harassment", label: "Bullying or harassment" },
   { value: "hate", label: "Hate or discrimination" },
   { value: "privacy", label: "Privacy or consent concern" },
+  { value: "copyright", label: "Copyright or intellectual property" },
   { value: "spam", label: "Spam or scam" },
   { value: "other", label: "Something else" },
 ] as const;
