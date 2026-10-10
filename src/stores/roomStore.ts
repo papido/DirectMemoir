@@ -211,6 +211,10 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         if (remoteLoadSucceeded) {
           const remoteIds = new Set(remoteRooms.map((room) => room.id));
+          const active = get().activeRoom;
+          if (active && !active.id.startsWith("room_") && !remoteIds.has(active.id)) {
+            set({ activeRoom: null, turns: [], members: [], extractedFrames: [] });
+          }
           await Promise.all(cachedRooms
             .filter((room) => !room.id.startsWith("room_") && !remoteIds.has(room.id))
             .map(async (room) => {
@@ -327,6 +331,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
           if (!rpcError && rpcData?.success && rpcData?.room) {
             createdRoom = rpcData.room as StoryRoom;
           } else if (rpcError) {
+            if (/restricted by moderation|suspended by moderation/i.test(rpcError.message)) {
+              set({ error: rpcError.message });
+              Alert.alert("Crew unavailable", rpcError.message);
+              return null;
+            }
             console.warn("create_room_v2 RPC notice:", rpcError);
           }
         } catch (rpcEx) {
@@ -368,6 +377,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
               user_id: user.id,
             });
           } else {
+            if (directErr && /restricted by moderation|suspended by moderation|row-level security|permission denied/i.test(directErr.message)) {
+              set({ error: "Your account cannot create a crew right now." });
+              Alert.alert("Crew unavailable", "Your account cannot create a crew right now.");
+              return null;
+            }
             console.warn(
               "Direct room insert notice (using local offline room):",
               directErr,
@@ -450,7 +464,20 @@ export const useRoomStore = create<RoomState>((set, get) => {
             p_avatar_url: user.avatar_url,
           });
 
-          if (data?.error === "crew_limit_reached" || data?.success === false || /crew_limit_reached|maximum limit of \d+/i.test(error?.message || "")) {
+          if (/restricted by moderation|suspended by moderation/i.test(error?.message || "")) {
+            set({ error: error!.message });
+            Alert.alert("Crew unavailable", error!.message);
+            return false;
+          }
+
+          if (data?.error === "user_blocked" || /user_blocked|blocked relationship/i.test(error?.message || "")) {
+            const message = "You can't join this room because of a block between members.";
+            set({ isLoading: false, error: message });
+            Alert.alert("Unable to Join Room", message);
+            return false;
+          }
+
+          if (data?.error === "crew_limit_reached" || /crew_limit_reached|maximum limit of \d+/i.test(error?.message || "")) {
             set({
               isLoading: false,
               error: data?.message || `Room is full (Max ${MAX_CREW_MEMBERS} members)`,
@@ -559,10 +586,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
             }
           }
 
-          await supabase.from("room_members").upsert({
+          const { error: membershipError } = await supabase.from("room_members").upsert({
             room_id: targetRoom.id,
             user_id: user.id,
           });
+          if (membershipError) throw membershipError;
 
           if (
             targetRoom.status === "lobby" &&
@@ -576,7 +604,19 @@ export const useRoomStore = create<RoomState>((set, get) => {
             targetRoom.turn_order = nextTurnOrder;
           }
         } catch (dbErr) {
-          const dbMessage = dbErr instanceof Error ? dbErr.message : String(dbErr);
+          const dbMessage = dbErr && typeof dbErr === "object" && "message" in dbErr
+            ? String(dbErr.message) : String(dbErr);
+          if (/restricted by moderation|suspended by moderation|row-level security|permission denied/i.test(dbMessage)) {
+            set({ error: "This crew is unavailable to your account." });
+            Alert.alert("Crew unavailable", "This crew is unavailable to your account.");
+            return false;
+          }
+          if (/user_blocked|blocked relationship/i.test(dbMessage)) {
+            const message = "You can't join this room because of a block between members.";
+            set({ isLoading: false, error: message });
+            Alert.alert("Unable to Join Room", message);
+            return false;
+          }
           if (/crew_limit_reached|maximum limit of \d+/i.test(dbMessage)) {
             const message = `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`;
             set({ isLoading: false, error: message });
@@ -664,11 +704,23 @@ export const useRoomStore = create<RoomState>((set, get) => {
           set({ isLoading: true });
         }
 
-        const { data: room } = await supabase
+        const { data: room, error: roomError } = await supabase
           .from("story_rooms")
           .select("*")
           .eq("id", roomId)
-          .single();
+          .maybeSingle();
+
+        // A successful empty response is authoritative: deleted, restricted,
+        // or no longer a member. Do not revive the room from local cache.
+        if (!room && !roomError) {
+          set((state) => ({
+            userRooms: state.userRooms.filter((item) => item.id !== roomId),
+            ...(state.activeRoom?.id === roomId ? { activeRoom: null, turns: [], members: [], extractedFrames: [] } : {}),
+          }));
+          await AsyncStorage.removeItem(`@cinerelay_short_movies_${roomId}`);
+          if (currentUser) await AsyncStorage.setItem(getUserRoomsStorageKey(currentUser.id), JSON.stringify(get().userRooms));
+          return;
+        }
 
         const { data: turns } = await supabase
           .from("story_turns")

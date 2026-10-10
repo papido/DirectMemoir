@@ -1,11 +1,14 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Home, Users, User } from 'lucide-react-native';
+import { Home, Users, User, Flag } from 'lucide-react-native';
 import { HomeScreen } from '../screens/HomeScreen';
 import { CrewScreen } from '../screens/CrewScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { ReportsScreen } from '../screens/ReportsScreen';
+import { useAuthStore } from '../stores/authStore';
+import { useReportAdminStore } from '../stores/reportAdminStore';
 import { StoryRoom } from '../types';
 import { THEME } from '../constants/theme';
 
@@ -13,6 +16,7 @@ export type MainTabParamList = {
   HomeTab: undefined;
   CrewTab: { openCreate?: boolean; createRequestId?: number; selectedRoomId?: string } | undefined;
   ProfileTab: undefined;
+  ReportsTab: undefined;
 };
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -31,6 +35,9 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
   onOpenProfileModal,
 }) => {
   const insets = useSafeAreaInsets();
+  const userId = useAuthStore((state) => state.session?.user?.id ?? null);
+  const { isAdmin, userId: checkedUserId, checkAccess } = useReportAdminStore();
+  useEffect(() => { void checkAccess(userId); }, [userId, checkAccess]);
   // Apple HIG safe area: on devices with Home Indicator, insets.bottom is typically 34pt.
   // On devices without Home Indicator (iPhone SE / iPad), insets.bottom is 0pt.
   const bottomInset = insets.bottom > 0 ? insets.bottom : (Platform.OS === 'ios' ? 12 : 6);
@@ -102,6 +109,17 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
           />
         )}
       </Tab.Screen>
+
+      {isAdmin && checkedUserId === userId && userId && (
+        <Tab.Screen name="ReportsTab" component={ReportsScreen} options={{
+          tabBarLabel: 'Reports',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Flag size={22} color={color} strokeWidth={focused ? 2.5 : 2} />
+            </View>
+          ),
+        }} />
+      )}
 
       <Tab.Screen
         name="ProfileTab"

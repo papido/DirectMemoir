@@ -39,6 +39,11 @@ export async function handleMeteredGeneration(req: Request, db: any,
       if (error) throw error;
       if (!member) return reply(403, { error: "You are not a member of this project" });
     }
+    const { data: moderationAllowed, error: moderationError } = await db.rpc("get_moderation_access_for_user", {
+      p_user_id: auth.user.id, p_room_id: body.roomId,
+    });
+    if (moderationError) throw moderationError;
+    if (moderationAllowed !== true) return reply(403, { error: "This account or crew has been restricted by moderation." });
     // Normalize flags once; charging and rendering use exactly the same values.
     body.isFinal = body.isFinal === true;
     body.exportClean = body.exportClean === true;

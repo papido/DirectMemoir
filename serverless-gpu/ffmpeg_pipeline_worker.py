@@ -56,7 +56,7 @@ def probe_audio_metadata(audio_file_path: str) -> dict:
     }
 
 
-def upload_file_to_r2(local_file_path: str, storage_key: str, content_type: str = "video/mp4") -> str:
+def upload_file_to_r2(local_file_path: str, storage_key: str, content_type: str = "video/mp4", supabase_url: str = None, service_role_key: str = None) -> str:
     """Upload new media to R2. Missing credentials or upload failures are fatal."""
     r2_account_id = os.environ.get("R2_ACCOUNT_ID")
     r2_access_key = os.environ.get("R2_ACCESS_KEY_ID")
@@ -65,6 +65,19 @@ def upload_file_to_r2(local_file_path: str, storage_key: str, content_type: str 
     r2_public_url = os.environ.get("R2_PUBLIC_URL")
 
     clean_key = storage_key.lstrip("/")
+    room_match = re.match(r"^rooms/([0-9a-f-]{36})/", clean_key, re.IGNORECASE)
+    moderation_client = None
+    def check_publication():
+        if moderation_client is not None:
+            allowed = moderation_client.rpc("get_room_storage_write_access", {"p_room_id": room_match.group(1)}).execute().data
+            if allowed is not True:
+                raise RuntimeError("This crew is restricted; media cannot be published")
+    if room_match:
+        from supabase import create_client
+        if not supabase_url or not service_role_key:
+            raise RuntimeError("Supabase moderation configuration is required for crew media")
+        moderation_client = create_client(supabase_url, service_role_key)
+        check_publication()
     if not all((r2_account_id, r2_access_key, r2_secret_key, r2_bucket, r2_public_url)):
         raise RuntimeError("R2 credentials, bucket, and public URL are required for media uploads")
     from urllib.parse import urlparse
@@ -86,8 +99,13 @@ def upload_file_to_r2(local_file_path: str, storage_key: str, content_type: str 
         local_file_path,
         r2_bucket,
         clean_key,
-        ExtraArgs={"ContentType": content_type}
+        ExtraArgs={"ContentType": content_type, "CacheControl": "no-store"}
     )
+    try:
+        check_publication()
+    except Exception:
+        s3.delete_object(Bucket=r2_bucket, Key=clean_key)
+        raise
     public_url = f"{r2_public_url.rstrip('/')}/{clean_key}"
     print(f"☁️ [R2] Uploaded {clean_key}: {public_url}")
     return public_url
@@ -406,7 +424,7 @@ def stitch_master_film(
         timestamp = int(time.time())
         suffix = "_watermarked" if is_watermarked else ""
         master_storage_path = f"rooms/{room_id}/movies/{actual_movie_id}/master_film_{timestamp}{suffix}.mp4"
-        master_url = upload_file_to_r2(final_mp4_path, master_storage_path)
+        master_url = upload_file_to_r2(final_mp4_path, master_storage_path, "video/mp4", supabase_url, service_role_key)
 
         # Update room with master_video_url ONLY if this movie is the primary room movie (movie_id == room_id)
         import uuid
@@ -482,7 +500,7 @@ def watermark_standalone_video(
         actual_movie_id = movie_id or room_id
         timestamp = int(time.time())
         storage_key = f"rooms/{room_id}/movies/{actual_movie_id}/watermarked_{timestamp}.mp4"
-        watermarked_url = upload_file_to_r2(output_path, storage_key)
+        watermarked_url = upload_file_to_r2(output_path, storage_key, "video/mp4", supabase_url, service_role_key)
         print(f"🎬 [FFmpeg Watermarker] Video watermarked & uploaded: {watermarked_url}")
         return watermarked_url
 

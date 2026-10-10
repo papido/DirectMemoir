@@ -39,6 +39,7 @@ import { THEME } from "../constants/theme";
 import { defaultDirectorAvatarUrl } from "../constants/avatar";
 import { DirectorAvatarPhotoActions } from "../components/DirectorAvatarPhotoActions";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
+import { SafetySettings } from "../components/SafetySettings";
 
 interface ProfileScreenProps {
   onSwitchAccount?: () => void;
@@ -474,6 +475,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <View style={styles.settingsDivider} />
 
           {/* Privacy Policy Button */}
+          <SafetySettings />
           <TouchableOpacity
             style={styles.settingsItem}
             onPress={handleOpenPrivacyPolicy}

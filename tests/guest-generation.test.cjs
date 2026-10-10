@@ -149,7 +149,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_share
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
 }).outputText,{exports:exportsObject,Request,Response,console:{error(){}}});
 const guard=exportsObject.handleMeteredGeneration;
-function fixture({valid=true,owner=user,member=false,reservation={accepted:true},existingJob=null,success=true,claimUser=user,legacyClaimUser=claimUser,claimScene=1,assignedUser=user,previousClip=true,legacyPreviousClip=false,storyExists=true}={}) {
+function fixture({valid=true,owner=user,member=false,moderationAllowed=true,reservation={accepted:true},existingJob=null,success=true,claimUser=user,legacyClaimUser=claimUser,claimScene=1,assignedUser=user,previousClip=true,legacyPreviousClip=false,storyExists=true}={}) {
  const calls=[]; let generated=0; let seenBody;
  const db={auth:{getUser:async()=>({data:{user:valid?{id:user}:null}})},
   from:table=>{
@@ -163,7 +163,7 @@ function fixture({valid=true,owner=user,member=false,reservation={accepted:true}
    }};
    return chain;
   },
-  rpc:async(name,args)=>{calls.push([name,args]);return{data:name==='reserve_generation'?reservation:null};}};
+  rpc:async(name,args)=>{if(name==='get_moderation_access_for_user') return {data:moderationAllowed}; calls.push([name,args]);return{data:name==='reserve_generation'?reservation:null};}};
  const generate=async req=>{generated++; const body=await req.json(); seenBody=body; assert.equal(body.room.created_by,owner);
   return new Response(JSON.stringify({success}),{status:success?200:500});};
  return {calls,generated:()=>generated,seenBody:()=>seenBody,send:(body={},token=true)=>guard(new Request('https://example.invalid',{
@@ -173,6 +173,14 @@ function fixture({valid=true,owner=user,member=false,reservation={accepted:true}
 test('unverified users and non-members cannot reach generation',async()=>{
  for(const config of [{valid:false},{owner:other}]){const f=fixture(config);assert.ok((await f.send()).status>=400);assert.equal(f.generated(),0);assert.equal(f.calls.length,0);}
  const f=fixture();assert.equal((await f.send({},false)).status,401);
+});
+test('moderation restrictions deny generation and polling before credits or providers are used',async()=>{
+ for(const existingJob of [null,{user_id:user,room_id:room,cost:1}]) {
+  const f=fixture({moderationAllowed:false,existingJob});
+  assert.equal((await f.send()).status,403);
+  assert.equal(f.generated(),0);
+  assert.equal(f.calls.length,0);
+ }
 });
 test('older builds receive an explicit update response without reserving credits',async()=>{
  const f=fixture();
@@ -262,6 +270,7 @@ test('background generation keeps one reservation and returns its result to a re
    table==='generation_jobs'?(status==='new'?null:{user_id:user,room_id:room,cost:1}):
    {scene_assignments:{'1':user}}})};return chain},
   rpc:async(name,args)=>{
+   if(name==='get_moderation_access_for_user') return {data:true};
    if(name==='reserve_generation'){
     if(status==='new'){status='reserved';return{data:{accepted:true}}}
     return{data:{accepted:false,status,response:settledResponse}}

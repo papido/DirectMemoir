@@ -32,3 +32,9 @@ verify_jwt = false
 
 [functions.delete-crew-room]
 verify_jwt = false
+
+[functions.r2-upload-url]
+verify_jwt = false
+
+[functions.remove-reported-media]
+verify_jwt = false

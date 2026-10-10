@@ -8,7 +8,9 @@ import {
   ScrollView,
   StyleSheet,
 } from "react-native";
-import { Play, X, Download, CheckCircle2 } from "lucide-react-native";
+import { Play, X, Download, CheckCircle2, Flag } from "lucide-react-native";
+import { ReportContentModal } from "./ReportContentModal";
+import { ReportTarget } from "../services/reporting";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { THEME } from "../constants/theme";
@@ -30,6 +32,7 @@ interface ScenePreviewModalProps {
   projectType?: ProjectType;
   clipUrls?: string[];
   onClose: () => void;
+  reportTarget?: ReportTarget;
 }
 
 export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
@@ -46,7 +49,9 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   projectType,
   clipUrls,
   onClose,
+  reportTarget,
 }) => {
+  const [isReporting, setIsReporting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [audioPlayer, setAudioPlayer] = useState<any | null>(null);
@@ -161,6 +166,10 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     });
   };
 
+  if (isReporting && reportTarget) {
+    return <ReportContentModal target={reportTarget} onClose={handleClose} />;
+  }
+
   return (
     <Modal
       visible={true}
@@ -250,6 +259,12 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             </View>
 
             <Text style={previewStyles.modalTitle}>{title}</Text>
+
+            {reportTarget && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Report this video"
+              onPress={() => { player.pause(); audioPlayer?.pause(); setIsReporting(true); }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
+              <Flag size={16} color="#F87171" /><Text style={{ color: "#F87171", fontWeight: "700" }}>Report video</Text>
+            </TouchableOpacity>}
 
             <View style={previewStyles.videoContainer}>
               <VideoView

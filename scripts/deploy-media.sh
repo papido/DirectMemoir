@@ -36,4 +36,7 @@ npx --yes supabase functions deploy micro-scene-story --use-api --yes
 echo "Deploying Supabase delete-short-movie function..."
 npx --yes supabase functions deploy delete-short-movie --use-api --yes
 
+echo "Deploying image safety and report takedown functions..."
+npx --yes supabase functions deploy r2-upload-url remove-reported-media delete-crew-room --use-api --yes
+
 echo "Media deployments complete."

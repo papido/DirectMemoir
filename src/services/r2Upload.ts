@@ -1,4 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
+import * as ImageManipulator from "expo-image-manipulator";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type MediaKind = "reference" | "frame" | "voice" | "avatar";
@@ -26,6 +27,21 @@ export async function uploadLocalMediaToR2(
   uri: string,
   kind: MediaKind,
 ): Promise<string> {
+  if (kind !== "voice") {
+    // Normalize camera/gallery formats and limit request size before server checking.
+    const jpeg = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], {
+      compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true,
+    });
+    if (!jpeg.base64 || jpeg.base64.length > 8_000_000) throw new Error("Photo is too large. Please choose a smaller photo.");
+    const { data, error } = await client.functions.invoke("r2-upload-url", {
+      body: { roomId, kind, imageBase64: jpeg.base64 },
+    });
+    if (error || !data?.publicUrl) {
+      const details = await (error as any)?.context?.json?.().catch(() => null);
+      throw new Error(details?.error ?? data?.error ?? "Photo safety checks or upload failed. Please try again.");
+    }
+    return data.publicUrl;
+  }
   if (/^https?:\/\//.test(uri)) return uri;
   const { data, error } = await client.functions.invoke("r2-upload-url", {
     body: { roomId, kind },

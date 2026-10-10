@@ -56,7 +56,7 @@ Deno.serve(async (req: Request) => {
     }
 
     stage = "deleting stored media";
-    const deletion = await deleteCrewRoomMedia({ roomId, supabase: admin });
+    const deletion = await deleteCrewRoomMedia({ roomId, creatorId: room.created_by, supabase: admin });
 
     // The RPC checks auth.uid() again and removes the room's database records.
     stage = "deleting crew room records";

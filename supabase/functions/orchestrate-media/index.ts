@@ -1075,6 +1075,11 @@ async function generateMedia(req: Request): Promise<Response> {
 
     const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
 
+    for (const referenceUrl of [characterA, characterB].filter(Boolean)) {
+      const checked = await supabase.rpc("get_image_publication_access", { p_url: referenceUrl });
+      if (checked.error || checked.data !== true) throw new Error("Photo safety check required. Update the app and upload your photo again.");
+    }
+
     const hasCharacters = Boolean(characterA || characterB);
 
     console.log(`🎬 [orchestrate-media] Character references loaded:`);

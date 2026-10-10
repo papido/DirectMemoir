@@ -9,6 +9,7 @@ import {
   DeleteObjectsCommand,
 } from "npm:@aws-sdk/client-s3";
 import { getSignedUrl } from "npm:@aws-sdk/s3-request-presigner";
+import { crewMediaPrefixes } from "./mediaCachePurge.ts";
 
 export interface StorageUploadParams {
   key: string;
@@ -39,6 +40,7 @@ export interface DeleteShortMovieMediaParams {
 
 export interface DeleteCrewRoomMediaParams {
   roomId: string;
+  creatorId?: string;
   supabase: any;
   bucketName?: string;
 }
@@ -130,13 +132,37 @@ export async function uploadToR2(params: StorageUploadParams): Promise<string> {
     throw new Error("R2 credentials are required for media uploads.");
   }
   const publicUrl = getR2PublicUrl(cleanKey);
+  const roomId = cleanKey.match(/^(?:rooms|reference-images|frames|voice-audio)\/(?:drafts\/[0-9a-f-]{36}\/)?([0-9a-f-]{36})\//i)?.[1] ?? null;
+  const serviceUrl = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const callStorageRpc = async (name: string, body: unknown) => {
+    if (!serviceUrl || !serviceKey) throw new Error("Storage moderation configuration is missing.");
+    const response = await fetch(`${serviceUrl}/rest/v1/rpc/${name}`, {
+      method: "POST", headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok || (await response.json()) !== true) throw new Error("This crew is unavailable for media publication.");
+  };
+  await callStorageRpc("get_room_storage_write_access", { p_room_id: roomId });
   const bodyBytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   await s3.send(new PutObjectCommand({
     Bucket: r2Bucket,
     Key: cleanKey,
     Body: bodyBytes,
     ContentType: contentType,
+    CacheControl: "no-store",
   }));
+  try {
+    if (contentType.startsWith("image/")) {
+      await callStorageRpc("approve_uploaded_image", { p_url: publicUrl, p_room_id: roomId });
+    } else {
+      await callStorageRpc("get_room_storage_write_access", { p_room_id: roomId });
+    }
+  } catch (error) {
+    // A generation already in flight must not republish media after takedown.
+    await s3.send(new DeleteObjectCommand({ Bucket: r2Bucket, Key: cleanKey }));
+    throw error;
+  }
   return publicUrl;
 }
 
@@ -416,12 +442,7 @@ export async function deleteCrewRoomMedia(
     throw new Error("Invalid room id for media deletion.");
   }
 
-  const prefixes = [
-    `rooms/${roomId}/`,
-    `reference-images/${roomId}/`,
-    `frames/${roomId}/`,
-    `voice-audio/${roomId}/`,
-  ];
+  const prefixes = crewMediaPrefixes(roomId, params.creatorId);
   const r2 = getR2Client();
   if (!r2) throw new Error("R2 credentials are required to delete crew room media.");
   const bucket = getR2BucketName(bucketName);

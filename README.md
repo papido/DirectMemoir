@@ -11,6 +11,89 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
 
 ---
 
+## In-app reporting and admin review
+
+Crew members can report other members from the share-credit modal. The crew
+header, saved scene cards, intro/outro pictures, video previews, and premiere
+screen also provide Report actions. Reports include a reason, optional details,
+and evidence captured from server-saved content. Submitters cannot read private
+reports or change moderation decisions. Open duplicate reports are deduplicated;
+submission is limited to five reports per account per ten minutes.
+
+The **Reports** bottom tab appears between Crew and Profile only for the verified
+Supabase Auth account with email **fauzankamadev@gmail.com**. Backend checks use
+the Auth user record, never the editable profile or a client-supplied admin flag.
+The queue lists open reports oldest first and supports media previews, required
+review notes, reviewing/dismissed/actioned statuses, and an append-only action
+history. Pull to refresh; check the queue regularly and review urgent reports
+promptly. The 24-hour queue indicator is an operational reminder, not an
+automatic review process.
+
+**Restrict crew** hides the entire crew and its movie/scene records from app
+members, prevents new joins, and blocks generation. **Suspend reported account**
+prevents that account from accessing crew records, joining/creating crews, or
+generating content. Both actions can be reversed from the report. Restrictions
+are enforced by RLS, database write triggers, and Edge Function admission checks.
+Open room screens recheck access every 30 seconds. These actions do not erase
+stored media files or remove downloaded copies. Use **Permanently remove all
+crew media** to restrict the crew, delete its R2 and legacy Supabase objects
+(including creator draft photos), and purge its Cloudflare cache prefixes. This
+deletes the entire crew's stored media, not just the reported item, and cannot be
+undone. A durable pending removal stays restricted and retryable on failure;
+completion is recorded only after both deletion and cache purge succeed.
+Evidence URLs can expire or become unavailable after removal, so review first.
+
+Blocking also hides existing shared crews for both people (including owned
+crews) and denies reads, writes, generation and uploads while the blocked
+person remains a member/creator. Other members keep access. Profile → Blocked
+users allows unblocking even after the shared crew is hidden. Public URLs and
+downloads already saved outside the app cannot be made private by a block.
+
+All new camera/gallery reference, frame and avatar uploads pass through
+`r2-upload-url` for server-side OpenAI image moderation **before** publishing
+the exact checked bytes to R2. Missing keys, flagged photos and moderation
+outages refuse the upload. Old clients no longer receive image PUT URLs.
+Database publication triggers reject new, unapproved photo URLs even through
+direct writes or privileged room RPCs. Existing URLs are grandfathered during
+the migration, not retrospectively certified safe. Signup metadata cannot set
+an arbitrary avatar: an unapproved signup avatar becomes the default avatar.
+Old clients must upgrade; previously issued PUT URLs expire after five minutes. Existing
+photos are not retrospectively scanned. Generated intro/outro images retain
+their provider safety checker, and generation prompts retain text checks.
+Automatic checks are not perfect and not every category supports image inputs.
+
+Profile includes the published support email `fauzankamadev@gmail.com`, community
+rules, reporting instructions and a 24-hour review target. This target requires
+you to check the Reports tab and email regularly; it is not automated review.
+Update the hosted privacy policy to disclose photo processing by OpenAI, report
+data and retention, and add the same contact information to App Store Connect.
+
+### Media takedown configuration
+
+Before using permanent media removal, add these Supabase Edge Function secrets:
+
+- `CLOUDFLARE_MEDIA_ZONE_ID`: zone ID for the domain hosting `R2_PUBLIC_URL`.
+- `CLOUDFLARE_CACHE_PURGE_TOKEN`: Cloudflare API token with **Zone → Cache Purge**
+  permission, limited to that zone. Keep it server-side, never `EXPO_PUBLIC_*`.
+
+The action refuses to mark removal completed when these secrets are missing.
+It restricts the crew first, so content remains hidden until setup and retry.
+New shared-helper uploads use `Cache-Control: no-store`; still configure purge
+for older cached objects. The purge targets only crew paths, not the whole zone.
+Do not configure URL transform rules that move crew objects outside those paths.
+Neither takedown nor blocking can recall downloaded copies or third-party URLs.
+
+To activate this feature, apply the migrations (including
+`20261010020540_block_crew_members.sql` and
+`20261010023126_in_app_reports_and_admin_review.sql` and
+`20261010025840_complete_ugc_safeguards.sql`), then deploy
+`orchestrate-media`, `micro-scene-story`, `r2-upload-url`, `remove-reported-media`
+and `delete-crew-room`. Run `npm run check` and
+`node --test tests/reporting.test.cjs tests/image-moderation.test.cjs tests/media-safety.test.cjs tests/guest-generation.test.cjs` to verify
+the frontend and moderation access rules.
+Also deploy `serverless-gpu/ffmpeg_pipeline_worker.py` (`npm run deploy:media`)
+so in-flight stitches cannot republish media after a crew takedown.
+
 ## 🌟 Key Features
 
 1. **Collaborative Turn-Based Writers Room**:

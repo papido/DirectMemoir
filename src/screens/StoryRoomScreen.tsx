@@ -64,6 +64,8 @@ import {
 import { StoryRoom, StoryTurn, ProjectType, MicroSceneStory } from "../types";
 import { THEME } from "../constants/theme";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { ReportButton } from "../components/ReportButton";
+import { useCrewAvailability } from "../hooks/useCrewAvailability";
 import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
@@ -1369,7 +1371,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           console.warn("Failed to upload lead character photo on submit:", err);
           Alert.alert(
             "Photo Upload Failed",
-            "Please choose the photo again and retry.",
+            err instanceof Error ? err.message : "Please choose the photo again and retry.",
           );
           return;
         }
@@ -1398,6 +1400,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           setCharB(finalCharB);
         } catch (err) {
           console.warn("Failed to upload character B photo on submit:", err);
+          Alert.alert("Photo Upload Failed", err instanceof Error ? err.message : "Please choose another photo and retry.");
+          return;
         }
       }
 
@@ -2047,6 +2051,13 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     );
   };
 
+  // All hooks above remain active, but revoked room content is no longer rendered.
+  const crewAvailable = useCrewAvailability(room.id);
+  if (!crewAvailable) return <View style={[styles.container, { justifyContent: "center", padding: 24 }]}>
+    <Text style={{ color: THEME.colors.text, textAlign: "center", marginBottom: 20 }}>This crew is no longer available to your account.</Text>
+    <TouchableOpacity onPress={onBack} style={styles.submitBtn}><Text style={styles.submitBtnText}>Go back</Text></TouchableOpacity>
+  </View>;
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -2066,6 +2077,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 4}s Micro-Scene`}
           </Text>
         </View>
+        <ReportButton iconOnly target={{ roomId: room.id, movieId: room.movie_id || room.id,
+          type: "room", label: room.current_scene_title || room.title }} />
         <CreditBadge />
       </View>
 

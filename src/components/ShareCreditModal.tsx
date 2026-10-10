@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -9,12 +9,14 @@ import {
   View,
   Alert,
 } from "react-native";
-import { ArrowRight, X, Zap } from "lucide-react-native";
+import { ArrowRight, Ban, Flag, X, Zap } from "lucide-react-native";
+import { ReportContentModal } from "./ReportContentModal";
 import { RoomMember } from "../types";
 import { THEME } from "../constants/theme";
 import { defaultDirectorAvatarUrl } from "../constants/avatar";
 import { supabase } from "../services/supabase";
 import { useAuthStore } from "../stores/authStore";
+import { useRoomStore } from "../stores/roomStore";
 
 interface ShareCreditModalProps {
   visible: boolean;
@@ -30,8 +32,112 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
   onClose,
 }) => {
   const [isSending, setIsSending] = useState(false);
+  const [isReporting, setIsReporting] = useState(false);
+  const [isBlocking, setIsBlocking] = useState(false);
+  const [isCheckingBlock, setIsCheckingBlock] = useState(false);
+  const [blockStatus, setBlockStatus] = useState<{
+    blockedByMe: boolean;
+    blockedYou: boolean;
+  } | null>(null);
   const credits = useAuthStore((state) => state.user?.credits_balance ?? 0);
   const recipientName = recipient?.profile?.username || "crew member";
+
+  useEffect(() => {
+    if (!visible || !recipient) {
+      setBlockStatus(null);
+      setIsReporting(false);
+      return;
+    }
+
+    let cancelled = false;
+    setBlockStatus(null);
+    setIsCheckingBlock(true);
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc("get_crew_block_status", {
+          p_other_user_id: recipient.user_id,
+        });
+        if (error) throw error;
+        if (!cancelled) {
+          setBlockStatus({
+            blockedByMe: data?.blocked_by_me === true,
+            blockedYou: data?.blocked_you === true,
+          });
+        }
+      } catch (error) {
+        console.warn("Could not load crew block status:", error);
+        if (!cancelled) {
+          Alert.alert("Could not check block status", "Please close and reopen this window to try again.");
+        }
+      } finally {
+        if (!cancelled) setIsCheckingBlock(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, recipient?.user_id]);
+
+  const applyBlockChange = async (isUnblocking: boolean) => {
+    if (!recipient || isBlocking) return;
+    setIsBlocking(true);
+    try {
+      const { data, error } = await supabase.rpc(
+        isUnblocking ? "unblock_crew_member" : "block_crew_member",
+        isUnblocking
+          ? { p_blocked_user_id: recipient.user_id }
+          : { p_room_id: roomId, p_blocked_user_id: recipient.user_id },
+      );
+      if (error) throw error;
+      if (!data?.success) {
+        throw new Error(
+          data?.error === "room_member_required"
+            ? "Both people must still be in this crew to block a member here."
+            : "Could not update the block. Please try again.",
+        );
+      }
+
+      setBlockStatus((current) => ({
+        blockedByMe: !isUnblocking,
+        blockedYou: current?.blockedYou ?? false,
+      }));
+      Alert.alert(
+        isUnblocking ? "Member unblocked" : "Member blocked",
+        isUnblocking
+          ? `${recipientName} can join rooms with you again.`
+          : `Shared crews containing ${recipientName} are now hidden for both of you. Neither of you can join each other's crews or share credits. Manage blocks in Profile.`,
+      );
+      onClose();
+      await useRoomStore.getState().fetchUserRooms();
+    } catch (error) {
+      Alert.alert(
+        isUnblocking ? "Could not unblock member" : "Could not block member",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    } finally {
+      setIsBlocking(false);
+    }
+  };
+
+  const confirmBlockChange = () => {
+    if (!recipient || isBlocking || !blockStatus) return;
+    const isUnblocking = blockStatus.blockedByMe;
+    Alert.alert(
+      `${isUnblocking ? "Unblock" : "Block"} ${recipientName}?`,
+      isUnblocking
+        ? `Allow ${recipientName} to join rooms with you again?`
+        : `All shared crews containing this person will be hidden for both of you, including crews you created. Other members keep access. This also prevents joining each other's crews and sharing credits. You can undo this in Profile → Blocked users.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: isUnblocking ? "Unblock" : "Block",
+          style: isUnblocking ? "default" : "destructive",
+          onPress: () => void applyBlockChange(isUnblocking),
+        },
+      ],
+    );
+  };
 
   const sendOneCredit = async () => {
     if (!recipient || isSending) return;
@@ -45,7 +151,9 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
       if (error) throw error;
       if (!data?.success) {
         const message =
-          data?.error === "insufficient_credits"
+          data?.error === "blocked_relationship"
+            ? "Credits can't be shared while either member has blocked the other."
+            : data?.error === "insufficient_credits"
             ? "You need at least 1 credit to share."
             : data?.error === "recipient_not_member"
               ? "That person is no longer in this crew."
@@ -70,6 +178,11 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
       setIsSending(false);
     }
   };
+
+  if (visible && isReporting && recipient) {
+    return <ReportContentModal target={{ roomId, type: "member", userId: recipient.user_id, label: recipientName }}
+      onClose={() => { setIsReporting(false); onClose(); }} />;
+  }
 
   return (
     <Modal
@@ -121,9 +234,9 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
           </View>
 
           <TouchableOpacity
-            style={[styles.sendButton, (isSending || credits < 1) && styles.disabledButton]}
+            style={[styles.sendButton, (isSending || credits < 1 || isCheckingBlock || !blockStatus || blockStatus.blockedByMe || blockStatus.blockedYou) && styles.disabledButton]}
             onPress={sendOneCredit}
-            disabled={isSending || credits < 1 || !recipient}
+            disabled={isSending || credits < 1 || isCheckingBlock || !blockStatus || blockStatus.blockedByMe || blockStatus.blockedYou || !recipient}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel={`Send plus one credit to ${recipientName}`}
@@ -143,6 +256,43 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
           </Text>
           {credits < 1 && (
             <Text style={styles.noCredits}>You don’t have a credit to share.</Text>
+          )}
+
+          {recipient && (
+            <View style={styles.blockSection}>
+              <TouchableOpacity style={styles.blockButton} onPress={() => setIsReporting(true)}
+                disabled={isBlocking || isSending} accessibilityRole="button" accessibilityLabel={`Report ${recipientName}`}>
+                <Flag size={16} color="#F87171" /><Text style={styles.blockButtonText}>Report member</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.blockButton,
+                  blockStatus?.blockedByMe && styles.unblockButton,
+                  (isCheckingBlock || isBlocking || !blockStatus) && styles.disabledButton,
+                ]}
+                onPress={confirmBlockChange}
+                disabled={isCheckingBlock || isBlocking || !blockStatus}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`${blockStatus?.blockedByMe ? "Unblock" : "Block"} ${recipientName}`}
+              >
+                {isBlocking || isCheckingBlock ? (
+                  <ActivityIndicator color="#F87171" size="small" />
+                ) : (
+                  <>
+                    <Ban size={16} color={blockStatus?.blockedByMe ? THEME.colors.text : "#F87171"} />
+                    <Text style={[styles.blockButtonText, blockStatus?.blockedByMe && styles.unblockButtonText]}>
+                      {blockStatus?.blockedByMe ? "Unblock member" : "Block member"}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              {blockStatus?.blockedYou && !blockStatus.blockedByMe && (
+                <Text style={styles.blockStatusNote}>
+                  This member has blocked you. Credit sharing is unavailable.
+                </Text>
+              )}
+            </View>
           )}
         </View>
       </View>
@@ -264,6 +414,42 @@ const styles = StyleSheet.create({
   noCredits: {
     color: THEME.colors.secondaryLight,
     fontSize: 12,
+    textAlign: "center",
+    marginTop: 8,
+  },
+  blockSection: {
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.border,
+  },
+  blockButton: {
+    minHeight: 44,
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(248, 113, 113, 0.4)",
+    backgroundColor: "rgba(239, 68, 68, 0.08)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  blockButtonText: {
+    color: "#F87171",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  unblockButton: {
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.surfaceSubtle,
+  },
+  unblockButtonText: {
+    color: THEME.colors.text,
+  },
+  blockStatusNote: {
+    color: THEME.colors.textMuted,
+    fontSize: 11,
+    lineHeight: 16,
     textAlign: "center",
     marginTop: 8,
   },

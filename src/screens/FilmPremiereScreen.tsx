@@ -28,6 +28,8 @@ import {
 } from "lucide-react-native";
 import { MediaSyncPlayer } from "../components/MediaSyncPlayer";
 import { CreditBadge } from "../components/CreditBadge";
+import { ReportButton } from "../components/ReportButton";
+import { useCrewAvailability } from "../hooks/useCrewAvailability";
 import {
   shareCompletedFilm,
   inviteViaWhatsApp,
@@ -56,6 +58,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const turns = useRoomStore((s) => s.turns);
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const crewAvailable = useCrewAvailability(room.id);
 
   const masterExpired =
     room.final_stitch_at != null &&
@@ -101,6 +104,11 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
     });
   };
 
+  if (!crewAvailable) return <View style={[styles.container, { justifyContent: "center", padding: 24 }]}>
+    <Text style={{ color: THEME.colors.text, textAlign: "center", marginBottom: 20 }}>This crew is no longer available to your account.</Text>
+    <TouchableOpacity onPress={onBack}><Text style={{ color: THEME.colors.primaryLight, textAlign: "center" }}>Go back</Text></TouchableOpacity>
+  </View>;
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -114,6 +122,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           </Text>
           <Text style={styles.headerSub}>Premiere Screening Room</Text>
         </View>
+        <ReportButton iconOnly target={{ roomId: room.id, movieId: room.movie_id || room.id, type: "video", label: room.title }} />
         <CreditBadge />
       </View>
 

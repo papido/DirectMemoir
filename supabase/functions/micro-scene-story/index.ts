@@ -207,6 +207,11 @@ Deno.serve(async (req) => {
         typeof movieId !== "string" || !/^(?:[0-9a-f-]{36}|movie_[0-9]+)$/.test(movieId)) {
       return reply({ error: "Invalid movie" }, 400);
     }
+    const { data: moderationAllowed, error: moderationError } = await admin.rpc("get_moderation_access_for_user", {
+      p_user_id: auth.user.id, p_room_id: roomId,
+    });
+    if (moderationError) throw moderationError;
+    if (moderationAllowed !== true) return reply({ error: "This account or crew has been restricted by moderation." }, 403);
     const { data: room, error: roomError } = await admin.from("story_rooms")
       .select("id, created_by, project_type")
       .eq("id", roomId).single();
@@ -225,6 +230,10 @@ Deno.serve(async (req) => {
       if (imageUrl !== null &&
           (typeof imageUrl !== "string" || !/^https:\/\//i.test(imageUrl))) {
         return reply({ error: "A hosted image URL or null is required" }, 400);
+      }
+      if (imageUrl !== null) {
+        const checked = await admin.rpc("get_image_publication_access", { p_url: imageUrl });
+        if (checked.error || checked.data !== true) return reply({ error: "Photo safety check required. Upload the photo again." }, 422);
       }
       const { data: story, error } = await admin.from("micro_scene_stories").update({
         custom_intro_image_url: imageUrl,

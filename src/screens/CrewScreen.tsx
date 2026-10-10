@@ -65,6 +65,7 @@ import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
 import { ShareCreditModal } from "../components/ShareCreditModal";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { ReportButton } from "../components/ReportButton";
 import {
   StoryRoom,
   StoryTurn,
@@ -325,6 +326,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
   const [creditRecipient, setCreditRecipient] = useState<RoomMember | null>(null);
+  useFocusEffect(useCallback(() => {
+    void fetchUserRooms();
+    const refresh = setInterval(() => { void fetchUserRooms(); }, 30000);
+    return () => clearInterval(refresh);
+  }, [fetchUserRooms, currentUser?.id]));
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [containerHeight, setContainerHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
@@ -390,6 +396,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("");
+  const [previewSceneIndex, setPreviewSceneIndex] = useState<number | undefined>(undefined);
   const [pendingHomeMovieHint, setPendingHomeMovieHint] = useState(false);
   const lastHomeStartRequestRef = useRef<number | null>(null);
   useEffect(() => {
@@ -2920,6 +2927,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 {/* Non-Admin Members can easily Leave Room from header */}
+                {selectedRoom && <ReportButton iconOnly target={{ roomId: selectedRoom.id, type: "room", label: selectedRoom.title }} />}
                 {!isAdminSelf && selectedRoom && (
                   <TouchableOpacity
                     style={styles.leaveRoomHeaderBtn}
@@ -3337,6 +3345,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>INTRO</Text>
                             </View>
+                            {selectedRoom && <ReportButton label="Report picture" target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                              type: "photo", photoSlot: "intro", label: `${currentMovie.title} — Intro picture` }} />}
                           </View>
                           <Text
                             style={[
@@ -3559,6 +3569,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                       const handlePreviewScene = () => {
                         if (!hasClipVideo) return;
+                        setPreviewSceneIndex(sceneNum);
                         const audio =
                           turn?.audio_segment_url ||
                           turn?.shot_1_audio_url ||
@@ -3898,6 +3909,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <View key={sceneNum} style={styles.carouselSceneCard}>
                           {/* Top Header */}
                           <View style={styles.carouselCardHeader}>
+                            {selectedRoom && turn && <ReportButton iconOnly target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                              type: "scene", sceneIndex: sceneNum, label: sceneTitleDisplay }}
+                              additionalTargets={turn.reference_image_urls?.length ? [{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                                type: "photo", sceneIndex: sceneNum, photoSlot: "reference", label: `${sceneTitleDisplay} — Reference picture` }] : []} />}
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>
                                 SCENE {sceneNum} ({sceneSeconds}s)
@@ -4286,6 +4301,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           <View style={styles.sceneNumberBadge}>
                             <Text style={styles.sceneNumberText}>OUTRO</Text>
                           </View>
+                          {selectedRoom && <ReportButton label="Report picture" target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                            type: "photo", photoSlot: "outro", label: `${currentMovie.title} — Outro picture` }} />}
                         </View>
                         <Text
                           style={[
@@ -5179,6 +5196,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           roomId={selectedRoom?.id}
           movieId={currentMovie?.id}
           projectType={currentMovie?.project_type}
+          reportTarget={selectedRoom ? { roomId: selectedRoom.id, movieId: currentMovie?.id, type: "video",
+            sceneIndex: previewIsMasterCut ? undefined : previewSceneIndex, label: previewTitle } : undefined}
           onClose={() => {
             setPreviewVideoUrl(null);
             setPreviewShot1Url(null);
@@ -5186,6 +5205,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewAudioUrl(null);
             setPreviewWatermarked(false);
             setPreviewIsMasterCut(false);
+            setPreviewSceneIndex(undefined);
           }}
         />
       )}

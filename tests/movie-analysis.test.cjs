@@ -52,6 +52,7 @@ function storyService() {
   const calls = { openai: [], fal: [], uploads: [] };
   const admin = {
     auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
+    rpc: async (name) => ({ data: ['get_moderation_access_for_user', 'get_image_publication_access'].includes(name) ? true : null, error: null }),
     from(table) {
       let operation = 'select';
       let payload;
