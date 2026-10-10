@@ -101,7 +101,7 @@
   <body>
     <main class="wrap">
       <h1><span>DirectMemoir</span> Privacy Policy &amp; Account Deletion</h1>
-      <div class="meta">Last updated: September 23, 2026</div>
+      <div class="meta">Last updated: October 10, 2026</div>
       <p class="intro">
         This Privacy Policy explains how <strong>DirectMemoir</strong> (also
         known as <strong>CineRelay</strong>) collects, uses, stores, and shares
@@ -140,6 +140,13 @@
             films stored in cloud storage.
           </li>
           <li>
+            <strong>Safety reports:</strong> when you report a person or content,
+            we store your account ID, the crew and reported target, the reason
+            and optional details you submit, and a snapshot of relevant saved
+            profile or story information and media URLs. Administrators can add
+            review notes and record actions taken.
+          </li>
+          <li>
             <strong>Purchase data:</strong> RevenueCat customer ID and
             transaction records for in-app credit purchases. We do not directly
             process or store payment card information — all payment processing
@@ -175,6 +182,19 @@
             To generate AI content on your behalf — sending your scene
             descriptions and reference images to AI services for video, music,
             and lyric generation.
+          </li>
+          <li>
+            To check camera, gallery, avatar, and scene reference photos for
+            potentially inappropriate content before publishing them. The
+            photo bytes are sent to OpenAI's Moderation API for this automated
+            check. If the check is unavailable or flags an image, the upload is
+            refused. Automated checks can make mistakes and are not a guarantee
+            that all objectionable content will be detected.
+          </li>
+          <li>
+            To receive, review, and keep a record of user reports; enforce our
+            safety rules; restrict crews or accounts when appropriate; and
+            prevent blocked users from interacting through shared crews.
           </li>
           <li>
             To process in-app purchases and maintain your credit balance for
@@ -237,7 +257,9 @@
           <li>
             <strong>OpenAI / Anthropic</strong> — AI script direction, scene
             refinement, and lyric generation. Your scene text and prompts are
-            sent to these services for processing. Policies:
+            sent to these services for processing. OpenAI also processes
+            uploaded photo bytes through its Moderation API for the safety
+            check described above. Policies:
             <a
               href="https://openai.com/privacy/"
               rel="noopener noreferrer"
@@ -295,10 +317,21 @@
         <p>
           We do <strong>not</strong> sell your personal data. Data is shared
           with the service providers listed above only as needed to operate app
-          functionality. Your scene text and reference images are sent to AI
-          providers solely for content generation on your behalf. Room
+          functionality. Your uploaded photos may be sent to OpenAI for the
+          automated safety check before upload; photos and prompts may also be
+          sent to generation providers when you request AI content. Room
           collaborators can see shared story content (room title, scenes,
-          generated media) within the rooms they are members of.
+          generated media) within the rooms they are members of. Reports are
+          available only to the administrator for review and are not shown to
+          the reported person in the app.
+        </p>
+        <p style="margin-top: 10px">
+          Report and review records are retained as needed to assess reports,
+          maintain safety and review history, handle appeals or disputes, and
+          meet legal or security obligations. There is currently no automatic
+          deletion schedule for these records. They may remain after an account
+          is deleted, and their saved evidence may contain profile or story
+          information and media URLs. They are deleted when no longer needed.
         </p>
       </section>
 
@@ -331,6 +364,15 @@
           <li>
             You can request full account deletion — see the Account Deletion
             section below for exact steps and what gets removed.
+          </li>
+          <li>
+            You can report a crew member, scene, photo, video, or crew from the
+            relevant in-app Report option. Reports are reviewed by the
+            administrator; we aim to review them within 24 hours. You can block
+            a member from the crew member menu. Blocking hides shared crews for
+            both people and prevents future joins and credit sharing between
+            them. You can manage and undo blocks in Profile. Other crew members
+            keep access to shared crews.
           </li>
           <li>
             If you are located in the EU/EEA, UK, California, or other
