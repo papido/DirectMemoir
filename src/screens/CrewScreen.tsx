@@ -3341,37 +3341,34 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             { justifyContent: "flex-start" },
                           ]}
                         >
-                          <View style={styles.carouselCardHeader}>
+                          <View style={[styles.carouselCardHeader, { marginTop: -12 }]}>
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>INTRO</Text>
                             </View>
                             {selectedRoom && <ReportButton label="Report picture" target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
                               type: "photo", photoSlot: "intro", label: `${currentMovie.title} — Intro picture` }} />}
                           </View>
-                          <Text
-                            style={[
-                              styles.carouselSceneTitle,
-                              { marginBottom: 8, transform: [{ translateY: 8 }] },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            Intro
-                          </Text>
                           <View
                             style={{
-                              flex: 1,
-                              width: "100%",
-                              justifyContent: "center",
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              marginBottom: 8,
                             }}
                           >
+                            <Text
+                              style={[styles.carouselSceneTitle, { marginBottom: 0 }]}
+                              numberOfLines={1}
+                            >
+                              Intro
+                            </Text>
                             <TouchableOpacity
                               onPress={() => void handleRetakeIntroImage()}
                               disabled={Boolean(generatingIntroMovieId) || introRetakeLimitReached}
                               activeOpacity={0.8}
                               style={{
-                                marginBottom: 8,
-                                alignSelf: "flex-end",
-                                paddingHorizontal: 12,
+                                paddingHorizontal: 10,
                                 paddingVertical: 7,
                                 borderRadius: 10,
                                 borderWidth: 1,
@@ -3380,10 +3377,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 alignItems: "center",
                                 justifyContent: "center",
                                 gap: 7,
-                                opacity:
-                                  generatingIntroMovieId || introRetakeLimitReached
-                                    ? 0.55
-                                    : 1,
+                                opacity: generatingIntroMovieId || introRetakeLimitReached ? 0.55 : 1,
                               }}
                             >
                               {generatingIntroMovieId === currentMovie.id ? (
@@ -3391,20 +3385,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               ) : (
                                 <RefreshCw size={13} color="#10B981" />
                               )}
-                              <Text
-                                style={{
-                                  color: "#10B981",
-                                  fontSize: 12,
-                                  fontWeight: "700",
-                                }}
-                              >
+                              <Text style={{ color: "#10B981", fontSize: 12, fontWeight: "700" }}>
                                 {generatingIntroMovieId === currentMovie.id
                                   ? "Retaking…"
                                   : introRetakeLimitReached
-                                    ? "Retake limit reached"
-                                    : `Retake picture (${introRetakesUsed}/5)`}
+                                    ? "Limit reached"
+                                    : `Retake (${introRetakesUsed}/5)`}
                               </Text>
                             </TouchableOpacity>
+                          </View>
+                          <View
+                            style={{
+                              flex: 1,
+                              width: "100%",
+                              justifyContent: "center",
+                            }}
+                          >
                             <View
                               style={{
                                 width: "100%",
@@ -3908,11 +3904,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       return (
                         <View key={sceneNum} style={styles.carouselSceneCard}>
                           {/* Top Header */}
-                          <View style={styles.carouselCardHeader}>
-                            {selectedRoom && turn && <ReportButton iconOnly target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
-                              type: "scene", sceneIndex: sceneNum, label: sceneTitleDisplay }}
-                              additionalTargets={turn.reference_image_urls?.length ? [{ roomId: selectedRoom.id, movieId: currentMovie.id,
-                                type: "photo", sceneIndex: sceneNum, photoSlot: "reference", label: `${sceneTitleDisplay} — Reference picture` }] : []} />}
+                          <View
+                            style={[
+                              styles.carouselCardHeader,
+                              sceneNum === 1 && { marginTop: -12 },
+                            ]}
+                          >
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>
                                 SCENE {sceneNum} ({sceneSeconds}s)
@@ -4004,6 +4001,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </Text>
                               </View>
                             )}
+                            {selectedRoom && turn && <ReportButton iconOnly target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                              type: "scene", sceneIndex: sceneNum, label: sceneTitleDisplay }}
+                              additionalTargets={turn.reference_image_urls?.length ? [{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                                type: "photo", sceneIndex: sceneNum, photoSlot: "reference", label: `${sceneTitleDisplay} — Reference picture` }] : []} />}
                           </View>
 
                           {/* Current Scene Title */}
@@ -4301,13 +4302,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           <View style={styles.sceneNumberBadge}>
                             <Text style={styles.sceneNumberText}>OUTRO</Text>
                           </View>
-                          {selectedRoom && <ReportButton label="Report picture" target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
+                          {currentMovie.story?.outro_image_url && selectedRoom && <ReportButton label="Report picture" target={{ roomId: selectedRoom.id, movieId: currentMovie.id,
                             type: "photo", photoSlot: "outro", label: `${currentMovie.title} — Outro picture` }} />}
                         </View>
                         <Text
                           style={[
                             styles.carouselSceneTitle,
-                            { marginBottom: 8 },
+                            { marginTop: 12, marginBottom: 8 },
                           ]}
                           numberOfLines={1}
                         >
