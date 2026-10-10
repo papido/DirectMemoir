@@ -165,11 +165,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const getAuthProvider = (): "google" | "apple" | "email" | "guest" => {
     if (!session?.user || session.user.is_anonymous) return "guest";
+    const identities = session.user.identities || [];
+    const providers = session.user.app_metadata?.providers;
+    // The primary provider records signup, not every available login method.
+    // Email access takes precedence for accounts with linked social identities.
+    if (
+      identities.some((identity: { provider: string }) => identity.provider === "email") ||
+      session.user.app_metadata?.provider === "email" ||
+      (Array.isArray(providers) && providers.includes("email"))
+    ) {
+      return "email";
+    }
     const appMetaProvider = session.user.app_metadata?.provider;
     if (appMetaProvider === "google" || appMetaProvider === "apple") {
       return appMetaProvider;
     }
-    const identities = session.user.identities || [];
     const hasGoogle = identities.some((i: any) => i.provider === "google");
     if (hasGoogle) return "google";
     const hasApple = identities.some((i: any) => i.provider === "apple");
