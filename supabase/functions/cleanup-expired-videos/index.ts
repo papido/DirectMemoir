@@ -7,6 +7,7 @@
 // 3. Deletes expired media from Cloudflare R2 and Supabase Storage.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { cleanupStoryImages } from "../_shared/storyImageRetention.ts";
 import {
   deleteExpiredMasterCuts,
   deleteFromR2AndSupabase,
@@ -67,6 +68,7 @@ Deno.serve(async (req: Request) => {
     // already cleared URLs, so dates and room type are the source of truth.
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
+    const deletedStoryImageCount = await cleanupStoryImages(supabase, now);
     // Both modes use the same 7-day source-clip policy.
     const { data: expiredRooms, error: fetchError } = await supabase
       .from("story_rooms")
@@ -176,6 +178,7 @@ Deno.serve(async (req: Request) => {
         purgedCount: deletedPaths.length,
         purgedPaths: deletedPaths,
         deletedMasterCount,
+        deletedStoryImageCount,
         timestamp: new Date().toISOString(),
       }),
       {

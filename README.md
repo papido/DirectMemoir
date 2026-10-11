@@ -355,6 +355,9 @@ an outro image from the saved lesson after Scene 4. Each scene editor starts
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
 MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.
+Intro settings follow the plot and may be indoors or outdoors. Intro/outro images are removed by scheduled
+cleanup seven days after each image's upload, including unused retakes.
+Preview modals show independently scrollable prompts below their media.
 The FFmpeg worker includes both images as two-second title and lesson cards
 in the final cut. Configure `OPENAI_API_KEY`, `FAL_KEY`, and the R2 secrets for
 `micro-scene-story`. Run `supabase db push` before deploying the updated

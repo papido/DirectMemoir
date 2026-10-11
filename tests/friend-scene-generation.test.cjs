@@ -22,7 +22,10 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
   let handler;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
-    rpc: async (name) => ({ data: ['get_moderation_access_for_user', 'get_image_publication_access'].includes(name) ? true : null, error: null }),
+    rpc: async (name, args) => {
+      if (name === 'save_generated_movie_scene') story.scene_clips[String(args.p_scene_index)] = args.p_scene;
+      return { data: ['get_moderation_access_for_user', 'get_image_publication_access'].includes(name) ? true : null, error: null };
+    },
     from(table) {
       let update;
       const result = () => {
@@ -47,7 +50,7 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
     if (url.endsWith('/chat/completions')) {
       const body = JSON.parse(init.body);
       const content = body.response_format.type === 'json_schema'
-        ? { camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }
+        ? { scene: original, camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }
         : { safe: true };
       return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     }
@@ -91,6 +94,7 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
   assert.equal(falRequest.prompt_expansion_mode, 'disabled');
   assert.ok(falRequest.prompt.includes(original));
   assert.match(falRequest.prompt, /spoken sentence in natural English/);
+  assert.match(falRequest.prompt, /same indoor or outdoor setting/);
   assert.equal(story.scene_clips['4'].scene_text, original);
   assert.equal(story.scene_clips['4'].reference_image_urls[0], intro);
   assert.equal(story.scene_clips['4'].user_id, actorId);

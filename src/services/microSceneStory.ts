@@ -90,9 +90,7 @@ export async function retryMicroSceneOutroImage(roomId: string, movieId: string)
   return invokeStory({ action: "retry_outro", roomId, movieId });
 }
 
-export async function retryMicroSceneIntroImage(roomId: string, movieId: string) {
-  return invokeStory({ action: "retry_intro", roomId, movieId });
-}
+
 
 export interface PersonalScenePicture { imageUrl: string; referenceId: string }
 

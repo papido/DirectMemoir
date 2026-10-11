@@ -58,10 +58,13 @@ import {
 } from "../services/supabase";
 import {
   createMicroSceneStory,
-  retryMicroSceneIntroImage,
   retryMicroSceneOutroImage,
 } from "../services/microSceneStory";
-import { movieAnalysisTitle, movieAnalysisScene } from "../utils/movieAnalysis";
+import {
+  movieAnalysisTitle,
+  movieAnalysisScene,
+  outroImageGenerationPrompt,
+} from "../utils/movieAnalysis";
 import {
   saveVideoToDevice,
   promptAndSaveVideo,
@@ -72,6 +75,7 @@ import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
 import { ShareCreditModal } from "../components/ShareCreditModal";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { StoryImagePreviewModal } from "../components/StoryImagePreviewModal";
 import { ReportButton } from "../components/ReportButton";
 import {
   StoryRoom,
@@ -412,6 +416,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewShot2Url, setPreviewShot2Url] = useState<string | null>(null);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("");
+  const [previewPrompt, setPreviewPrompt] = useState("");
+  const [previewStoryImage, setPreviewStoryImage] = useState<{
+    imageUrl: string;
+    title: string;
+    prompt: string;
+    overlayText?: string;
+  } | null>(null);
   const [previewSceneIndex, setPreviewSceneIndex] = useState<number | undefined>(undefined);
   const [pendingHomeMovieHint, setPendingHomeMovieHint] = useState(false);
   const lastHomeStartRequestRef = useRef<number | null>(null);
@@ -514,9 +525,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [isShortMoviesDropdownOpen, setIsShortMoviesDropdownOpen] =
     useState(false);
   const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
-    string | null
-  >(null);
-  const [generatingIntroMovieId, setGeneratingIntroMovieId] = useState<
     string | null
   >(null);
   const resumedRequestIdRef = useRef<string | null>(null);
@@ -1270,11 +1278,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
-  const introRetakesUsed = Math.min(
-    5,
-    Math.max(0, Number(currentMovie.story?.intro_image_retake_count ?? 0)),
-  );
-  const introRetakeLimitReached = introRetakesUsed >= 5;
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -1462,51 +1465,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       );
     } finally {
       setGeneratingOutroMovieId(null);
-    }
-  };
-
-  const handleRetakeIntroImage = async () => {
-    if (!selectedRoom?.id || generatingIntroMovieId || introRetakeLimitReached) return;
-    setGeneratingIntroMovieId(currentMovie.id);
-    try {
-      const result = await retryMicroSceneIntroImage(
-        selectedRoom.id,
-        currentMovie.id,
-      );
-      if (!result.story.intro_image_url) {
-        throw new Error("The image service completed without saving the intro image.");
-      }
-      setShortMovies((previous) =>
-        previous.map((movie) =>
-          movie.id === currentMovie.id
-            ? { ...movie, story: result.story }
-            : movie,
-        ),
-      );
-      const storageKey = `@cinerelay_short_movies_${selectedRoom.id}`;
-      const stored = await AsyncStorage.getItem(storageKey);
-      if (stored) {
-        const movies: ShortMovieItem[] = JSON.parse(stored);
-        await AsyncStorage.setItem(
-          storageKey,
-          JSON.stringify(
-            movies.map((movie) =>
-              movie.id === currentMovie.id
-                ? { ...movie, story: result.story }
-                : movie,
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      Alert.alert(
-        "Intro Image Failed",
-        error instanceof Error
-          ? error.message
-          : "Could not retake the intro image. Please retry.",
-      );
-    } finally {
-      setGeneratingIntroMovieId(null);
     }
   };
 
@@ -3469,36 +3427,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               Intro
                             </Text>
-                            <TouchableOpacity
-                              onPress={() => void handleRetakeIntroImage()}
-                              disabled={Boolean(generatingIntroMovieId) || introRetakeLimitReached}
-                              activeOpacity={0.8}
-                              style={{
-                                paddingHorizontal: 10,
-                                paddingVertical: 7,
-                                borderRadius: 10,
-                                borderWidth: 1,
-                                borderColor: "#10B981",
-                                flexDirection: "row",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                gap: 7,
-                                opacity: generatingIntroMovieId || introRetakeLimitReached ? 0.55 : 1,
-                              }}
-                            >
-                              {generatingIntroMovieId === currentMovie.id ? (
-                                <ActivityIndicator size="small" color="#10B981" />
-                              ) : (
-                                <RefreshCw size={13} color="#10B981" />
-                              )}
-                              <Text style={{ color: "#10B981", fontSize: 12, fontWeight: "700" }}>
-                                {generatingIntroMovieId === currentMovie.id
-                                  ? "Retaking…"
-                                  : introRetakeLimitReached
-                                    ? "Limit reached"
-                                    : `Retake (${introRetakesUsed}/5)`}
-                              </Text>
-                            </TouchableOpacity>
                           </View>
                           <View
                             style={{
@@ -3507,7 +3435,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               justifyContent: "center",
                             }}
                           >
-                            <View
+                            <TouchableOpacity
                               style={{
                                 width: "100%",
                                 aspectRatio: 16 / 9,
@@ -3516,6 +3444,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 borderColor: THEME.colors.border,
                                 overflow: "hidden",
                               }}
+                              activeOpacity={0.9}
+                              accessibilityRole="button"
+                              accessibilityLabel="View intro picture"
+                              onPress={() =>
+                                setPreviewStoryImage({
+                                  imageUrl: currentMovie.story!.intro_image_url!,
+                                  title: `${currentMovie.title} — Intro picture`,
+                                  prompt: "",
+                                  overlayText:
+                                    movieAnalysisTitle(currentMovie.story) ||
+                                    currentMovie.title,
+                                })
+                              }
                             >
                               <Image
                                 source={{
@@ -3524,7 +3465,35 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 style={StyleSheet.absoluteFill}
                                 resizeMode="contain"
                               />
-                            </View>
+                              <View
+                                pointerEvents="none"
+                                style={{
+                                  position: "absolute",
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  bottom: 0,
+                                  backgroundColor: "rgba(0,0,0,0.32)",
+                                  justifyContent: "center",
+                                  padding: 12,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: storyCardTypography.color,
+                                    fontSize: 20,
+                                    fontWeight: "700",
+                                    fontFamily: storyCardTypography.fontFamily,
+                                    letterSpacing:
+                                      storyCardTypography.letterSpacing,
+                                    textAlign: "center",
+                                  }}
+                                >
+                                  {movieAnalysisTitle(currentMovie.story) ||
+                                    currentMovie.title}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
                           </View>
                         </View>
                       )}
@@ -3678,6 +3647,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         setPreviewAudioUrl(audio);
                         setPreviewTitle(
                           `${moviePrefix}Scene ${sceneNum} (${sceneSeconds}s Cut)`,
+                        );
+                        setPreviewPrompt(
+                          currentMovie.story?.scene_inputs?.[String(sceneNum)]?.trim() ||
+                            sceneBreakdown?.video_prompt?.trim() ||
+                            "",
                         );
                         setPreviewWatermarked(false);
                         setPreviewIsMasterCut(false);
@@ -4015,7 +3989,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           <View
                             style={[
                               styles.carouselCardHeader,
-                              styles.carouselCardHeaderAtCardTop,
+                              isCompleted && styles.carouselCardHeaderAtCardTop,
                             ]}
                           >
                             <View style={styles.sceneNumberBadge}>
@@ -4429,7 +4403,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       );
                     })}
 
-                    {!isFriendsHighlights && !blockedMemberIds.includes(currentMovie.story?.created_by || "") && (
+                    {!isFriendsHighlights &&
+                      !blockedMemberIds.includes(currentMovie.story?.created_by || "") &&
+                      (Boolean(currentMovie.story?.outro_image_url) ||
+                        !sourceScenesExpired) && (
                       <View
                         style={[
                           styles.carouselSceneCard,
@@ -4439,7 +4416,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <View
                           style={[
                             styles.carouselCardHeader,
-                            styles.carouselCardHeaderAtCardTop,
+                            (activeTurns.some(
+                              (turn) =>
+                                turn.turn_index === requiredScenes &&
+                                Boolean(turn.clip_video_url),
+                            ) ||
+                              Boolean(
+                                currentMovie.block_video_urls?.[
+                                  requiredScenes - 1
+                                ],
+                              )) && styles.carouselCardHeaderAtCardTop,
                           ]}
                         >
                           <View style={styles.sceneNumberBadge}>
@@ -4465,7 +4451,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           }}
                         >
                           {currentMovie.story?.outro_image_url ? (
-                            <View
+                            <TouchableOpacity
                               style={{
                                 width: "100%",
                                 aspectRatio: 16 / 9,
@@ -4474,6 +4460,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 borderColor: THEME.colors.border,
                                 overflow: "hidden",
                               }}
+                              activeOpacity={0.9}
+                              accessibilityRole="button"
+                              accessibilityLabel="View outro picture and prompt"
+                              onPress={() =>
+                                setPreviewStoryImage({
+                                  imageUrl: currentMovie.story!.outro_image_url!,
+                                  title: `${currentMovie.title} — Outro picture`,
+                                  prompt: outroImageGenerationPrompt(currentMovie.story),
+                                  overlayText: currentMovie.story?.epilogue || "",
+                                })
+                              }
                             >
                               <Image
                                 source={{
@@ -4522,7 +4519,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   {currentMovie.story.epilogue}
                                 </Text>
                               </View>
-                            </View>
+                            </TouchableOpacity>
                           ) : (
                             <View style={styles.carouselLockedBox}>
                               <Text
@@ -4634,6 +4631,28 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           setPreviewAudioUrl(activeFinalSong || null);
                           setPreviewTitle(
                             `${currentMovie.title} (Final ${masterCutLabel})`,
+                          );
+                          const scenePrompts = Array.from(
+                            { length: totalScenesInCarousel },
+                            (_, index) => {
+                              const sceneIndex = index + 1;
+                              const prompt =
+                                currentMovie.story?.scene_inputs?.[
+                                  String(sceneIndex)
+                                ]?.trim() ||
+                                movieAnalysisScene(
+                                  currentMovie.story,
+                                  sceneIndex,
+                                )?.video_prompt?.trim();
+                              return prompt
+                                ? `Scene ${sceneIndex}: ${prompt}`
+                                : "";
+                            },
+                          ).filter(Boolean);
+                          setPreviewPrompt(
+                            scenePrompts.join("\n\n") ||
+                              currentMovie.story?.seed_text?.trim() ||
+                              "",
                           );
                           setPreviewWatermarked(Boolean(watermarkedVideo));
                           setPreviewIsMasterCut(true);
@@ -5337,6 +5356,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           audioUrl={previewAudioUrl}
           clipUrls={currentMovieClips}
           title={previewTitle}
+          prompt={previewPrompt}
           watermarked={previewWatermarked}
           canSave={previewIsMasterCut}
           showSaveButton={!previewIsMasterCut}
@@ -5350,10 +5370,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewShot1Url(null);
             setPreviewShot2Url(null);
             setPreviewAudioUrl(null);
+            setPreviewPrompt("");
             setPreviewWatermarked(false);
             setPreviewIsMasterCut(false);
             setPreviewSceneIndex(undefined);
           }}
+        />
+      )}
+      {previewStoryImage && (
+        <StoryImagePreviewModal
+          imageUrl={previewStoryImage.imageUrl}
+          title={previewStoryImage.title}
+          prompt={previewStoryImage.prompt}
+          overlayText={previewStoryImage.overlayText}
+          onClose={() => setPreviewStoryImage(null)}
         />
       )}
     </View>

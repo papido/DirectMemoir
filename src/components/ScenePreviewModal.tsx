@@ -24,6 +24,7 @@ interface ScenePreviewModalProps {
   shot2VideoUrl?: string | null;
   audioUrl?: string | null;
   title: string;
+  prompt?: string | null;
   watermarked?: boolean;
   canSave?: boolean;
   showSaveButton?: boolean;
@@ -41,6 +42,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   shot2VideoUrl,
   audioUrl,
   title,
+  prompt,
   watermarked = false,
   canSave = false,
   showSaveButton = canSave,
@@ -275,6 +277,15 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
               />
             </View>
 
+            {prompt?.trim() ? (
+              <View style={previewStyles.promptContainer}>
+                <Text style={previewStyles.promptLabel}>PROMPT</Text>
+                <ScrollView style={previewStyles.promptScroll} nestedScrollEnabled showsVerticalScrollIndicator>
+                  <Text style={previewStyles.promptText}>{prompt.trim()}</Text>
+                </ScrollView>
+              </View>
+            ) : null}
+
           </ScrollView>
         </TouchableOpacity>
       </TouchableOpacity>
@@ -373,5 +384,26 @@ const previewStyles = StyleSheet.create({
   video: {
     width: "100%",
     height: "100%",
+  },
+  promptContainer: {
+    borderRadius: THEME.radius.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.surfaceSubtle,
+    padding: 12,
+    marginTop: 2,
+  },
+  promptScroll: { maxHeight: 180 },
+  promptLabel: {
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+    marginBottom: 6,
+  },
+  promptText: {
+    color: THEME.colors.text,
+    fontSize: 13,
+    lineHeight: 19,
   },
 });

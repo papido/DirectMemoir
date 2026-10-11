@@ -1360,7 +1360,7 @@ async function generateMedia(req: Request): Promise<Response> {
           sceneStartingImage = introSceneReferenceUrl;
           charAnchor = isComposedIntroReference
             ? compositeCharacterAnchor
-            : "Use the intro photo as the exact starting frame and preserve its same indoor location throughout the shot. Place exactly one person in that room, facing the camera; keep all other people offscreen.";
+            : "Use the intro photo as the exact starting frame and preserve its same location throughout the shot, whether indoors or outdoors. Place exactly one person in that setting, facing the camera; keep all other people offscreen.";
         } else if (isFriendsHighlights) {
           if (isRealPhotoUrl(characterA)) {
             sceneStartingImage = characterA;

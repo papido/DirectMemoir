@@ -323,8 +323,7 @@ def stitch_master_film(
                 all_clips_normalized = False
                 normalized_video_paths.append(clip_path)
 
-        # Still cards are rendered as two-second video clips. The intro stays
-        # image-only; the outro retains its lesson text.
+        # Still cards are rendered as two-second video clips. The outro keeps its lesson text.
         def render_story_card(image_url: str, label: str, text: str) -> str:
             if not image_url or (label != "intro" and not text):
                 raise RuntimeError(f"Missing {label} image or text")
