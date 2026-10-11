@@ -1,8 +1,9 @@
-import { Alert, Linking, Platform, Share } from "react-native";
+import { Alert, Linking, Platform, Share, type AlertButton } from "react-native";
 import * as LinkingExpo from "expo-linking";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library/legacy";
+import * as Sharing from "expo-sharing";
 import { StoryRoom } from "../types";
 import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
@@ -158,9 +159,9 @@ export function formatNudgeMessage(
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
     : isFriendScene
-      ? "24s Friend-Scene"
+      ? "25s Friend-Scene"
       : room.scene_count === 4
-        ? "24s Micro-Scene"
+        ? "25s Micro-Scene"
         : "19s Micro-Scene";
   const sceneSeconds = 5;
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
@@ -431,7 +432,7 @@ export interface PromptAndSaveVideoParams {
   onStartSaving?: () => void;
   onFinishSaving?: () => void;
   onSuccess?: (isWatermarked: boolean) => void;
-  onError?: (error: string) => void;
+  onError?: (error: string) => boolean | void;
 }
 
 /**
@@ -547,6 +548,30 @@ export function promptAndSaveVideo({
     "_",
   );
 
+  const prepareWatermarkedVideo = async (): Promise<string> => {
+    const existingWatermarkedUrl =
+      watermarkedUrl ||
+      (isWatermarked || targetUrl.includes("_watermarked") ? targetUrl : null);
+    if (
+      existingWatermarkedUrl &&
+      existingWatermarkedUrl !== "master_stitched_playlist" &&
+      existingWatermarkedUrl.startsWith("http")
+    ) {
+      return existingWatermarkedUrl;
+    }
+
+    const generatedUrl = await requestStitchedVideo({
+      clipUrls: [targetUrl],
+      audioUrl,
+      roomId,
+      movieId,
+      projectType,
+      isWatermarked: true,
+    });
+    if (!generatedUrl) throw new Error("Could not prepare the watermarked video.");
+    return generatedUrl;
+  };
+
   const executeSave = async (isWatermarkedChoice: boolean) => {
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
@@ -555,21 +580,7 @@ export function promptAndSaveVideo({
       let saveUrl = targetUrl;
 
       if (isWatermarkedChoice) {
-        // If we already have a pre-rendered watermarked URL that is a real single MP4, use it
-        if (
-          (watermarkedUrl || (isWatermarked || targetUrl.includes("_watermarked") ? targetUrl : null)) &&
-          (watermarkedUrl || targetUrl) !== "master_stitched_playlist" &&
-          (watermarkedUrl || targetUrl).startsWith("http")
-        ) {
-          saveUrl = watermarkedUrl || targetUrl;
-        } else {
-          // Request cloud FFmpeg worker to burn DirectMemoir preview watermark into video
-          const generatedUrl = await requestStitchedVideo({
-            clipUrls: [targetUrl], audioUrl, roomId, movieId, projectType, isWatermarked: true,
-          });
-          if (!generatedUrl) throw new Error("Could not prepare the watermarked video.");
-          saveUrl = generatedUrl;
-        }
+        saveUrl = await prepareWatermarkedVideo();
       } else {
         if ((isWatermarked || targetUrl.includes("_watermarked")) &&
             (!clipUrls || clipUrls.filter(Boolean).length === 0)) {
@@ -617,8 +628,37 @@ export function promptAndSaveVideo({
         setTimeout(() => usePaywallStore.getState().openPaywall(), 0);
         return;
       }
-      Alert.alert("Save Error", message);
-      onError?.(message);
+      const handledByCaller = onError?.(message) === true;
+      if (!handledByCaller) Alert.alert("Save Error", message);
+    } finally {
+      onFinishSaving?.();
+    }
+  };
+
+  const executeShareWatermarked = async () => {
+    try {
+      onStartSaving?.();
+      const videoUrl = await prepareWatermarkedVideo();
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error("Video sharing is unavailable on this device.");
+      }
+
+      const safeName = `${cleanTitle}_Preview_${Date.now()}.mp4`;
+      const baseDirectory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+      if (!baseDirectory) throw new Error("Could not access temporary storage to share the video.");
+      const localUri = `${baseDirectory}${safeName}`;
+      const download = await FileSystem.downloadAsync(videoUrl, localUri);
+      if (download.status !== 200) {
+        throw new Error(`Could not download the watermarked video (${download.status}).`);
+      }
+
+      await Sharing.shareAsync(download.uri, {
+        mimeType: "video/mp4",
+        UTI: "public.movie",
+        dialogTitle: `Share ${title}`,
+      });
+    } catch (err: any) {
+      Alert.alert("Share Error", err?.message || "Could not share the watermarked video.");
     } finally {
       onFinishSaving?.();
     }
@@ -642,21 +682,34 @@ export function promptAndSaveVideo({
     return;
   }
 
+  const saveOptions: AlertButton[] = [
+    {
+      text: "Share Watermarked",
+      onPress: () => void executeShareWatermarked(),
+    },
+    {
+      text: "Save Watermarked (Free)",
+      style: "default" as const,
+      onPress: () => executeSave(true),
+    },
+    {
+      text: "Remove Watermark (1 Credit)",
+      style: "default" as const,
+      onPress: handleCleanCut,
+    },
+  ];
+  if (Platform.OS !== "android") {
+    saveOptions.unshift({
+      text: "Cancel",
+      style: "cancel" as const,
+      onPress: () => undefined,
+    });
+  }
+
   Alert.alert(
     "🎬 Save Video",
-    `Save "${title}" with the DirectMemoir watermark for free, or remove the watermark for 1 credit?`,
-    [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Save Watermarked (Free)",
-        style: "default",
-        onPress: () => executeSave(true),
-      },
-      {
-        text: "Remove Watermark (1 Credit)",
-        style: "default",
-        onPress: handleCleanCut,
-      },
-    ],
+    `Share or save "${title}" with the DirectMemoir watermark, or remove the watermark for 1 credit?`,
+    saveOptions,
+    { cancelable: true },
   );
 }

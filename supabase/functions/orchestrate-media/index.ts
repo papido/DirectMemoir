@@ -440,27 +440,112 @@ async function generateMedia(req: Request): Promise<Response> {
     // A clean download is rendered only after the save choice has reserved one
     // credit in generationGuard. It does not replace the watermarked master.
     if (body.exportClean === true || body.exportWatermarked === true) {
-      const movieId = targetMovieId || roomId;
-      const clips = Array.isArray(body.clipUrls) ? body.clipUrls : [];
-      const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
+      let movieId = targetMovieId || roomId;
+      const requestedClips = Array.isArray(body.clipUrls) ? body.clipUrls : [];
+      const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
+      const { data: requestedExportStory, error: exportStoryError } = await supabase
+        .from("micro_scene_stories")
+        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips")
+        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (exportStoryError) throw exportStoryError;
+      let exportStory = requestedExportStory;
+      // A stale client can submit an old movie ID. If this room has exactly
+      // one saved movie, it is unambiguous to recover that movie's own source
+      // record instead of rejecting clips that are still present in storage.
+      if (body.exportClean === true && !exportStory) {
+        const { data: roomMovies, error: roomMoviesError } = await supabase
+          .from("micro_scene_stories")
+          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips")
+          .eq("room_id", roomId)
+          .limit(2);
+        if (roomMoviesError) throw roomMoviesError;
+        if (roomMovies?.length === 1 && typeof roomMovies[0].movie_id === "string") {
+          movieId = roomMovies[0].movie_id;
+          exportStory = roomMovies[0];
+          console.warn(
+            `[orchestrate-media] Clean export recovered the sole saved movie record for room ${roomId}`,
+          );
+        }
+      }
       const allowedPath = `/rooms/${roomId}/movies/${movieId}/`;
+      const savedScenesByIndex = new Map<number, string>();
+      for (const [sceneKey, scene] of Object.entries(exportStory?.scene_clips || {})) {
+        const sceneIndex = Number((scene as any)?.turn_index) || Number(sceneKey);
+        const clipUrl = (scene as any)?.clip_video_url;
+        if (Number.isInteger(sceneIndex) && sceneIndex >= 1 &&
+            typeof clipUrl === "string" && clipUrl) {
+          savedScenesByIndex.set(sceneIndex, clipUrl);
+        }
+      }
+      if (movieId === roomId && Array.isArray(room.block_video_urls)) {
+        room.block_video_urls.forEach((url: unknown, index: number) => {
+          if (typeof url === "string" && url && !savedScenesByIndex.has(index + 1)) {
+            savedScenesByIndex.set(index + 1, url);
+          }
+        });
+      }
+      const savedSceneIndices = [...savedScenesByIndex.keys()].sort((a, b) => a - b);
+      const canonicalClips = savedSceneIndices.map((index) => savedScenesByIndex.get(index)!);
+      const canonicalSetIsComplete = canonicalClips.length > 1 &&
+        canonicalClips.length <= 6 &&
+        savedSceneIndices.every((index, position) => index === position + 1);
+      // The client can hold stale URLs or an incomplete clip list after a
+      // re-stitch. For a complete multi-scene clean export, use this movie's
+      // contiguous saved scene records as the source of truth. Room-level
+      // scene_count can lag behind a movie's own saved scene records.
+      const clips = body.exportClean === true && canonicalSetIsComplete
+        ? canonicalClips
+        : requestedClips;
+      const storedMovieSceneUrls = new Set(
+        [...canonicalClips, ...(Array.isArray(room.block_video_urls) ? room.block_video_urls : [])]
+          .filter((url: unknown): url is string => typeof url === "string"),
+      );
       const sourceBases = [
         Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL"),
         `${supabaseUrl}/storage/v1/object/public/story-media`,
       ].filter(Boolean).map((base) => base!.replace(/\/$/, ""));
       const isOwnedSource = (url: unknown): boolean => {
-        if (typeof url !== "string" || !sourceBases.some((base) => url.startsWith(`${base}/`))) return false;
+        if (typeof url !== "string") return false;
         try {
-          const path = new URL(url).pathname;
-          return path.startsWith(allowedPath) || path.includes(allowedPath) ||
-            (movieId === roomId && /\/(?:scene_\d+_|master_film_)/.test(path) &&
-              path.includes(`/rooms/${roomId}/`));
+          const parsedUrl = new URL(url);
+          if (parsedUrl.protocol !== "https:") return false;
+          const path = parsedUrl.pathname;
+          const isConfiguredStorageUrl = sourceBases.some((base) => url.startsWith(`${base}/`));
+          const isStoredRoomScene = storedMovieSceneUrls.has(url) &&
+            path.includes(`/rooms/${roomId}/`) && /\/scene_\d+_[^/]+\.mp4$/i.test(path);
+          if (!isConfiguredStorageUrl && !isStoredRoomScene) return false;
+          const belongsToMovieFolder = path.startsWith(allowedPath) || path.includes(allowedPath);
+          const belongsToPrimaryRoomFolder = movieId === roomId &&
+            /\/(?:scene_\d+_|master_film_)/.test(path) &&
+            path.includes(`/rooms/${roomId}/`);
+          // Older independent movies could publish their scene under the
+          // primary movie's folder. Accept only URLs persisted on this movie's
+          // own scene row, and only when the object is still in this room.
+          return belongsToMovieFolder || belongsToPrimaryRoomFolder || isStoredRoomScene;
         } catch { return false; }
       };
-      if (!movieIdPattern.test(movieId) || clips.length < 1 || clips.length > 6 ||
-          (body.exportWatermarked === true && clips.length !== 1) ||
-          clips.some((url: unknown) => !isOwnedSource(url))) {
-        return Response.json({ error: "The source scenes are unavailable for a clean export." }, { status: 400, headers: corsHeaders });
+      const invalidSourceClipIndices = clips
+        .map((url: unknown, index: number) => isOwnedSource(url) ? null : index + 1)
+        .filter((index: number | null): index is number => index !== null);
+      const validationIssues: string[] = [];
+      if (!movieIdPattern.test(movieId)) validationIssues.push("invalid_movie_id");
+      if (clips.length < 1 || clips.length > 6) validationIssues.push("invalid_clip_count");
+      if (body.exportWatermarked === true && clips.length !== 1) validationIssues.push("watermarked_export_requires_one_clip");
+      if (invalidSourceClipIndices.length > 0) validationIssues.push("unverified_source_clips");
+      if (validationIssues.length > 0) {
+        console.warn("[orchestrate-media] Clean export rejected before Modal worker", {
+          roomId,
+          movieId,
+          requestedClipCount: requestedClips.length,
+          savedSceneCount: canonicalClips.length,
+          selectedClipCount: clips.length,
+          canonicalSetIsComplete,
+          invalidSourceClipIndices,
+          validationIssues,
+        });
+        return Response.json({
+          error: `Clean export validation failed before the Modal worker (${validationIssues.join(", ")}; saved scenes: ${canonicalClips.length}; requested clips: ${requestedClips.length}; selected clips: ${clips.length}; invalid source positions: ${invalidSourceClipIndices.join(",") || "none"}).`,
+        }, { status: 400, headers: corsHeaders });
       }
       const { data: usage, error: usageError } = await supabase
         .from("movie_stitch_usage")
@@ -479,11 +564,6 @@ async function generateMedia(req: Request): Promise<Response> {
         // to the clean save; re-encoding would shorten the generated scene.
         return Response.json({ success: true, exportUrl: clips[0] }, { headers: corsHeaders });
       }
-      const { data: exportStory, error: exportStoryError } = await supabase
-        .from("micro_scene_stories")
-        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue")
-        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
-      if (exportStoryError) throw exportStoryError;
       const modalRes = await fetch(modalFfmpegWebhook, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1512,7 +1592,7 @@ async function generateMedia(req: Request): Promise<Response> {
         const videoRes = await fetch(newlyRenderedUrl);
         if (!videoRes.ok) throw new Error(`Generated clip download failed (${videoRes.status}).`);
         const videoBuffer = await videoRes.arrayBuffer();
-        const movieId = room.movie_id || roomId;
+        const movieId = targetMovieId || room.movie_id || roomId;
         const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
         storedVideoUrl = await uploadToR2({
           key: storagePath,

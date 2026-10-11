@@ -211,7 +211,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <View style={styles.projectTypeInfoRow}>
             <Clock size={13} color="#8B5CF6" />
             <Text style={styles.projectTypeInfoText}>
-              Four 5-second scenes with an intro and outro make a 24-second movie.
+              Four 5-second scenes with an intro and outro make a 25-second movie.
             </Text>
           </View>
         </View>

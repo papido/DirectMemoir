@@ -1603,7 +1603,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   );
   const masterCutDuration = Math.round(
     sceneCutDuration + (hasStoryCards ? 4 : 0),
-  );
+  ) + (requiredScenes === 4 && hasStoryCards ? 1 : 0);
   const masterCutLabel = isFriendsHighlights
     ? "All Scenes Master Cut"
     : `${masterCutDuration}s Master Cut`;
@@ -2565,6 +2565,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       return;
     }
 
+    const sourceClipUrls =
+      clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips;
+
     promptAndSaveVideo({
       videoUrl,
       watermarkedUrl,
@@ -2573,7 +2576,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       roomId: selectedRoom?.id,
       movieId: currentMovie?.id,
       projectType: currentMovie?.project_type,
-      clipUrls: clipUrls && clipUrls.length > 0 ? clipUrls : currentMovieClips,
+      clipUrls: sourceClipUrls,
       audioUrl: audioUrl || activeFinalSong,
       autoWatermarked,
       isFinalStitch,
@@ -5072,7 +5075,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 <View style={[styles.newMovieFormatOption, styles.newMovieFormatOptionActive]}>
-                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 24s</Text>
+                  <Text style={styles.newMovieFormatTitle}>Friend-Scene · 25s</Text>
                   <Text style={styles.newMovieFormatDescription}>
                     Four 5-second scenes. One simple prompt per scene.
                   </Text>
