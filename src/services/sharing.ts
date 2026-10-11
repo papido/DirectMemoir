@@ -461,26 +461,51 @@ export async function requestStitchedVideo({
     const r = (Math.random() * 16) | 0;
     return (c === "x" ? r : (r & 3) | 8).toString(16);
   });
-  const { data, error } = await supabase.functions.invoke("orchestrate-media", {
-    headers: { Authorization: `Bearer ${session.access_token}` },
-    body: {
-      requestId, roomId, movieId: movieId || roomId, projectType,
-      clipUrls: videoClips, audioUrl,
-      exportWatermarked: isWatermarked,
-      exportClean: !isWatermarked,
-    },
-  });
-  await useAuthStore.getState().refreshProfile();
-  if (error || data?.success !== true || !data?.exportUrl) {
-    let message = data?.error || "Could not prepare the video.";
-    const context = (error as any)?.context;
-    if (context && typeof context.json === "function") {
-      const payload = await context.json().catch(() => null);
-      if (payload?.error) message = payload.error;
+  const body = {
+    requestId, roomId, movieId: movieId || roomId, projectType,
+    clipUrls: videoClips, audioUrl,
+    exportWatermarked: isWatermarked,
+    exportClean: !isWatermarked,
+  };
+  const deadline = Date.now() + 10 * 60 * 1000 + 15_000;
+
+  try {
+    while (true) {
+      const { data, error } = await supabase.functions.invoke("orchestrate-media", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body,
+      });
+
+      if (error) {
+        let message = data?.error || "Could not prepare the video.";
+        const context = (error as any)?.context;
+        if (context && typeof context.json === "function") {
+          const payload = await context.json().catch(() => null);
+          if (payload?.error) message = payload.error;
+        }
+        throw new Error(message);
+      }
+
+      if (data?.success === true && data?.exportUrl) {
+        return data.exportUrl;
+      }
+
+      // Metered exports may return HTTP 202 while the Edge Function finishes
+      // the FFmpeg render in the background. Repeating the same request ID is
+      // a status poll, so it cannot reserve another credit or start a duplicate.
+      if (data?.status === "in_progress") {
+        if (Date.now() >= deadline) {
+          throw new Error("Video export timed out. Please try saving again.");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        continue;
+      }
+
+      throw new Error(data?.error || "Could not prepare the video.");
     }
-    throw new Error(message);
+  } finally {
+    await useAuthStore.getState().refreshProfile();
   }
-  return data.exportUrl;
 }
 
 /**
