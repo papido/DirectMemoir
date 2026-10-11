@@ -8,6 +8,7 @@ import {
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
+  "Cache-Control": "no-store",
   "Access-Control-Allow-Headers": "authorization, apikey, x-client-info, content-type",
 };
 const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
@@ -224,23 +225,44 @@ Deno.serve(async (req) => {
       .select("*").eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
     if (lookupError) throw lookupError;
 
-    if (body.action === "set_custom_intro_image") {
+    if (["get_personal_picture", "set_personal_picture", "set_custom_intro_image"].includes(body.action)) {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
-      const imageUrl = body.imageUrl;
-      if (imageUrl !== null &&
-          (typeof imageUrl !== "string" || !/^https:\/\//i.test(imageUrl))) {
-        return reply({ error: "A hosted image URL or null is required" }, 400);
+      if (body.action === "set_custom_intro_image") {
+        return reply({ error: "Update the app to use private personal pictures." }, 409);
       }
-      if (imageUrl !== null) {
-        const checked = await admin.rpc("get_image_publication_access", { p_url: imageUrl });
-        if (checked.error || checked.data !== true) return reply({ error: "Photo safety check required. Upload the photo again." }, 422);
+      const pictures = admin.from("personal_scene_pictures");
+      if (body.action === "set_personal_picture") {
+        const path = body.storagePath;
+        const previous = await admin.from("personal_scene_pictures").select("storage_path")
+          .eq("user_id", auth.user.id).eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+        if (previous.error) throw previous.error;
+        if (path !== null && (typeof path !== "string" ||
+            !path.startsWith(`${auth.user.id}/${roomId}/`) || path.includes("..") ||
+            !/\/[0-9a-f-]{36}\.jpg$/i.test(path))) {
+          return reply({ error: "A private upload from your account is required." }, 400);
+        }
+        if (path === null) {
+          const removed = await pictures.delete().eq("user_id", auth.user.id).eq("room_id", roomId).eq("movie_id", movieId);
+          if (removed.error) throw removed.error;
+        } else {
+          const check = await admin.storage.from("personal-scene-pictures").download(path);
+          if (check.error) return reply({ error: "Private picture not found. Upload it again." }, 422);
+          const saved = await pictures.upsert({ user_id: auth.user.id, room_id: roomId, movie_id: movieId,
+            storage_path: path, updated_at: new Date().toISOString() });
+          if (saved.error) throw saved.error;
+        }
+        if (previous.data?.storage_path && previous.data.storage_path !== path) {
+          const cleanup = await admin.storage.from("personal-scene-pictures").remove([previous.data.storage_path]);
+          if (cleanup.error) console.warn("Private picture cleanup failed:", cleanup.error.message);
+        }
       }
-      const { data: story, error } = await admin.from("micro_scene_stories").update({
-        custom_intro_image_url: imageUrl,
-        updated_at: new Date().toISOString(),
-      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
-      if (error) throw error;
-      return reply({ story });
+      const personal = await admin.from("personal_scene_pictures").select("storage_path")
+        .eq("user_id", auth.user.id).eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (personal.error) throw personal.error;
+      if (!personal.data) return reply({ picture: null });
+      const signed = await admin.storage.from("personal-scene-pictures").createSignedUrl(personal.data.storage_path, 3600);
+      if (signed.error) throw signed.error;
+      return reply({ picture: { imageUrl: signed.data.signedUrl, referenceId: personal.data.storage_path } });
     }
 
     if (body.action === "retry_outro") {

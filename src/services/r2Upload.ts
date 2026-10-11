@@ -75,3 +75,19 @@ export async function uploadLocalMediaToR2(
   if (!response.ok) throw new Error(`R2 upload failed (${response.status})`);
   return data.publicUrl;
 }
+
+/** Moderated upload to private storage. Signed URLs stay out of shared crew data. */
+export async function uploadPrivateSceneReference(client: SupabaseClient, roomId: string, uri: string) {
+  const jpeg = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], {
+    compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true,
+  });
+  if (!jpeg.base64 || jpeg.base64.length > 8_000_000) throw new Error("Photo is too large.");
+  const { data, error } = await client.functions.invoke("r2-upload-url", {
+    body: { roomId, kind: "personal_reference", imageBase64: jpeg.base64 },
+  });
+  if (error || !data?.publicUrl || !data?.referencePath) {
+    const details = await (error as any)?.context?.json?.().catch(() => null);
+    throw new Error(details?.error ?? data?.error ?? "Private picture upload failed.");
+  }
+  return { imageUrl: data.publicUrl as string, referenceId: data.referencePath as string };
+}

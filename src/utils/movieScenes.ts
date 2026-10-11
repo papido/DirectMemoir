@@ -41,6 +41,43 @@ export function movieClipUrl(
   return url;
 }
 
+/** Resolve a clip only when its stored scene number agrees with the requested slot. */
+export function movieClipUrlForScene(
+  url: unknown,
+  roomId: string,
+  movieId: string,
+  sceneIndex: number,
+): string | null {
+  const clip = movieClipUrl(url, roomId, movieId);
+  if (!clip) return null;
+  const sceneMatch = clip.match(/(?:^|\/)scene_(\d+)_/i);
+  return sceneMatch && Number(sceneMatch[1]) !== sceneIndex ? null : clip;
+}
+
+/** Recover scene positions from clip names if a serialized array was compacted. */
+export function movieSceneBlockUrl(
+  blocks: readonly unknown[],
+  roomId: string,
+  movieId: string,
+  sceneIndex: number,
+): string | null {
+  const ownedBlocks = blocks
+    .map((block) => movieClipUrl(block, roomId, movieId))
+    .filter((block): block is string => Boolean(block));
+  const sceneSpecificBlock = ownedBlocks.find((block) => {
+    const sceneMatch = block.match(/(?:^|\/)scene_(\d+)_/i);
+    return sceneMatch && Number(sceneMatch[1]) === sceneIndex;
+  });
+  if (sceneSpecificBlock) return sceneSpecificBlock;
+
+  return movieClipUrlForScene(
+    blocks[sceneIndex - 1],
+    roomId,
+    movieId,
+    sceneIndex,
+  );
+}
+
 /** Earlier app versions also kept the full scene in shot_1_video_url. */
 export function recoverMovieSceneClip(
   turn: { shot_1_video_url?: unknown } | null | undefined,

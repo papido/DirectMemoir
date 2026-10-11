@@ -28,6 +28,7 @@ export interface ReferenceComposition {
   person_image_url: string;
   pipeline_version: 1;
   instance_id: number;
+  reference_path?: string;
 }
 
 /** A composition must explicitly belong to the current movie's source images.
@@ -335,6 +336,10 @@ async function generateMedia(req: Request): Promise<Response> {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    const { data: actor, error: actorError } = await supabase.auth.getUser(
+      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+    );
+    if (actorError || !actor?.user) throw new Error("Session expired");
     const body = await req.json().catch(() => ({}));
     const {
       roomId,
@@ -783,24 +788,35 @@ async function generateMedia(req: Request): Promise<Response> {
     }
     currentBlockTurns = [targetTurn];
     const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
-      .select("movie_analysis, blueprint, intro_image_url, custom_intro_image_url, scene_clips")
+      .select("movie_analysis, blueprint, intro_image_url, scene_clips")
       .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
     if (sceneStoryError) throw sceneStoryError;
     if (isFriendScene && !sceneStory?.intro_image_url) throw new Error("Friend-Scene needs its intro photo before rendering.");
     const movieAnalysis = sceneStory?.movie_analysis;
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
     const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
+    // Never use the shared movie's legacy picture or a client-supplied user ID.
+    const personal = await supabase.from("personal_scene_pictures").select("storage_path")
+      .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    if (personal.error) throw personal.error;
+    let privateReferenceUrl: string | null = null;
+    const privatePath = targetTurn.reference_composition?.reference_path;
+    if (targetTurn.reference_composition) {
+      if (!personal.data || !privatePath?.startsWith(`${actor.user.id}/${roomId}/`) ||
+          privatePath.includes("..") || !/\/[0-9a-f-]{36}\.jpg$/i.test(privatePath)) {
+        throw new Error("Prepare your own private picture again before rendering.");
+      }
+      const signed = await supabase.storage.from("personal-scene-pictures").createSignedUrl(privatePath, 3600);
+      if (signed.error) throw signed.error;
+      privateReferenceUrl = signed.data.signedUrl;
+    }
     const { imageUrl: introSceneReferenceUrl, isComposite: isComposedIntroReference } = resolveIntroSceneReference({
       enabled: !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene),
       introImageUrl: typeof sceneStory?.intro_image_url === "string" ? sceneStory.intro_image_url : null,
-      personImageUrl: typeof sceneStory?.custom_intro_image_url === "string" ? sceneStory.custom_intro_image_url : null,
-      references: targetTurn.reference_image_urls,
+      personImageUrl: personal.data?.storage_path || null,
+      references: privateReferenceUrl ? [privateReferenceUrl] : targetTurn.reference_image_urls,
       composition: targetTurn.reference_composition,
-      isManagedReference: (url) => {
-        if (!url.startsWith("https://") || !isR2PublicUrl(url)) return false;
-        try { return new URL(url).pathname.includes(`/reference-images/${roomId}/`); }
-        catch { return false; }
-      },
+      isManagedReference: (url) => Boolean(privateReferenceUrl && url === privateReferenceUrl),
     });
     const compositeCharacterAnchor = "Use the combined reference as the exact starting frame. Preserve the person's facial features, hairstyle, skin tone, clothing, and identity, and preserve the generated background's setting, lighting, colors, and composition. Animate the person already present; do not add a duplicate person.";
     const storyContext = movieAnalysis ? [
@@ -1076,6 +1092,10 @@ async function generateMedia(req: Request): Promise<Response> {
     const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
 
     for (const referenceUrl of [characterA, characterB].filter(Boolean)) {
+      // This exact URL was signed above from the authenticated owner's private
+      // upload. Private originals and composites are moderated on upload and
+      // their rotating signed URLs must never enter the public-image registry.
+      if (isComposedIntroReference && referenceUrl === privateReferenceUrl) continue;
       const checked = await supabase.rpc("get_image_publication_access", { p_url: referenceUrl });
       if (checked.error || checked.data !== true) throw new Error("Photo safety check required. Update the app and upload your photo again.");
     }
@@ -1505,17 +1525,13 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
 
-    const { data: actor, error: actorError } = await supabase.auth.getUser(
-      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
-    );
-    if (actorError || !actor?.user) throw new Error("Session expired");
-
     const savedScene = {
       ...targetTurn, room_id: roomId, user_id: actor.user.id,
       turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
       shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
       last_frame_url: null, generated_at: generatedAt,
-      reference_image_urls: introSceneReferenceUrl ? [introSceneReferenceUrl] : targetTurn.reference_image_urls,
+      reference_image_urls: isComposedIntroReference ? [sceneStory.intro_image_url] : introSceneReferenceUrl ? [introSceneReferenceUrl] : targetTurn.reference_image_urls,
+      reference_composition: undefined,
     };
     const { error: saveSceneError } = await supabase.rpc("save_generated_movie_scene", {
       p_room_id: roomId, p_movie_id: targetMovieId || roomId,

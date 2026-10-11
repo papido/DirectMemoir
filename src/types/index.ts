@@ -150,6 +150,8 @@ export interface SceneReferenceComposition {
   person_image_url: string;
   pipeline_version: 1;
   instance_id: number;
+  /** Private storage path; never persist its signed download URL in crew data. */
+  reference_path?: string;
 }
 
 export interface StoryTurn {

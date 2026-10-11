@@ -262,7 +262,17 @@ def stitch_master_film(
         # 1. Download all scene video clips
         local_video_paths = []
         normalized_video_paths = []
+        all_clips_normalized = True
         concat_list_file = os.path.join(tmp_dir, "concat_list.txt")
+
+        def watermark_filter() -> str:
+            return (
+                "drawtext="
+                "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+                "text='Made by DirectMemoir':fontcolor=white:fontsize=15:"
+                "box=1:boxcolor=black@0.55:boxborderw=6:"
+                "x=w-tw-16:y=h-th-16"
+            )
 
         for idx, url in enumerate(video_clip_urls):
             clip_path = os.path.join(tmp_dir, f"clip_{idx}.mp4")
@@ -292,11 +302,14 @@ def stitch_master_film(
                 "pad=854:480:(ow-iw)/2:(oh-ih)/2,"
                 "setsar=1,setdar=16/9,fps=25"
             )
+            if is_watermarked:
+                geometry_filter += "," + watermark_filter()
             norm_cmd = [
                 "ffmpeg", "-y", "-i", clip_path,
                 "-vf", geometry_filter,
                 "-metadata:s:v:0", "rotate=0",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+                "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2",
                 norm_path,
             ]
@@ -304,7 +317,10 @@ def stitch_master_film(
                 subprocess.run(norm_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 normalized_video_paths.append(norm_path)
             except Exception as norm_err:
+                if is_watermarked:
+                    raise RuntimeError(f"Could not prepare watermarked scene {idx + 1}") from norm_err
                 print(f"⚠️ Normalization notice on clip {idx}, using original: {norm_err}")
+                all_clips_normalized = False
                 normalized_video_paths.append(clip_path)
 
         # Still cards are rendered as two-second video clips. The intro stays
@@ -347,10 +363,14 @@ def stitch_master_film(
                     "shadowcolor=black@0.8:shadowx=2:shadowy=2:"
                     "x=(w-text_w)/2:y=(h-text_h)/2"
                 )
+            if is_watermarked:
+                video_filter += "," + watermark_filter()
             subprocess.run([
                 "ffmpeg", "-y", "-loop", "1", "-framerate", "25", "-i", image_path,
                 "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-t", "2", "-vf", video_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-t", "2", "-vf", video_filter,
+                "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+                "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-shortest", card_path,
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return card_path
@@ -377,21 +397,10 @@ def stitch_master_film(
             except Exception as a_err:
                 print(f"Audio download notice, continuing with video audio: {a_err}")
 
-        # 4. Concatenate scenes (with optional burned-in watermark filter)
+        # 4. Concatenate scenes without another video encode. Scenes and story
+        # cards already share a normalized format; watermarking is applied in
+        # that first encode so the final stitch can preserve those video packets.
         final_mp4_path = os.path.join(tmp_dir, "master_film.mp4")
-        
-        # Keep the small corner watermark on free stitched exports without
-        # changing the scenes' dimensions or sample aspect ratio.
-        final_video_filters = []
-        if is_watermarked:
-            final_video_filters.append(
-                "drawtext="
-                "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                "text='Made by DirectMemoir':fontcolor=white:fontsize=15:"
-                "box=1:boxcolor=black@0.55:boxborderw=6:"
-                "x=w-tw-16:y=h-th-16"
-            )
-        final_video_filter = ",".join(final_video_filters)
 
         concat_cmd = [
             "ffmpeg", "-y",
@@ -402,14 +411,15 @@ def stitch_master_film(
         if audio_path:
             concat_cmd.extend(["-i", audio_path])
 
-        if final_video_filter:
-            concat_cmd.extend(["-vf", final_video_filter])
-
-        concat_cmd.extend([
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart"
-        ])
+        if all_clips_normalized:
+            concat_cmd.extend(["-c:v", "copy"])
+        else:
+            # Rare fallback when a clean scene could not be normalized.
+            concat_cmd.extend([
+                "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+                "-pix_fmt", "yuv420p",
+            ])
+        concat_cmd.extend(["-movflags", "+faststart"])
 
         if audio_path:
             concat_cmd.extend(["-c:a", "aac", "-b:a", "320k"])

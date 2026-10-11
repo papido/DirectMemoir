@@ -74,11 +74,14 @@ import { movieAnalysisScene } from "../utils/movieAnalysis";
 import {
   createMicroSceneStory,
   refreshSoloFriendScene,
-  saveCustomIntroImage,
+  savePersonalScenePicture,
+  loadPersonalScenePicture,
+  type PersonalScenePicture,
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 import { PersonSelectionModal } from "../components/PersonSelectionModal";
+import { uploadPrivateSceneReference } from "../services/r2Upload";
 import type { ExtractedPerson } from "../../modules/scene-reference-composer";
 import {
   invalidateSceneReferenceCache,
@@ -178,6 +181,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onBack,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
+  const currentAccountId = useAuthStore((s) => s.session?.user?.id as string | undefined);
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } =
     useRoomStore();
@@ -276,13 +280,34 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [movieStoryError, setMovieStoryError] = useState<string | null>(null);
   const [movieStoryRetry, setMovieStoryRetry] = useState(0);
   const generatedIntroImage = loadedMovieStory?.intro_image_url || null;
-  const customIntroImage = loadedMovieStory?.custom_intro_image_url || null;
+  const [personalPicture, setPersonalPicture] = useState<{
+    ownerId: string; movieId: string; picture: PersonalScenePicture | null;
+  } | null>(null);
+  const ownPicture = personalPicture?.ownerId === currentAccountId &&
+    personalPicture?.movieId === `${room.id}:${activeMovieId}` ? personalPicture.picture : null;
+  const customIntroImage = ownPicture?.imageUrl || null;
+  const [isLoadingPersonalPicture, setIsLoadingPersonalPicture] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setPersonalPicture(null);
+    setIsLoadingPersonalPicture(false);
+    if (!currentAccountId || isFriendsHighlights || !loadedMovieStory) return;
+    const ownerId = currentAccountId;
+    setIsLoadingPersonalPicture(true);
+    void loadPersonalScenePicture(room.id, activeMovieId).then((picture) => {
+      if (!cancelled) setPersonalPicture({ ownerId, movieId: `${room.id}:${activeMovieId}`, picture });
+    }).catch(() => {
+      // Render reloads the private picture and reports errors before generation.
+    }).finally(() => { if (!cancelled) setIsLoadingPersonalPicture(false); });
+    return () => { cancelled = true; };
+  }, [currentAccountId, room.id, activeMovieId, isFriendsHighlights, Boolean(loadedMovieStory)]);
   const loadedIntroImage = generatedIntroImage;
-  const referenceCacheScope = `${room.id}:${activeMovieId}`;
+  const referenceCacheScope = `${currentAccountId}:${room.id}:${activeMovieId}`;
+  useEffect(() => () => { void invalidateSceneReferenceCache(referenceCacheScope); }, [referenceCacheScope]);
   const previousReferenceSourcesRef = React.useRef({
     scope: referenceCacheScope,
     intro: generatedIntroImage,
-    person: customIntroImage,
+    person: ownPicture?.referenceId || null,
   });
 
   const finishPersonSelection = (id: number | null) => {
@@ -312,7 +337,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     if (
       previous.scope !== referenceCacheScope ||
       previous.intro !== generatedIntroImage ||
-      previous.person !== customIntroImage
+      previous.person !== (ownPicture?.referenceId || null)
     ) {
       preparationControllerRef.current?.abort();
       finishPersonSelection(null);
@@ -322,9 +347,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     previousReferenceSourcesRef.current = {
       scope: referenceCacheScope,
       intro: generatedIntroImage,
-      person: customIntroImage,
+      person: ownPicture?.referenceId || null,
     };
-  }, [referenceCacheScope, generatedIntroImage, customIntroImage]);
+  }, [referenceCacheScope, generatedIntroImage, ownPicture?.referenceId]);
 
   useEffect(() => {
     setLoadedMovieStory(room.story || null);
@@ -412,7 +437,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       } else if (isFriendsHighlights && isTargetRetake) {
         // For Retake in Friends Highlights: retrieve the past picture for this scene!
         try {
-          const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${targetSceneIdx}`;
+          const sceneCharKey = `@cinerelay_scene_char_${currentAccountId}_${room.id}_${activeMovieId}_${targetSceneIdx}`;
           const rawScene = await AsyncStorage.getItem(sceneCharKey);
           if (rawScene && isMounted) {
             const parsed = JSON.parse(rawScene);
@@ -454,7 +479,7 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         }
       } else {
         try {
-          const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+          const movieCharKey = `@cinerelay_movie_chars_${currentAccountId}_${room.id}_${activeMovieId}`;
           const stored = await AsyncStorage.getItem(movieCharKey);
           if (stored && isMounted) {
             const parsed = JSON.parse(stored);
@@ -1173,6 +1198,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       return;
     }
     // 1. Credit Check: Render/retake requires 1 credit
+    if (isLoadingPersonalPicture) {
+      Alert.alert("Picture Loading", "Please wait for your picture to finish loading.");
+      return;
+    }
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
     if (currentCredits < 1) {
       Alert.alert(
@@ -1264,6 +1293,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     const controller = new AbortController();
     preparationControllerRef.current = controller;
     try {
+      const pictureOwnerId = currentAccountId;
+      const renderPicture = isMicroSceneFirst
+        ? await loadPersonalScenePicture(room.id, activeMovieId) : null;
+      if (useAuthStore.getState().session?.user?.id !== pictureOwnerId || controller.signal.aborted) {
+        throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
+      }
       let photoForScene = isMicroSceneFirst
         ? introSceneReference
         : !isFriendsHighlights && currentTurnIndex > 1
@@ -1280,73 +1315,40 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
       if (
         isMicroSceneFirst &&
-        customIntroImage &&
+        renderPicture &&
         generatedIntroImage &&
         !useGeneratedIntroOnly
       ) {
-        // Keep the exact person selection and reference for retakes, including
-        // after restarting the app. Both sources must still match this movie.
-        const savedTurn =
-          loadedMovieStory?.scene_clips?.[String(currentTurnIndex)];
-        let savedReference = savedTurn?.reference_image_urls?.[0];
-        let savedComposition = savedTurn?.reference_composition;
-        if (!savedComposition) {
-          try {
-            const raw = await AsyncStorage.getItem(
-              `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
-            );
-            const saved = raw ? JSON.parse(raw) : null;
-            savedReference = saved?.character_a_url;
-            savedComposition = saved?.reference_composition;
-          } catch {
-            /* Preparing a fresh reference remains available. */
-          }
-        }
-        if (controller.signal.aborted || !mountedRef.current) return;
-        if (
-          savedComposition?.kind === "person_composite" &&
-          savedComposition.pipeline_version === 1 &&
-          Number.isInteger(savedComposition.instance_id) &&
-          savedComposition.instance_id > 0 &&
-          savedComposition.intro_image_url === generatedIntroImage &&
-          savedComposition.person_image_url === customIntroImage &&
-          savedReference?.startsWith("https://") &&
-          (await hasReadableImage(savedReference))
-        ) {
-          photoForScene = savedReference;
-          shotData = { ...shotData, reference_composition: savedComposition };
-          setComposedReferencePreview(savedReference);
-        } else {
-          const prepared = await prepareSceneReference({
-            roomId: room.id,
-            scope: referenceCacheScope,
-            introImageUrl: generatedIntroImage,
-            personImageUrl: customIntroImage,
-            signal: controller.signal,
-            selectPerson: (people) =>
-              new Promise<number | null>((resolve) => {
-                if (controller.signal.aborted || !mountedRef.current) {
-                  resolve(null);
-                  return;
-                }
-                personSelectionResolverRef.current = resolve;
-                setPersonChoices(people);
-              }),
-            onStage: (stage) => {
-              if (!controller.signal.aborted && mountedRef.current)
-                setReferenceStage(stage);
-            },
-            onPreview: (uri) => {
-              if (!controller.signal.aborted && mountedRef.current)
-                setComposedReferencePreview(uri);
-            },
-          });
-          photoForScene = prepared.imageUrl;
-          shotData = {
-            ...shotData,
-            reference_composition: prepared.composition,
-          };
-        }
+        const prepared = await prepareSceneReference({
+          roomId: room.id,
+          scope: referenceCacheScope,
+          introImageUrl: generatedIntroImage,
+          personImageUrl: renderPicture.imageUrl,
+          personReferenceId: renderPicture.referenceId,
+          signal: controller.signal,
+          selectPerson: (people) =>
+            new Promise<number | null>((resolve) => {
+              if (controller.signal.aborted || !mountedRef.current) {
+                resolve(null);
+                return;
+              }
+              personSelectionResolverRef.current = resolve;
+              setPersonChoices(people);
+            }),
+          onStage: (stage) => {
+            if (!controller.signal.aborted && mountedRef.current)
+              setReferenceStage(stage);
+          },
+          onPreview: (uri) => {
+            if (!controller.signal.aborted && mountedRef.current)
+              setComposedReferencePreview(uri);
+          },
+        });
+        photoForScene = prepared.localUri;
+        shotData = {
+          ...shotData,
+          reference_composition: prepared.composition,
+        };
       }
       if (controller.signal.aborted || !mountedRef.current) return;
       if (!(await hasReadableImage(photoForScene))) {
@@ -1357,6 +1359,11 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         return;
       }
 
+      // Only the generated intro is saved in shared movie/turn caches. The server
+      // resolves the private composite from its owner-bound storage path.
+      if (shotData?.reference_composition?.reference_path && generatedIntroImage) {
+        photoForScene = generatedIntroImage;
+      }
       let finalCharA = photoForScene;
       if (
         finalCharA &&
@@ -1450,7 +1457,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
       // Save characters to persistent movie storage WITHOUT destroying original lead character photo
       try {
-        const movieCharKey = `@cinerelay_movie_chars_${room.id}_${activeMovieId}`;
+        const movieCharKey = `@cinerelay_movie_chars_${currentAccountId}_${room.id}_${activeMovieId}`;
         const existingRaw = await AsyncStorage.getItem(movieCharKey);
         const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
         const originalA =
@@ -1486,7 +1493,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
       // Save scene-specific character photo for retakes
       try {
-        const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
+        const sceneCharKey = `@cinerelay_scene_char_${currentAccountId}_${room.id}_${activeMovieId}_${currentTurnIndex}`;
         await AsyncStorage.setItem(
           sceneCharKey,
           JSON.stringify({
@@ -1692,8 +1699,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           return cleaned;
         };
         const keys = [
-          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
-          `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`,
+          `@cinerelay_movie_chars_${currentAccountId}_${room.id}_${activeMovieId}`,
+          `@cinerelay_scene_char_${currentAccountId}_${room.id}_${activeMovieId}_${currentTurnIndex}`,
           `@cinerelay_short_movies_${room.id}`,
         ];
         await Promise.all(
@@ -1840,7 +1847,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       if (shouldSaveAsLeadPhoto) {
         // 1. Save to movie-specific storage
         await AsyncStorage.setItem(
-          `@cinerelay_movie_chars_${room.id}_${activeMovieId}`,
+          `@cinerelay_movie_chars_${currentAccountId}_${room.id}_${activeMovieId}`,
           JSON.stringify(movieCharData),
         );
 
@@ -1866,7 +1873,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
       // Save scene-specific character details for retake
       try {
-        const sceneCharKey = `@cinerelay_scene_char_${room.id}_${activeMovieId}_${currentTurnIndex}`;
+        const sceneCharKey = `@cinerelay_scene_char_${currentAccountId}_${room.id}_${activeMovieId}_${currentTurnIndex}`;
         await AsyncStorage.setItem(
           sceneCharKey,
           JSON.stringify({
@@ -1898,33 +1905,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       );
     } finally {
       setIsSavingChar(false);
-    }
-  };
-
-  const applyCustomIntroStory = async (story: MicroSceneStory) => {
-    setLoadedMovieStory(story);
-    useRoomStore.setState((state) => ({
-      activeRoom:
-        state.activeRoom?.id === room.id
-          ? { ...state.activeRoom, story }
-          : state.activeRoom,
-    }));
-
-    try {
-      const moviesKey = `@cinerelay_short_movies_${room.id}`;
-      const storedMovies = await AsyncStorage.getItem(moviesKey);
-      if (storedMovies) {
-        const movies = JSON.parse(storedMovies) as Array<Record<string, any>>;
-        const updatedMovies = movies.map((movie) =>
-          movie.id === activeMovieId ? { ...movie, story } : movie,
-        );
-        await AsyncStorage.setItem(moviesKey, JSON.stringify(updatedMovies));
-      }
-    } catch (storageError) {
-      console.warn(
-        "Could not update cached custom intro picture:",
-        storageError,
-      );
     }
   };
 
@@ -1962,13 +1942,13 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       const imageUri = !result.canceled ? result.assets?.[0]?.uri : undefined;
       if (!imageUri) return;
 
-      const imageUrl = await uploadReferenceImage(room.id, imageUri, 99);
-      const { story } = await saveCustomIntroImage(
-        room.id,
-        activeMovieId,
-        imageUrl,
-      );
-      await applyCustomIntroStory(story);
+      const ownerId = currentAccountId;
+      const uploaded = await uploadPrivateSceneReference(supabase, room.id, imageUri);
+      if (useAuthStore.getState().session?.user?.id !== ownerId) return;
+      const picture = await savePersonalScenePicture(room.id, activeMovieId, uploaded.referenceId);
+      if (useAuthStore.getState().session?.user?.id === ownerId && ownerId) {
+        setPersonalPicture({ ownerId, movieId: `${room.id}:${activeMovieId}`, picture });
+      }
     } catch (error) {
       Alert.alert(
         "Picture Upload Failed",
@@ -1982,7 +1962,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleAddCustomIntroImage = () => {
-    if (isSavingCustomIntroImage || renderSubmissionRef.current) return;
+    if (isSavingCustomIntroImage || isLoadingPersonalPicture || renderSubmissionRef.current) return;
     Alert.alert("Add Your Picture", "Choose how to add your picture.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -2005,12 +1985,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       return;
     setIsSavingCustomIntroImage(true);
     try {
-      const { story } = await saveCustomIntroImage(
-        room.id,
-        activeMovieId,
-        null,
-      );
-      await applyCustomIntroStory(story);
+      const ownerId = currentAccountId;
+      await savePersonalScenePicture(room.id, activeMovieId, null);
+      if (useAuthStore.getState().session?.user?.id === ownerId) setPersonalPicture(null);
     } catch (error) {
       Alert.alert(
         "Picture Removal Failed",
@@ -2456,12 +2433,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         Your Picture
                       </Text>
                       <Text style={styles.modalSelectedSubText}>
-                        Your person will be extracted for the scene.
+                        Only you can see this picture. It will be used in your scene.
                       </Text>
                     </View>
                     <TouchableOpacity
                       onPress={handleRemoveCustomIntroImage}
-                      disabled={isSavingCustomIntroImage || isSubmittingRender}
+                      disabled={isSavingCustomIntroImage || isSubmittingRender || isLoadingPersonalPicture}
                       activeOpacity={0.8}
                       accessibilityRole="button"
                       accessibilityLabel="Remove your picture"
@@ -2514,7 +2491,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       opacity: isSavingCustomIntroImage ? 0.65 : 1,
                     }}
                     onPress={handleAddCustomIntroImage}
-                    disabled={isSavingCustomIntroImage || isSubmittingRender}
+                    disabled={isSavingCustomIntroImage || isSubmittingRender || isLoadingPersonalPicture}
                     activeOpacity={0.8}
                     accessibilityRole="button"
                     accessibilityLabel="Add your own picture using gallery or camera"
@@ -2540,7 +2517,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     </Text>
                   </TouchableOpacity>
                 )}
-                {composedReferencePreview && (
+                {composedReferencePreview && previousReferenceSourcesRef.current.scope === referenceCacheScope && (
                   <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
                     <Text
                       style={[

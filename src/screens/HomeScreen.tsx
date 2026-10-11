@@ -132,10 +132,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }
       }
     } else {
-      Alert.alert(
-        "Room Not Found",
-        `Could not find room with code "${cleanCode}". Please verify the code or invite link.`,
-      );
+      const joinError = useRoomStore.getState().error;
+      if (joinError === "ROOM_NOT_FOUND") {
+        Alert.alert(
+          "Room Not Found",
+          `Could not find room with code "${cleanCode}". Please verify the code or invite link.`,
+        );
+      } else {
+        const title =
+          joinError === "This crew is unavailable to your account."
+            ? "Crew unavailable"
+            : joinError?.includes("maximum limit") || joinError?.includes("Room is full")
+              ? "Crew Full"
+              : "Unable to Join Room";
+        Alert.alert(title, joinError || "Unable to join this crew right now.");
+      }
     }
   };
 

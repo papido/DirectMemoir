@@ -93,6 +93,44 @@ interface RoomState {
 
 export const useRoomStore = create<RoomState>((set, get) => {
   let activeChannel: any = null;
+  const authOwnerId = (authState: ReturnType<typeof useAuthStore.getState>) =>
+    authState.session?.user?.id ?? authState.user?.id ?? null;
+  let roomsOwnerId = authOwnerId(useAuthStore.getState());
+  let roomFetchVersion = 0;
+  let roomsCacheHydratedForUserId: string | null = null;
+
+  const resetRoomStateForOwner = (ownerId: string | null) => {
+    roomsOwnerId = ownerId;
+    roomFetchVersion += 1;
+    roomsCacheHydratedForUserId = null;
+    if (activeChannel) {
+      void supabase.removeChannel(activeChannel);
+      activeChannel = null;
+    }
+    set({
+      activeRoom: null,
+      turns: [],
+      members: [],
+      userRooms: [],
+      completedFilms: [],
+      isLoading: false,
+      isGenerating: false,
+      generatingSceneIndex: null,
+      generatingMovieId: null,
+      generationStage: 0,
+      generationProgress: "",
+      extractedFrames: [],
+      error: null,
+    });
+  };
+
+  useAuthStore.subscribe((authState, previousAuthState) => {
+    const nextUserId = authOwnerId(authState);
+    const previousUserId = authOwnerId(previousAuthState);
+    if (nextUserId === previousUserId) return;
+
+    resetRoomStateForOwner(nextUserId);
+  });
 
   return {
     activeRoom: null,
@@ -110,8 +148,27 @@ export const useRoomStore = create<RoomState>((set, get) => {
     error: null,
 
     fetchUserRooms: async () => {
-      const user = useAuthStore.getState().user;
-      if (!user) return;
+      const authState = useAuthStore.getState();
+      const user = authState.user;
+      const sessionUserId = authState.session?.user?.id;
+      if (!user || (sessionUserId && sessionUserId !== user.id)) {
+        if (!user && !sessionUserId && roomsOwnerId !== null) {
+          resetRoomStateForOwner(null);
+        }
+        return;
+      }
+
+      if (roomsOwnerId !== user.id) {
+        resetRoomStateForOwner(user.id);
+      }
+
+      const fetchVersion = ++roomFetchVersion;
+      const isCurrentFetch = () =>
+        roomFetchVersion === fetchVersion &&
+        roomsOwnerId === user.id &&
+        useAuthStore.getState().user?.id === user.id &&
+        (!useAuthStore.getState().session?.user?.id ||
+          useAuthStore.getState().session?.user?.id === user.id);
 
       const storageKey = getUserRoomsStorageKey(user.id);
 
@@ -119,9 +176,14 @@ export const useRoomStore = create<RoomState>((set, get) => {
       let cachedRooms: StoryRoom[] = [];
       try {
         const stored = await AsyncStorage.getItem(storageKey);
+        if (!isCurrentFetch()) return;
         if (stored) {
           cachedRooms = JSON.parse(stored);
-          if (Array.isArray(cachedRooms) && cachedRooms.length > 0) {
+          if (
+            roomsCacheHydratedForUserId !== user.id &&
+            Array.isArray(cachedRooms) &&
+            cachedRooms.length > 0
+          ) {
             const active = cachedRooms.filter((r) => r.status !== "completed");
             const completed = cachedRooms.filter(
               (r) => r.status === "completed",
@@ -129,11 +191,13 @@ export const useRoomStore = create<RoomState>((set, get) => {
             set({ userRooms: active, completedFilms: completed });
           }
         }
+        if (isCurrentFetch()) roomsCacheHydratedForUserId = user.id;
       } catch (cacheErr) {
         console.warn("Failed to read cached user rooms:", cacheErr);
       }
 
       try {
+        if (!isCurrentFetch()) return;
         set({ isLoading: true });
 
         // Query rooms created by the user or where the user is a member
@@ -142,39 +206,48 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const isUuidUser =
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
             user.id,
-          );
+        );
         if (isUuidUser) {
-          const { data: memberRoomData } = await supabase
+          const { data: memberRoomData, error: memberRoomError } = await supabase
             .from("room_members")
             .select("room_id")
             .eq("user_id", user.id);
 
-          const memberRoomIds = (memberRoomData || []).map(
-            (m: any) => m.room_id,
-          );
-
-          // Fetch story rooms
-          let query = supabase
-            .from("story_rooms")
-            .select("*")
-            .order("created_at", { ascending: false });
-
-          if (memberRoomIds.length > 0) {
-            query = query.or(
-              `created_by.eq.${user.id},id.in.(${memberRoomIds.join(",")})`,
+          if (memberRoomError) {
+            console.warn(
+              "fetchUserRooms membership query notice:",
+              memberRoomError.message,
             );
-          } else {
-            query = query.eq("created_by", user.id);
-          }
+          } else if (isCurrentFetch()) {
+            const memberRoomIds = (memberRoomData || []).map(
+              (m: any) => m.room_id,
+            );
 
-          const { data, error } = await query;
-          if (data && !error) {
-            remoteRooms = data;
-            remoteLoadSucceeded = true;
-          } else if (error) {
-            console.warn("fetchUserRooms remote query notice:", error.message);
+            // Fetch rooms owned by this user or joined through room_members.
+            let query = supabase
+              .from("story_rooms")
+              .select("*")
+              .order("created_at", { ascending: false });
+
+            if (memberRoomIds.length > 0) {
+              query = query.or(
+                `created_by.eq.${user.id},id.in.(${memberRoomIds.join(",")})`,
+              );
+            } else {
+              query = query.eq("created_by", user.id);
+            }
+
+            const { data, error } = await query;
+            if (data && !error && isCurrentFetch()) {
+              remoteRooms = data;
+              remoteLoadSucceeded = true;
+            } else if (error) {
+              console.warn("fetchUserRooms remote query notice:", error.message);
+            }
           }
         }
+
+        if (!isCurrentFetch()) return;
 
         // Auto-sync any legacy locally created rooms that have IDs starting with 'room_'
         for (const localR of cachedRooms) {
@@ -245,6 +318,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           return dateB - dateA;
         });
 
+        if (!isCurrentFetch()) return;
         if (mergedRooms.length > 0) {
           const completed = mergedRooms.filter((r) => r.status === "completed");
           const active = mergedRooms.filter((r) => r.status !== "completed");
@@ -262,7 +336,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
           // Persist merged rooms back to AsyncStorage
           await AsyncStorage.setItem(storageKey, JSON.stringify(mergedRooms));
-        } else if (remoteLoadSucceeded || cachedRooms.length === 0) {
+        } else if (remoteLoadSucceeded) {
           set({ userRooms: [], completedFilms: [], activeRoom: null, turns: [], members: [] });
           if (remoteLoadSucceeded) {
             await AsyncStorage.setItem(storageKey, "[]");
@@ -271,7 +345,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
       } catch (err) {
         console.warn("fetchUserRooms error:", err);
       } finally {
-        set({ isLoading: false });
+        if (isCurrentFetch()) set({ isLoading: false });
       }
     },
 
@@ -454,6 +528,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         set({ isLoading: true, error: null });
 
         let targetRoom: StoryRoom | null = null;
+        let joinedViaRpc = false;
 
         // Step 1: Attempt to call join_room_v2 RPC (handles prefix code, full UUID, profiles, and room_members)
         try {
@@ -466,14 +541,12 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
           if (/restricted by moderation|suspended by moderation/i.test(error?.message || "")) {
             set({ error: error!.message });
-            Alert.alert("Crew unavailable", error!.message);
             return false;
           }
 
           if (data?.error === "user_blocked" || /user_blocked|blocked relationship/i.test(error?.message || "")) {
             const message = "You can't join this room because of a block between members.";
             set({ isLoading: false, error: message });
-            Alert.alert("Unable to Join Room", message);
             return false;
           }
 
@@ -482,16 +555,15 @@ export const useRoomStore = create<RoomState>((set, get) => {
               isLoading: false,
               error: data?.message || `Room is full (Max ${MAX_CREW_MEMBERS} members)`,
             });
-            Alert.alert(
-              "Crew Full",
-              data?.message ||
-                `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
-            );
             return false;
           }
 
           if (!error && data?.success && data?.room) {
             targetRoom = data.room as StoryRoom;
+            // join_room_v2 already writes room_members and updates turn_order.
+            // Repeating that write below uses a client upsert (INSERT ... UPDATE)
+            // and can fail when the RPC-created membership conflicts with the row.
+            joinedViaRpc = true;
           }
         } catch (rpcErr) {
           console.warn("join_room_v2 RPC call notice:", rpcErr);
@@ -551,11 +623,12 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
         if (!targetRoom) {
           console.warn("joinRoomById: Room not found for code:", cleanCode);
+          set({ error: "ROOM_NOT_FOUND" });
           return false;
         }
 
         // Step 4: Ensure user profile and membership record exist in DB
-        try {
+        if (!joinedViaRpc) try {
           // Auth creates the profile; clients cannot insert balances.
 
           const { data: existingMember } = await supabase
@@ -578,10 +651,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 error:
                   `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
               });
-              Alert.alert(
-                "Crew Limit Reached",
-                `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
-              );
               return false;
             }
           }
@@ -608,19 +677,16 @@ export const useRoomStore = create<RoomState>((set, get) => {
             ? String(dbErr.message) : String(dbErr);
           if (/restricted by moderation|suspended by moderation|row-level security|permission denied/i.test(dbMessage)) {
             set({ error: "This crew is unavailable to your account." });
-            Alert.alert("Crew unavailable", "This crew is unavailable to your account.");
             return false;
           }
           if (/user_blocked|blocked relationship/i.test(dbMessage)) {
             const message = "You can't join this room because of a block between members.";
             set({ isLoading: false, error: message });
-            Alert.alert("Unable to Join Room", message);
             return false;
           }
           if (/crew_limit_reached|maximum limit of \d+/i.test(dbMessage)) {
             const message = `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`;
             set({ isLoading: false, error: message });
-            Alert.alert("Crew Limit Reached", message);
             return false;
           }
           console.warn(
@@ -691,6 +757,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         return true;
       } catch (err: any) {
         console.warn("joinRoomById error:", err);
+        set({ error: err?.message || "Unable to join this crew right now." });
         return false;
       } finally {
         set({ isLoading: false });
@@ -698,7 +765,16 @@ export const useRoomStore = create<RoomState>((set, get) => {
     },
 
     loadRoomDetails: async (roomId: string) => {
-      const currentUser = useAuthStore.getState().user;
+      const authStateAtStart = useAuthStore.getState();
+      const currentUser = authStateAtStart.user;
+      const ownerIdAtStart = authOwnerId(authStateAtStart);
+      const isCurrentUserContext = () => {
+        const authState = useAuthStore.getState();
+        return (
+          authOwnerId(authState) === ownerIdAtStart &&
+          (authState.user?.id ?? null) === (currentUser?.id ?? null)
+        );
+      };
       try {
         if (!get().activeRoom) {
           set({ isLoading: true });
@@ -709,16 +785,26 @@ export const useRoomStore = create<RoomState>((set, get) => {
           .select("*")
           .eq("id", roomId)
           .maybeSingle();
+        if (!isCurrentUserContext()) return;
 
         // A successful empty response is authoritative: deleted, restricted,
         // or no longer a member. Do not revive the room from local cache.
         if (!room && !roomError) {
           set((state) => ({
             userRooms: state.userRooms.filter((item) => item.id !== roomId),
+            completedFilms: state.completedFilms.filter(
+              (item) => item.id !== roomId,
+            ),
             ...(state.activeRoom?.id === roomId ? { activeRoom: null, turns: [], members: [], extractedFrames: [] } : {}),
           }));
           await AsyncStorage.removeItem(`@cinerelay_short_movies_${roomId}`);
-          if (currentUser) await AsyncStorage.setItem(getUserRoomsStorageKey(currentUser.id), JSON.stringify(get().userRooms));
+          if (currentUser) {
+            const { userRooms, completedFilms } = get();
+            await AsyncStorage.setItem(
+              getUserRoomsStorageKey(currentUser.id),
+              JSON.stringify([...userRooms, ...completedFilms]),
+            );
+          }
           return;
         }
 
@@ -732,10 +818,12 @@ export const useRoomStore = create<RoomState>((set, get) => {
           .from("room_members")
           .select("*, profile:profiles(*)")
           .eq("room_id", roomId);
+        if (!isCurrentUserContext()) return;
 
         if (room) {
           const currentActiveRoom = get().activeRoom;
           const isViewingIndependentMovie = Boolean(
+            currentActiveRoom?.id === roomId &&
             currentActiveRoom?.movie_id &&
             currentActiveRoom.movie_id !== roomId,
           );
@@ -811,12 +899,16 @@ export const useRoomStore = create<RoomState>((set, get) => {
             // Guard: If the room was deleted or left while loadRoomDetails was in flight, do not resurrect it
             const wasRemovedLocally =
               !state.userRooms.some((r) => r.id === room.id) &&
+              !state.completedFilms.some((r) => r.id === room.id) &&
               state.activeRoom?.id !== room.id;
             if (wasRemovedLocally) {
               return state;
             }
 
             const existsInUserRooms = state.userRooms.some(
+              (r) => r.id === room.id,
+            );
+            const existsInCompletedFilms = state.completedFilms.some(
               (r) => r.id === room.id,
             );
             const userBelongsToRoom =
@@ -828,13 +920,26 @@ export const useRoomStore = create<RoomState>((set, get) => {
               ? state.userRooms.map((r) =>
                   r.id === room.id ? { ...r, ...room } : r,
                 )
-              : userBelongsToRoom
+              : userBelongsToRoom && room.status !== "completed"
                 ? [room, ...state.userRooms]
                 : state.userRooms;
+            const nextCompletedFilms = existsInCompletedFilms
+              ? state.completedFilms.map((r) =>
+                  r.id === room.id ? { ...r, ...room } : r,
+                )
+              : userBelongsToRoom && room.status === "completed"
+                ? [room, ...state.completedFilms]
+                : state.completedFilms;
 
             return {
-              activeRoom: { ...room, movie_id: currentActiveRoom?.movie_id },
+              activeRoom: {
+                ...room,
+                movie_id: isViewingIndependentMovie
+                  ? currentActiveRoom?.movie_id
+                  : room.movie_id,
+              },
               userRooms: nextUserRooms,
+              completedFilms: nextCompletedFilms,
               turns: mergedTurns,
               members: memberList,
               extractedFrames: frames,
@@ -844,9 +949,10 @@ export const useRoomStore = create<RoomState>((set, get) => {
           if (currentUser) {
             try {
               const storageKey = getUserRoomsStorageKey(currentUser.id);
+              const { userRooms, completedFilms } = get();
               await AsyncStorage.setItem(
                 storageKey,
-                JSON.stringify(get().userRooms),
+                JSON.stringify([...userRooms, ...completedFilms]),
               );
             } catch (saveErr) {
               console.warn(
@@ -857,7 +963,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         } else {
           // Check if the room exists in local userRooms (e.g. for guest rooms or before sync)
-          const localRoom = get().userRooms.find((r) => r.id === roomId);
+          const localRoom =
+            get().userRooms.find((r) => r.id === roomId) ||
+            get().completedFilms.find((r) => r.id === roomId);
           if (localRoom) {
             set({
               activeRoom: localRoom,
@@ -886,19 +994,24 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         }
       } catch (err) {
+        if (!isCurrentUserContext()) return;
         console.warn("loadRoomDetails error:", err);
         const localRoom = get().userRooms.find((r) => r.id === roomId);
         if (localRoom) {
           set({ activeRoom: localRoom });
         }
       } finally {
-        if (get().isLoading) {
+        if (isCurrentUserContext() && get().isLoading) {
           set({ isLoading: false });
         }
       }
     },
 
     subscribeToRoom: (roomId: string) => {
+      const subscribedUserId = authOwnerId(useAuthStore.getState());
+      const isCurrentSubscription = () =>
+        roomsOwnerId === subscribedUserId &&
+        authOwnerId(useAuthStore.getState()) === subscribedUserId;
       if (activeChannel) {
         supabase.removeChannel(activeChannel);
       }
@@ -914,6 +1027,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             filter: `id=eq.${roomId}`,
           },
           (payload) => {
+            if (!isCurrentSubscription()) return;
             const updated = payload.new as StoryRoom;
             set((state) => ({
               activeRoom:
@@ -953,7 +1067,11 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 .from("room_members")
                 .select("*, profile:profiles(*)")
                 .eq("room_id", roomId);
-              if (updatedMembers && updatedMembers.length > 0) {
+              if (
+                isCurrentSubscription() &&
+                updatedMembers &&
+                updatedMembers.length > 0
+              ) {
                 set({ members: updatedMembers });
               }
             } catch (e) {
@@ -962,6 +1080,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           },
         )
         .on("broadcast", { event: "member_joined" }, (payload) => {
+          if (!isCurrentSubscription()) return;
           const newMember = payload?.payload?.member;
           if (newMember) {
             set((state) => {
@@ -983,6 +1102,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             filter: `room_id=eq.${roomId}`,
           },
           (payload) => {
+            if (!isCurrentSubscription()) return;
             if (payload.eventType === "DELETE") {
               const oldId = (payload.old as any)?.id;
               set((state) => ({
@@ -1768,16 +1888,33 @@ export const useRoomStore = create<RoomState>((set, get) => {
     updateRoom: async (roomId: string, updates: Partial<StoryRoom>) => {
       const user = useAuthStore.getState().user;
       set((state) => {
-        const updatedUserRooms = state.userRooms.map((r) =>
-          r.id === roomId ? { ...r, ...updates } : r,
-        );
+        const existingRoom =
+          state.userRooms.find((r) => r.id === roomId) ||
+          state.completedFilms.find((r) => r.id === roomId) ||
+          (state.activeRoom?.id === roomId ? state.activeRoom : null);
+        const updatedRoom = existingRoom
+          ? { ...existingRoom, ...updates }
+          : ({ id: roomId, ...updates } as StoryRoom);
+        const isCompleted = updatedRoom.status === "completed";
+        const updatedUserRooms = isCompleted
+          ? state.userRooms.filter((r) => r.id !== roomId)
+          : state.userRooms.map((r) =>
+              r.id === roomId ? updatedRoom : r,
+            );
+        const updatedCompletedFilms = isCompleted
+          ? [
+              updatedRoom,
+              ...state.completedFilms.filter((r) => r.id !== roomId),
+            ]
+          : state.completedFilms.filter((r) => r.id !== roomId);
         const updatedActiveRoom =
           state.activeRoom && state.activeRoom.id === roomId
-            ? { ...state.activeRoom, ...updates }
+            ? updatedRoom
             : state.activeRoom;
 
         return {
           userRooms: updatedUserRooms,
+          completedFilms: updatedCompletedFilms,
           activeRoom: updatedActiveRoom,
         };
       });
@@ -1785,9 +1922,12 @@ export const useRoomStore = create<RoomState>((set, get) => {
       // Persist to local storage
       if (user) {
         try {
-          const currentRooms = get().userRooms;
+          const { userRooms, completedFilms } = get();
           const storageKey = getUserRoomsStorageKey(user.id);
-          await AsyncStorage.setItem(storageKey, JSON.stringify(currentRooms));
+          await AsyncStorage.setItem(
+            storageKey,
+            JSON.stringify([...userRooms, ...completedFilms]),
+          );
         } catch (saveErr) {
           console.warn(
             "Failed to persist updated room to local storage:",

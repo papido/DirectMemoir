@@ -166,9 +166,20 @@ support for it; other stages use Apple's default device selection. Processing
 runs off the UI thread. The visible cutout is centered near the bottom of the
 intro background, with its original pose and proportions preserved.
 
-Both source images remain unchanged. The resulting JPEG goes through the existing
-R2 reference uploader and is saved with the scene's source metadata for rendering
-and retakes. Removing a picture or changing the intro invalidates the local
+Your Picture is personal to each signed-in user and movie. Originals and combined
+references pass moderation and are stored in the private `personal-scene-pictures`
+Supabase bucket, with owner-only database and Storage access. Signed download
+URLs stay out of shared movie records and caches. Crew members still see generated
+scenes and the completed movie, including the person rendered into them.
+
+Deploy `20261011101119_private_personal_scene_pictures.sql` and the
+`micro-scene-story`, `r2-upload-url`, and `orchestrate-media` functions together
+with the updated client. Old shared pictures are cleared; users must upload their
+own picture again because the previous record did not identify its owner.
+Previously public R2 files and already downloaded copies are not erased by this
+migration.
+
+Both source images remain unchanged during composition. Removing a picture or changing the intro invalidates the local
 composition cache. Preparation errors and cancellation stop before the metered
 render request is submitted. Source pictures already use the existing cloud
 upload flow; extraction and compositing themselves run locally.
@@ -309,30 +320,30 @@ Micro-Scene story and card generation requires the OpenAI and R2 secrets.
 
 ### 4. Deploy Supabase Backend
 
-To deploy the Modal FFmpeg worker and `orchestrate-media` together, install the
+Authenticate with the Supabase CLI, then apply pending database migrations before
+deploying the Edge Functions:
+
+```bash
+supabase db push --linked
+supabase functions deploy --project-ref xglkynabkhbusmgsnnga
+```
+
+To also deploy the Modal FFmpeg worker and media Edge Functions, install the
 Modal CLI (for example, with `brew install modal`), authenticate with Modal and
-the Supabase CLI, then run:
+the Supabase CLI, and run:
 
 ```bash
 npm run deploy:media
 ```
 
-The script deploys the worker first, followed by the linked Supabase function.
+This script deploys the worker and media functions; it does not apply database
+migrations. Run `supabase db push --linked` first. The migration
+`20261011103206_validate_only_new_image_publications.sql` prevents unchanged
+photos from blocking credit deductions or scene reservations with a false
+“Photo safety check required” alert. Newly published images still require safety
+approval.
+
 Micro-Scene clips are generated and stitched at 480p in a 16:9 frame.
-
-To apply the database schema, RLS policies, triggers, and functions to your
-Supabase project:
-
-```bash
-# Push database migrations
-supabase db push
-
-# Deploy Edge Functions
-supabase functions deploy orchestrate-media --no-verify-jwt
-supabase functions deploy micro-scene-story
-supabase functions deploy delete-short-movie --no-verify-jwt
-supabase functions deploy revenuecat-webhook --no-verify-jwt
-```
 
 New movies use Friend-Scene only. The New Movie modal accepts a plot, and one
 `gpt-5.6-luna` call returns an original title, four scene ideas, and a short

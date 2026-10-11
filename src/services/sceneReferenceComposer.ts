@@ -3,7 +3,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import NativeComposer, {
   type ExtractedPerson,
 } from "../../modules/scene-reference-composer";
-import { uploadReferenceImage } from "./supabase";
+import { supabase } from "./supabase";
+import { uploadPrivateSceneReference } from "./r2Upload";
 import type { SceneReferenceComposition } from "../types";
 
 export type SceneReferenceStage = "Downloading pictures…" | "Extracting person…" |
@@ -59,6 +60,7 @@ export async function prepareSceneReference(options: {
   scope: string;
   introImageUrl: string;
   personImageUrl: string;
+  personReferenceId: string;
   signal: AbortSignal;
   selectPerson: (people: ExtractedPerson[]) => Promise<number | null>;
   onStage: (stage: SceneReferenceStage) => void;
@@ -74,7 +76,7 @@ export async function prepareSceneReference(options: {
   if (!capabilities.supported || !NativeComposer) {
     throw new SceneReferenceError("UNSUPPORTED", capabilities.reason || "Picture blending is unavailable on this device.");
   }
-  const key = JSON.stringify([scope, introImageUrl, personImageUrl, 1]);
+  const key = JSON.stringify([scope, introImageUrl, options.personReferenceId, 1]);
   const cached = cache.get(key);
   if (cached && (await FileSystem.getInfoAsync(cached.reference.localUri)).exists) {
     checkCancelled();
@@ -136,7 +138,8 @@ export async function prepareSceneReference(options: {
     checkCancelled();
     options.onPreview(combined.uri);
     options.onStage("Uploading scene reference…");
-    const imageUrl = await uploadReferenceImage(roomId, combined.uri, 100);
+    const uploaded = await uploadPrivateSceneReference(supabase, roomId, combined.uri);
+    const imageUrl = uploaded.imageUrl;
     checkCancelled();
     const reference: PreparedReference = {
       localUri: combined.uri,
@@ -145,7 +148,8 @@ export async function prepareSceneReference(options: {
       height: combined.height,
       composition: {
         kind: "person_composite", intro_image_url: introImageUrl,
-        person_image_url: personImageUrl, pipeline_version: 1, instance_id: selectedId,
+        person_image_url: options.personReferenceId, pipeline_version: 1, instance_id: selectedId,
+        reference_path: uploaded.referenceId,
       },
     };
     cache.set(key, { scope, reference });

@@ -94,15 +94,20 @@ export async function retryMicroSceneIntroImage(roomId: string, movieId: string)
   return invokeStory({ action: "retry_intro", roomId, movieId });
 }
 
-export async function saveCustomIntroImage(
-  roomId: string,
-  movieId: string,
-  imageUrl: string | null,
-) {
-  return invokeStory({
-    action: "set_custom_intro_image",
-    roomId,
-    movieId,
-    imageUrl,
-  });
+export interface PersonalScenePicture { imageUrl: string; referenceId: string }
+
+async function invokePersonalPicture(body: Record<string, unknown>): Promise<PersonalScenePicture | null> {
+  const { data, error } = await supabase.functions.invoke("micro-scene-story", { body });
+  if (error || !data || !("picture" in data)) {
+    throw new Error(getServerErrorMessage(data) || await readFunctionError(error?.context) || "Could not load your private picture");
+  }
+  return data.picture;
+}
+
+export function loadPersonalScenePicture(roomId: string, movieId: string) {
+  return invokePersonalPicture({ action: "get_personal_picture", roomId, movieId });
+}
+
+export function savePersonalScenePicture(roomId: string, movieId: string, storagePath: string | null) {
+  return invokePersonalPicture({ action: "set_personal_picture", roomId, movieId, storagePath });
 }

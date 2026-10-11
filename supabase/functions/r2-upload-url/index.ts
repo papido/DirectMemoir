@@ -14,6 +14,7 @@ const corsHeaders = {
 };
 
 const mediaKinds: Record<string, { contentType: string; extension: string }> = {
+  personal_reference: { contentType: "image/jpeg", extension: "jpg" },
   reference: { contentType: "image/jpeg", extension: "jpg" },
   frame: { contentType: "image/jpeg", extension: "jpg" },
   voice: { contentType: "audio/m4a", extension: "m4a" },
@@ -64,7 +65,7 @@ Deno.serve(async (req) => {
     }
 
     const r2 = getR2Client();
-    if (!r2) throw new Error("R2 is not configured");
+    if (!r2 && kind !== "personal_reference") throw new Error("R2 is not configured");
     const media = mediaKinds[kind];
     const prefix = kind === "avatar" ? "profile-avatars" : kind === "reference" ? "reference-images" : kind === "frame" ? "frames" : "voice-audio";
     // Room creation uploads reference photos before its database row exists.
@@ -89,10 +90,19 @@ Deno.serve(async (req) => {
       // Recheck after the external request in case access was revoked during moderation.
       const recheck = await supabase.rpc("get_moderation_access_for_user", { p_user_id: user.id, p_room_id: kind === "avatar" ? null : roomId });
       if (recheck.error || recheck.data !== true) return Response.json({ error: "Crew access is no longer available." }, { status: 403, headers: corsHeaders });
+      if (kind === "personal_reference") {
+        const referencePath = `${user.id}/${roomId}/${crypto.randomUUID()}.jpg`;
+        const bucket = supabase.storage.from("personal-scene-pictures");
+        const uploaded = await bucket.upload(referencePath, bytes, { contentType: media.contentType, cacheControl: "0" });
+        if (uploaded.error) throw uploaded.error;
+        const signed = await bucket.createSignedUrl(referencePath, 3600);
+        if (signed.error) throw signed.error;
+        return Response.json({ publicUrl: signed.data.signedUrl, referencePath }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+      }
       const publicUrl = await uploadToR2({ key, data: bytes, contentType: media.contentType });
       return Response.json({ publicUrl, contentType: media.contentType }, { headers: corsHeaders });
     }
-    const uploadUrl = await getSignedUrl(r2, new PutObjectCommand({
+    const uploadUrl = await getSignedUrl(r2!, new PutObjectCommand({
       Bucket: getR2BucketName(), Key: key, ContentType: media.contentType,
     }), { expiresIn: 300 });
     return Response.json({ uploadUrl, publicUrl: getR2PublicUrl(key), contentType: media.contentType },
