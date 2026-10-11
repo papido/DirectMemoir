@@ -278,19 +278,18 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             {prompt?.trim() ? (
               <View style={previewStyles.promptContainer}>
                 <Text style={previewStyles.promptLabel}>PROMPT</Text>
-                {canSave ? (
+                <ScrollView
+                  style={[
+                    previewStyles.promptScroll,
+                    canSave && previewStyles.masterCutPromptScroll,
+                  ]}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                  persistentScrollbar
+                  bounces={false}
+                >
                   <Text style={previewStyles.promptText}>{prompt.trim()}</Text>
-                ) : (
-                  <ScrollView
-                    style={previewStyles.promptScroll}
-                    nestedScrollEnabled
-                    showsVerticalScrollIndicator
-                    persistentScrollbar
-                    bounces={false}
-                  >
-                    <Text style={previewStyles.promptText}>{prompt.trim()}</Text>
-                  </ScrollView>
-                )}
+                </ScrollView>
               </View>
             ) : null}
 
@@ -402,6 +401,7 @@ const previewStyles = StyleSheet.create({
     marginTop: 2,
   },
   promptScroll: { maxHeight: 180, flexGrow: 0 },
+  masterCutPromptScroll: { height: 180 },
   promptLabel: {
     color: THEME.colors.textMuted,
     fontSize: 10,
