@@ -1,5 +1,5 @@
 import React from "react";
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { Image, Modal, Pressable, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { X } from "lucide-react-native";
 import { THEME } from "../constants/theme";
 
@@ -7,14 +7,14 @@ interface StoryImagePreviewModalProps {
   imageUrl: string;
   title: string;
   prompt?: string;
+  promptLabel?: string;
   overlayText?: string;
   onClose: () => void;
 }
 
-export function StoryImagePreviewModal({ imageUrl, title, prompt, overlayText, onClose }: StoryImagePreviewModalProps) {
+export function StoryImagePreviewModal({ imageUrl, title, prompt, promptLabel = "IMAGE PROMPT", overlayText, onClose }: StoryImagePreviewModalProps) {
   const { width, height } = useWindowDimensions();
   const imageHeight = Math.min(Math.min(width - 64, 488) * 9 / 16, height * 0.28);
-  const promptHeight = Math.min(220, height * 0.28);
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
@@ -34,15 +34,8 @@ export function StoryImagePreviewModal({ imageUrl, title, prompt, overlayText, o
           </View>
           {!!prompt && (
             <View style={styles.promptCard}>
-              <Text style={styles.promptLabel}>IMAGE PROMPT</Text>
-              <ScrollView
-                style={[styles.promptScroll, { height: promptHeight }]}
-                showsVerticalScrollIndicator
-                persistentScrollbar
-                contentContainerStyle={styles.promptContent}
-              >
-                <Text style={styles.promptText}>{prompt}</Text>
-              </ScrollView>
+              <Text style={styles.promptLabel}>{promptLabel}</Text>
+              <Text style={styles.promptText}>{prompt}</Text>
             </View>
           )}
         </View>
@@ -86,8 +79,6 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   overlayText: { color: THEME.colors.text, fontSize: 20, fontWeight: "700", textAlign: "center" },
-  promptScroll: { flexGrow: 0 },
-  promptContent: { paddingBottom: 8 },
   title: { color: THEME.colors.text, fontSize: 16, fontWeight: "700", flex: 1 },
   closeButton: { padding: 4, marginLeft: 8 },
   image: {

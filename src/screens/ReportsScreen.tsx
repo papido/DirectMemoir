@@ -59,7 +59,7 @@ export function ReportsScreen() {
     try {
       const { data, error: loadError } = await supabase.from("content_reports").select("*")
         .in("status", filter === "open" ? ["new", "reviewing"] : ["actioned", "dismissed"])
-        .order("created_at", { ascending: filter === "open" }).order("id")
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
         .range(offset, offset + PAGE_SIZE - 1);
       if (loadError) throw loadError;
       if (request !== requestRef.current) return;
@@ -161,7 +161,7 @@ export function ReportsScreen() {
   return (
     <View style={[styles.container, { paddingTop: insets.top + 12 }]}>
       <View style={styles.header}><Flag size={24} color={THEME.colors.primaryLight} /><Text style={styles.title}>Reports</Text></View>
-      <Text style={styles.subtitle}>Review reports promptly. Open reports are listed oldest first.</Text>
+      <Text style={styles.subtitle}>Review reports promptly. Newest reports are listed first.</Text>
       <View style={styles.filters}>
         {(["open", "closed"] as const).map((value) => (
           <TouchableOpacity key={value} style={[styles.filter, filter === value && styles.activeFilter]}

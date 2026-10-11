@@ -63,7 +63,6 @@ import {
 import {
   movieAnalysisTitle,
   movieAnalysisScene,
-  outroImageGenerationPrompt,
 } from "../utils/movieAnalysis";
 import {
   saveVideoToDevice,
@@ -420,7 +419,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewStoryImage, setPreviewStoryImage] = useState<{
     imageUrl: string;
     title: string;
-    prompt: string;
+    prompt?: string;
+    promptLabel?: string;
     overlayText?: string;
   } | null>(null);
   const [previewSceneIndex, setPreviewSceneIndex] = useState<number | undefined>(undefined);
@@ -3451,7 +3451,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 setPreviewStoryImage({
                                   imageUrl: currentMovie.story!.intro_image_url!,
                                   title: `${currentMovie.title} — Intro picture`,
-                                  prompt: "",
+                                  prompt: currentMovie.story?.seed_text?.trim() || "",
+                                  promptLabel: "PLOT PROMPT",
                                   overlayText:
                                     movieAnalysisTitle(currentMovie.story) ||
                                     currentMovie.title,
@@ -4462,12 +4463,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               }}
                               activeOpacity={0.9}
                               accessibilityRole="button"
-                              accessibilityLabel="View outro picture and prompt"
+                              accessibilityLabel="View outro picture"
                               onPress={() =>
                                 setPreviewStoryImage({
                                   imageUrl: currentMovie.story!.outro_image_url!,
                                   title: `${currentMovie.title} — Outro picture`,
-                                  prompt: outroImageGenerationPrompt(currentMovie.story),
                                   overlayText: currentMovie.story?.epilogue || "",
                                 })
                               }
@@ -5382,6 +5382,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           imageUrl={previewStoryImage.imageUrl}
           title={previewStoryImage.title}
           prompt={previewStoryImage.prompt}
+          promptLabel={previewStoryImage.promptLabel}
           overlayText={previewStoryImage.overlayText}
           onClose={() => setPreviewStoryImage(null)}
         />

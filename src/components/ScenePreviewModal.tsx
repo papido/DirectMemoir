@@ -6,6 +6,7 @@ import {
   Text,
   TouchableOpacity,
   ScrollView,
+  Pressable,
   StyleSheet,
 } from "react-native";
 import { Play, X, Download, CheckCircle2, Flag } from "lucide-react-native";
@@ -179,16 +180,13 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       animationType="fade"
       onRequestClose={handleClose}
     >
-      <TouchableOpacity
-        style={previewStyles.overlay}
-        activeOpacity={1}
-        onPress={handleClose}
-      >
-        <TouchableOpacity
-          style={previewStyles.modalCard}
-          activeOpacity={1}
-          onPress={(e) => e.stopPropagation()}
-        >
+      <View style={previewStyles.overlay}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={handleClose}
+          accessibilityLabel="Close video preview"
+        />
+        <View style={previewStyles.modalCard}>
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={previewStyles.modalScrollContent}
@@ -280,15 +278,25 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
             {prompt?.trim() ? (
               <View style={previewStyles.promptContainer}>
                 <Text style={previewStyles.promptLabel}>PROMPT</Text>
-                <ScrollView style={previewStyles.promptScroll} nestedScrollEnabled showsVerticalScrollIndicator>
+                {canSave ? (
                   <Text style={previewStyles.promptText}>{prompt.trim()}</Text>
-                </ScrollView>
+                ) : (
+                  <ScrollView
+                    style={previewStyles.promptScroll}
+                    nestedScrollEnabled
+                    showsVerticalScrollIndicator
+                    persistentScrollbar
+                    bounces={false}
+                  >
+                    <Text style={previewStyles.promptText}>{prompt.trim()}</Text>
+                  </ScrollView>
+                )}
               </View>
             ) : null}
 
           </ScrollView>
-        </TouchableOpacity>
-      </TouchableOpacity>
+        </View>
+      </View>
     </Modal>
   );
 };
@@ -393,7 +401,7 @@ const previewStyles = StyleSheet.create({
     padding: 12,
     marginTop: 2,
   },
-  promptScroll: { maxHeight: 180 },
+  promptScroll: { maxHeight: 180, flexGrow: 0 },
   promptLabel: {
     color: THEME.colors.textMuted,
     fontSize: 10,
