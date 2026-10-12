@@ -1,6 +1,6 @@
 /// <reference path="../deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { uploadToR2 } from "../_shared/r2Storage.ts";
+import { getR2PublicUrl, uploadToR2 } from "../_shared/r2Storage.ts";
 import {
   MOVIE_ANALYSIS_SCHEMA, MOVIE_ANALYSIS_INSTRUCTION, MOVIE_SCENE_KEYS,
   isObject as object, validateMovieAnalysis,
@@ -53,12 +53,18 @@ function storySceneCount(story: Record<string, unknown>): number {
 }
 
 async function analyzeMovie(key: string, storySeed: string, isFriendScene = false) {
+  const { outro_moral: _outroMoralSchema, ...scenePlanProperties } = MOVIE_ANALYSIS_SCHEMA.properties;
+  const scenePlanSchema = isFriendScene ? {
+    ...MOVIE_ANALYSIS_SCHEMA,
+    required: MOVIE_ANALYSIS_SCHEMA.required.filter((field) => field !== "outro_moral"),
+    properties: scenePlanProperties,
+  } : MOVIE_ANALYSIS_SCHEMA;
   const instruction = isFriendScene
     ? MOVIE_ANALYSIS_INSTRUCTION
         .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
         .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
         + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name, give them one simple action beat, and include exactly one short, natural English spoken sentence (about 4–8 words) from that same friend. Write dialogue in English regardless of the plot's language. No other character speaks. No narration or extra dialogue."
-    : `${MOVIE_ANALYSIS_INSTRUCTION}\nFor this Micro-Scene, count the words in outro_moral before responding. If it has more than 10 words, rewrite it to 10 words or fewer.`;
+    : `${MOVIE_ANALYSIS_INSTRUCTION}\nWrite outro_moral as one concise, complete movie lesson with no more than 10 whitespace-separated words. Count the words before returning the JSON and include the field in the supplied schema.`;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -67,7 +73,7 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
       model: "gpt-5.6-luna",
       response_format: {
         type: "json_schema",
-        json_schema: { name: "movie_analysis", strict: true, schema: MOVIE_ANALYSIS_SCHEMA },
+        json_schema: { name: "movie_scene_plan", strict: true, schema: scenePlanSchema },
       },
       messages: [
         { role: "system", content: instruction },
@@ -82,10 +88,63 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
   const content = result.choices?.[0]?.message?.content;
   if (typeof content !== "string") throw new Error("Movie analysis returned no JSON");
   const parsed = JSON.parse(content);
-  if (object(parsed) && typeof parsed.outro_moral === "string") {
+  if (!isFriendScene && object(parsed) && typeof parsed.outro_moral === "string") {
     parsed.outro_moral = parsed.outro_moral.trim().split(/\s+/u).slice(0, 10).join(" ");
   }
-  return validateMovieAnalysis(parsed);
+  const validated = validateMovieAnalysis(parsed, !isFriendScene);
+  if (isFriendScene) validated.outro_moral = "";
+  return validated;
+}
+
+async function generateLessonFromScenePlan(key: string, analysis: Record<string, any>) {
+  const scenePrompts = MOVIE_SCENE_KEYS.map((sceneKey, index) => {
+    const scene = analysis[sceneKey];
+    if (!object(scene) || typeof scene.video_prompt !== "string" || !scene.video_prompt.trim()) {
+      throw new Error(`Scene ${index + 1} prompt is unavailable for lesson generation`);
+    }
+    return [
+      `Scene ${index + 1}: ${typeof scene.title === "string" ? scene.title.trim() : ""}`,
+      typeof scene.visual_description === "string" ? `Visual: ${scene.visual_description.trim()}` : "",
+      `Video prompt: ${scene.video_prompt.trim()}`,
+    ].filter(Boolean).join("\n");
+  });
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-5.6-luna",
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "movie_lesson",
+          strict: true,
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["lesson"],
+            properties: { lesson: { type: "string" } },
+          },
+        },
+      },
+      messages: [
+        {
+          role: "system",
+          content: "Write one concise, complete lesson that follows from the events and choices shown across these four scene prompts. Base it only on those scenes; do not introduce plot facts. Use no more than 10 words. Return only the requested JSON.",
+        },
+        { role: "user", content: scenePrompts.join("\n\n") },
+      ],
+    }),
+  });
+  if (!response.ok) throw new Error(`Movie lesson generation failed (${response.status})`);
+  const result = await response.json();
+  const content = result.choices?.[0]?.message?.content;
+  if (typeof content !== "string") throw new Error("Movie lesson generation returned no text");
+  const parsed = JSON.parse(content);
+  if (!object(parsed) || typeof parsed.lesson !== "string" || !parsed.lesson.trim()) {
+    throw new Error("Movie lesson generation returned an empty lesson");
+  }
+  const lesson = parsed.lesson.trim().split(/\s+/u).slice(0, 10).join(" ");
+  return lesson;
 }
 
 async function rewriteFriendScenePrompt(
@@ -225,11 +284,8 @@ Deno.serve(async (req) => {
       .select("*").eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
     if (lookupError) throw lookupError;
 
-    if (["get_personal_picture", "set_personal_picture", "set_custom_intro_image"].includes(body.action)) {
+    if (["get_personal_picture", "set_personal_picture"].includes(body.action)) {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
-      if (body.action === "set_custom_intro_image") {
-        return reply({ error: "Update the app to use private personal pictures." }, 409);
-      }
       const pictures = admin.from("personal_scene_pictures");
       if (body.action === "set_personal_picture") {
         const path = body.storagePath;
@@ -263,6 +319,37 @@ Deno.serve(async (req) => {
       const signed = await admin.storage.from("personal-scene-pictures").createSignedUrl(personal.data.storage_path, 3600);
       if (signed.error) throw signed.error;
       return reply({ picture: { imageUrl: signed.data.signedUrl, referenceId: personal.data.storage_path } });
+    }
+
+    if (body.action === "set_custom_intro_image") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      if (existing.created_by !== auth.user.id) return reply({ error: "Only the movie creator can change its intro picture." }, 403);
+      const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl : "";
+      const allowedPrefix = getR2PublicUrl(`reference-images/${roomId}/`);
+      if (!imageUrl.startsWith(allowedPrefix) || imageUrl.includes("..")) {
+        return reply({ error: "Choose a moderated picture uploaded to this crew." }, 400);
+      }
+      const { data: imageApproved, error: imageApprovalError } = await admin.rpc(
+        "get_image_publication_access",
+        { p_url: imageUrl },
+      );
+      if (imageApprovalError) throw imageApprovalError;
+      if (imageApproved !== true) return reply({ error: "Photo safety approval is required before using this picture." }, 422);
+      const sceneClips = object(existing.scene_clips) ? existing.scene_clips : {};
+      const firstScene = object(sceneClips["1"]) ? sceneClips["1"] : {};
+      if (typeof firstScene.clip_video_url === "string" && firstScene.clip_video_url) {
+        return reply({ error: "The intro picture can only be changed before Scene 1 is rendered." }, 409);
+      }
+      const { data: activeJobs, error: activeJobsError } = await admin.from("generation_jobs")
+        .select("id").eq("room_id", roomId).eq("status", "reserved").limit(1);
+      if (activeJobsError) throw activeJobsError;
+      if (activeJobs?.length) return reply({ error: "Wait for the current scene render to finish before changing the intro picture." }, 409);
+      const { data: story, error } = await admin.from("micro_scene_stories").update({
+        intro_image_url: imageUrl,
+        updated_at: new Date().toISOString(),
+      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+      if (error) throw error;
+      return reply({ story });
     }
 
     if (body.action === "retry_outro") {
@@ -312,6 +399,7 @@ Deno.serve(async (req) => {
       const storySeed = typeof body.storyPlot === "string" ? body.storyPlot.trim().slice(0, 1000) : "";
       if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
+      analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
       const introUrl = await generateCard(falKey, roomId, movieId, "intro",
         introImagePrompt(analysis.intro_hook, storySeed));
       const { data: story, error } = await admin.from("micro_scene_stories").insert({

@@ -19,6 +19,7 @@ import {
   Platform,
   useWindowDimensions,
 } from "react-native";
+import * as ImagePicker from "expo-image-picker";
 import {
   Users,
   UserPlus,
@@ -43,6 +44,7 @@ import {
   ShieldCheck,
   ChevronDown,
   Bell,
+  ImagePlus,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { usePersonalBlockStore } from "../stores/personalBlockStore";
@@ -58,8 +60,10 @@ import {
 } from "../services/supabase";
 import {
   createMicroSceneStory,
+  changeMicroSceneIntroImage,
   retryMicroSceneOutroImage,
 } from "../services/microSceneStory";
+import { uploadLocalMediaToR2 } from "../services/r2Upload";
 import {
   movieAnalysisTitle,
   movieAnalysisScene,
@@ -527,6 +531,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
     string | null
   >(null);
+  const [changingIntroMovieId, setChangingIntroMovieId] = useState<string | null>(null);
   const resumedRequestIdRef = useRef<string | null>(null);
   const [expirationNow, setExpirationNow] = useState(() => Date.now());
 
@@ -1278,6 +1283,17 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
+  const firstSceneHasRenderedVideo = Boolean(
+    currentMovie.story?.scene_clips?.["1"]?.clip_video_url ||
+    currentMovie.turns?.some((turn) => turn.turn_index === 1 && hasVideoUrl(turn.clip_video_url)) ||
+    currentMovie.block_video_urls?.[0] ||
+    (currentMovie.id === selectedRoom?.id && selectedRoom?.block_video_urls?.[0]),
+  );
+  const canChangeIntroPicture = Boolean(
+    currentMovie.project_type === "friend_scene" &&
+    currentMovie.story?.created_by === currentUser?.id &&
+    !firstSceneHasRenderedVideo,
+  );
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -1466,6 +1482,56 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     } finally {
       setGeneratingOutroMovieId(null);
     }
+  };
+
+  const pickAndChangeIntroPicture = async (source: "camera" | "gallery") => {
+    if (!selectedRoom?.id || !currentMovie.story || !canChangeIntroPicture ||
+        changingIntroMovieId || isGenerating || isStitching) return;
+    setChangingIntroMovieId(currentMovie.id);
+    try {
+      const permission = source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission Required",
+          source === "camera" ? "Camera access is needed to take an intro picture." : "Photo library access is needed to choose an intro picture.",
+        );
+        return;
+      }
+      const result = source === "camera"
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.85 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.85 });
+      const uri = !result.canceled ? result.assets?.[0]?.uri : undefined;
+      if (!uri) return;
+
+      const accountId = useAuthStore.getState().session?.user?.id;
+      const imageUrl = await uploadLocalMediaToR2(supabase, selectedRoom.id, uri, "reference");
+      if (useAuthStore.getState().session?.user?.id !== accountId) return;
+      const { story } = await changeMicroSceneIntroImage(selectedRoom.id, currentMovie.id, imageUrl);
+      setShortMovies((previous) => {
+        const updated = previous.map((movie) => movie.id === currentMovie.id ? { ...movie, story } : movie);
+        void AsyncStorage.setItem(`@cinerelay_short_movies_${selectedRoom.id}`, JSON.stringify(updated))
+          .catch((error) => console.warn("Could not cache the changed intro picture:", error));
+        return updated;
+      });
+    } catch (error) {
+      Alert.alert(
+        "Intro Picture Could Not Be Changed",
+        error instanceof Error ? error.message : "Choose another picture and try again.",
+      );
+    } finally {
+      setChangingIntroMovieId(null);
+    }
+  };
+
+  const handleChangeIntroPicture = () => {
+    if (!canChangeIntroPicture || changingIntroMovieId || isGenerating || isStitching) return;
+    Alert.alert("Change Intro Picture", "Choose a replacement picture. It will be safety checked before it is shared with your crew.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Photo Gallery", onPress: () => void pickAndChangeIntroPicture("gallery") },
+      { text: "Take Photo", onPress: () => void pickAndChangeIntroPicture("camera") },
+    ]);
   };
 
   // Resolve Admin vs Director Crew Members
@@ -3430,6 +3496,37 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               Intro
                             </Text>
+                            {canChangeIntroPicture && (
+                              <TouchableOpacity
+                                onPress={handleChangeIntroPicture}
+                                disabled={Boolean(changingIntroMovieId) || isGenerating || isStitching}
+                                activeOpacity={0.8}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change intro picture before Scene 1 is rendered"
+                                style={{
+                                  minHeight: 32,
+                                  paddingHorizontal: 9,
+                                  borderRadius: 9,
+                                  borderWidth: 1,
+                                  borderColor: "rgba(6, 182, 212, 0.45)",
+                                  backgroundColor: "rgba(6, 182, 212, 0.08)",
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  gap: 5,
+                                  opacity: changingIntroMovieId || isGenerating || isStitching ? 0.6 : 1,
+                                }}
+                              >
+                                {changingIntroMovieId === currentMovie.id ? (
+                                  <ActivityIndicator size="small" color="#67E8F9" />
+                                ) : (
+                                  <ImagePlus size={13} color="#67E8F9" />
+                                )}
+                                <Text style={{ color: "#67E8F9", fontSize: 11, fontWeight: "700" }}>
+                                  {changingIntroMovieId === currentMovie.id ? "Saving…" : "Change Picture"}
+                                </Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
                           <View
                             style={{
@@ -5081,7 +5178,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   </Text>
                 </View>
                 <Text style={styles.modalSub}>
-                  Describe a story idea. AI will create an original plot and intro photo. When they’re ready, tap Scene 1 to start directing.
+                  Describe a story idea. AI will draft four scene prompts and an intro picture; the lesson will be based on those scenes. You can change the intro picture before Scene 1 is rendered.
                 </Text>
 
                 {/* Plot input appears above the story generation button. */}
