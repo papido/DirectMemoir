@@ -336,8 +336,10 @@ async function generateMedia(req: Request): Promise<Response> {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    const accessToken =
+      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "";
     const { data: actor, error: actorError } = await supabase.auth.getUser(
-      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+      accessToken,
     );
     if (actorError || !actor?.user) throw new Error("Session expired");
     const body = await req.json().catch(() => ({}));
@@ -445,7 +447,7 @@ async function generateMedia(req: Request): Promise<Response> {
       const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
       const { data: requestedExportStory, error: exportStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips")
+        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (exportStoryError) throw exportStoryError;
       let exportStory = requestedExportStory;
@@ -455,7 +457,7 @@ async function generateMedia(req: Request): Promise<Response> {
       if (body.exportClean === true && !exportStory) {
         const { data: roomMovies, error: roomMoviesError } = await supabase
           .from("micro_scene_stories")
-          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips")
+          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by")
           .eq("room_id", roomId)
           .limit(2);
         if (roomMoviesError) throw roomMoviesError;
@@ -469,12 +471,31 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       const allowedPath = `/rooms/${roomId}/movies/${movieId}/`;
       const savedScenesByIndex = new Map<number, string>();
+      const sceneAuthorsByIndex = new Map<number, string>();
       for (const [sceneKey, scene] of Object.entries(exportStory?.scene_clips || {})) {
         const sceneIndex = Number((scene as any)?.turn_index) || Number(sceneKey);
         const clipUrl = (scene as any)?.clip_video_url;
         if (Number.isInteger(sceneIndex) && sceneIndex >= 1 &&
             typeof clipUrl === "string" && clipUrl) {
           savedScenesByIndex.set(sceneIndex, clipUrl);
+          if (typeof (scene as any)?.user_id === "string") {
+            sceneAuthorsByIndex.set(sceneIndex, (scene as any).user_id);
+          }
+        }
+      }
+      if (movieId === roomId) {
+        const { data: primaryTurns, error: primaryTurnsError } = await supabase
+          .from("story_turns")
+          .select("turn_index, user_id, clip_video_url")
+          .eq("room_id", roomId);
+        if (primaryTurnsError) throw primaryTurnsError;
+        for (const turn of primaryTurns || []) {
+          if (typeof turn.user_id === "string") {
+            sceneAuthorsByIndex.set(turn.turn_index, turn.user_id);
+          }
+          if (typeof turn.clip_video_url === "string" && turn.clip_video_url) {
+            savedScenesByIndex.set(turn.turn_index, turn.clip_video_url);
+          }
         }
       }
       if (movieId === roomId && Array.isArray(room.block_video_urls)) {
@@ -486,6 +507,28 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       const savedSceneIndices = [...savedScenesByIndex.keys()].sort((a, b) => a - b);
       const canonicalClips = savedSceneIndices.map((index) => savedScenesByIndex.get(index)!);
+      const callerClient = createClient(
+        supabaseUrl,
+        Deno.env.get("SUPABASE_ANON_KEY") || "",
+        { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
+      );
+      const { data: hiddenIdsData, error: hiddenIdsError } = await callerClient.rpc(
+        "get_hidden_crew_members",
+        { p_room_id: roomId },
+      );
+      if (hiddenIdsError || !Array.isArray(hiddenIdsData)) {
+        return Response.json({ error: "Could not verify crew content visibility. Apply pending crew visibility migrations and try again." },
+          { status: 503, headers: corsHeaders });
+      }
+      const hiddenMemberIds = new Set<string>(hiddenIdsData);
+      const visibleCanonicalClips = savedSceneIndices
+        .filter((index) => {
+          const authorId = sceneAuthorsByIndex.get(index);
+          return hiddenMemberIds.size === 0 ||
+            (Boolean(authorId) && !hiddenMemberIds.has(authorId!));
+        })
+        .map((index) => savedScenesByIndex.get(index)!);
+      const visibleCanonicalSet = new Set(visibleCanonicalClips);
       const canonicalSetIsComplete = canonicalClips.length > 1 &&
         canonicalClips.length <= 6 &&
         savedSceneIndices.every((index, position) => index === position + 1);
@@ -494,8 +537,10 @@ async function generateMedia(req: Request): Promise<Response> {
       // contiguous saved scene records as the source of truth. Room-level
       // scene_count can lag behind a movie's own saved scene records.
       const clips = body.exportClean === true && canonicalSetIsComplete
-        ? canonicalClips
-        : requestedClips;
+        ? visibleCanonicalClips
+        : requestedClips.filter((url: unknown): url is string =>
+          typeof url === "string" && visibleCanonicalSet.has(url),
+        );
       const storedMovieSceneUrls = new Set(
         [...canonicalClips, ...(Array.isArray(room.block_video_urls) ? room.block_video_urls : [])]
           .filter((url: unknown): url is string => typeof url === "string"),
@@ -572,9 +617,9 @@ async function generateMedia(req: Request): Promise<Response> {
           room_id: roomId, movie_id: movieId,
           project_type: room.project_type || "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
-          intro_image_url: exportStory?.intro_image_url
+          intro_image_url: !hiddenMemberIds.has(exportStory?.created_by || room.created_by || "") && exportStory?.intro_image_url
             ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
-          outro_image_url: exportStory?.outro_image_url
+          outro_image_url: !hiddenMemberIds.has(exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
             ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
           title_text: exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
           epilogue_text: exportStory?.movie_analysis?.outro_moral || exportStory?.epilogue || "",
@@ -669,11 +714,6 @@ async function generateMedia(req: Request): Promise<Response> {
       const roomBlocks = Array.isArray(room.block_video_urls)
         ? room.block_video_urls
         : [];
-      const allClipUrls: string[] = Array.from({ length: totalScenes }, (_, bi) =>
-        allTurns.find((turn) => turn.turn_index === bi + 1)?.clip_video_url ||
-        roomBlocks[bi] || "",
-      ).filter(Boolean);
-
       let finalSongUrl =
         room.final_song_url ||
         "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
@@ -681,23 +721,60 @@ async function generateMedia(req: Request): Promise<Response> {
       let stitchFailureReason = "The video stitch could not be completed. Please try again.";
       const isWatermarked = true;
 
-      // 1. If Modal FFmpeg worker is configured, delegate cloud rendering
-      if (allClipUrls.length < totalScenes) {
-        return new Response(
-          JSON.stringify({ error: `All ${totalScenes} scene clips are required before stitching.` }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-        );
-      }
-
       const movieId = targetMovieId || roomId;
       const { data: movieStory, error: movieStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue")
+        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, created_by")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (movieStoryError) throw movieStoryError;
-      if (movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
+      const callerClient = createClient(
+        supabaseUrl,
+        Deno.env.get("SUPABASE_ANON_KEY") || "",
+        { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
+      );
+      const { data: hiddenIdsData, error: hiddenIdsError } = await callerClient.rpc(
+        "get_hidden_crew_members",
+        { p_room_id: roomId },
+      );
+      if (hiddenIdsError || !Array.isArray(hiddenIdsData)) {
+        console.error("Could not verify hidden crew content before stitching:", hiddenIdsError);
+        return new Response(
+          JSON.stringify({ error: "Could not verify crew content visibility. Apply pending crew visibility migrations and try again." }),
+          { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      const hiddenMemberIds = new Set<string>(hiddenIdsData);
+      const storyCreatorId = movieStory?.created_by || room.created_by || "";
+      const includeStoryCards = !hiddenMemberIds.has(storyCreatorId);
+      if (includeStoryCards && movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
         return Response.json({ error: "The intro and epilogue must be ready before stitching." },
           { status: 409, headers: corsHeaders });
+      }
+
+      // Preserve scene order and omit clips whose author is hidden in this crew.
+      // Legacy room arrays lack author metadata, so only use them when there are
+      // no hidden members to account for.
+      const allClipUrls: string[] = [];
+      const includedSceneIndices: number[] = [];
+      Array.from({ length: totalScenes }, (_, bi) => {
+        const turn = allTurns.find((item) => item.turn_index === bi + 1);
+        const clipUrl = turn?.user_id
+          ? hiddenMemberIds.has(turn.user_id)
+            ? ""
+            : turn.clip_video_url || ""
+          : hiddenMemberIds.size === 0
+            ? roomBlocks[bi] || ""
+            : "";
+        if (clipUrl) {
+          allClipUrls.push(clipUrl);
+          includedSceneIndices.push(bi + 1);
+        }
+      });
+      if (allClipUrls.length === 0) {
+        return new Response(
+          JSON.stringify({ error: "There are no visible scene clips to stitch." }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
       }
 
       const { data: stitchReservation, error: reservationError } = await supabase.rpc("reserve_movie_stitch", {
@@ -717,9 +794,9 @@ async function generateMedia(req: Request): Promise<Response> {
           const workerClipUrls = await Promise.all(
             allClipUrls.map(getStitchDownloadUrl),
           );
-          const introImageUrl = movieStory?.intro_image_url
+          const introImageUrl = includeStoryCards && movieStory?.intro_image_url
             ? await getStitchDownloadUrl(movieStory.intro_image_url) : null;
-          const outroImageUrl = movieStory?.outro_image_url
+          const outroImageUrl = includeStoryCards && movieStory?.outro_image_url
             ? await getStitchDownloadUrl(movieStory.outro_image_url) : null;
           console.log(
             `⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
@@ -812,6 +889,9 @@ async function generateMedia(req: Request): Promise<Response> {
               video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
+              final_stitch_includes_story_cards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
+              final_stitch_scene_indices: includedSceneIndices,
+              block_video_urls: allClipUrls,
               active_claim_scene_index: null,
               active_claim_user_id: null,
               active_claim_username: null,
@@ -836,6 +916,8 @@ async function generateMedia(req: Request): Promise<Response> {
           restitchesUsed: Math.max(0, stitchCount - 1),
           videoExpiresAt: sourceVideoExpiresAt,
           allClipUrls,
+          includedSceneIndices,
+          finalStitchIncludesStoryCards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
           status: "completed",
           message: "Master film rendered via Modal FFmpeg",
         }),

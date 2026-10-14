@@ -26,7 +26,6 @@ import {
 } from "../services/reporting";
 import { useAuthStore } from "../stores/authStore";
 import { useReportAdminStore } from "../stores/reportAdminStore";
-import { useRoomStore } from "../stores/roomStore";
 
 const PAGE_SIZE = 25;
 type HistoryItem = {
@@ -40,28 +39,30 @@ const actions: {
   label: string;
   destructive?: boolean;
 }[] = [
-  { action: "review", label: "Mark reviewing" },
-  { action: "dismiss", label: "Dismiss report" },
-  { action: "resolve", label: "Resolve with notes" },
-  { action: "restrict_room", label: "Restrict crew", destructive: true },
   {
     action: "remove_media",
-    label: "Permanently remove all crew media",
+    label: "Permanently remove reported user media",
     destructive: true,
   },
-  { action: "restore_room", label: "Restore crew" },
   {
     action: "suspend_user",
-    label: "Suspend reported account",
+    label: "Permanently suspend & remove media",
     destructive: true,
   },
-  { action: "restore_user", label: "Restore account" },
 ];
 const reasonLabel = (reason: string) =>
   REPORT_REASONS.find((item) => item.value === reason)?.label ?? reason;
 const dateLabel = (date: string) => new Date(date).toLocaleString();
+const legacyActionLabels: Record<string, string> = {
+  review: "Mark reviewing",
+  dismiss: "Dismiss report",
+  resolve: "Resolve with notes",
+  restrict_room: "Restrict crew",
+  restore_room: "Restore crew",
+};
 const actionLabel = (action: string | null) =>
   actions.find((item) => item.action === action)?.label ??
+  (action ? legacyActionLabels[action] : undefined) ??
   action?.replace(/_/g, " ") ??
   "No action recorded";
 
@@ -177,48 +178,79 @@ export function ReportsScreen() {
   const performAction = async (action: ReviewAction) => {
     if (!selected || saving || !allowed) return;
     setSaving(true);
+    let suspensionSaved = false;
     try {
-      const result =
-        action === "remove_media"
-          ? await supabase.functions.invoke("remove-reported-media", {
-              body: { reportId: selected.id, notes: notes.trim() },
-            })
-          : await supabase.rpc("review_content_report", {
-              p_report_id: selected.id,
-              p_action: action,
-              p_notes: notes.trim(),
-            });
-      const reviewError = result.error;
-      if (action === "remove_media" && reviewError) {
-        const detail = await (reviewError as any)?.context
+      let result: any;
+      if (action === "remove_media") {
+        result = await supabase.functions.invoke("remove-reported-media", {
+          body: { reportId: selected.id, notes: notes.trim() },
+        });
+      } else {
+        result = await supabase.rpc("review_content_report", {
+          p_report_id: selected.id,
+          p_action: action,
+          p_notes: notes.trim(),
+        });
+        if (result.error) throw result.error;
+
+        if (action === "suspend_user") {
+          suspensionSaved = true;
+          result = await supabase.functions.invoke("remove-reported-media", {
+            body: { reportId: selected.id, notes: notes.trim() },
+          });
+          if (result.error) {
+            const detail = await (result.error as any)?.context
+              ?.json?.()
+              .catch(() => null);
+            throw new Error(
+              `The account is permanently suspended, but media removal did not finish. ${detail?.error ?? "Retry using Permanently remove reported user media on this report."}`,
+            );
+          }
+        }
+      }
+      if (result.error && action === "remove_media") {
+        const detail = await (result.error as any)?.context
           ?.json?.()
           .catch(() => null);
         throw new Error(
           detail?.error ??
-            "Removal failed. The crew stays restricted; retry removal.",
+            "Removal failed. Retry removal from this report.",
         );
       }
-      if (reviewError) throw reviewError;
-      if (action === "remove_media" && result.data?.success !== true)
+      if (result.error) throw result.error;
+      if (
+        ["remove_media", "suspend_user"].includes(action) &&
+        result.data?.success !== true
+      )
         throw new Error("Media removal was not confirmed. Retry removal.");
       setSelected(null);
       await load();
-      // Refresh local room state so a newly restricted crew disappears immediately.
-      await useRoomStore.getState().fetchUserRooms();
       Alert.alert(
         "Review saved",
-        action === "remove_media"
-          ? "Stored crew media has been removed permanently. The crew remains restricted. Copies already downloaded by users cannot be recalled."
-          : "Your action and review notes have been recorded.",
+        action === "suspend_user"
+          ? "The account is permanently suspended and cannot be restored. Its attributable stored media has been removed, including shared stitched files containing its scenes. Previously downloaded copies cannot be recalled."
+          : action === "remove_media"
+            ? "The reported user's attributable stored media has been removed permanently. Shared stitched videos and audio containing their scenes were also removed. Copies already downloaded by users cannot be recalled."
+            : "Your action and review notes have been recorded.",
       );
     } catch (reviewError) {
-      Alert.alert("Review not saved", reportErrorMessage(reviewError));
+      Alert.alert(
+        suspensionSaved ? "Account permanently suspended" : "Review not saved",
+        reportErrorMessage(reviewError),
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const confirmAction = (action: ReviewAction) => {
+    if (action === "remove_media" && !selected?.target_user_id) {
+      Alert.alert(
+        "User unavailable",
+        "This report does not identify a user whose media can be removed.",
+      );
+      return;
+    }
     if (notes.trim().length < 3) {
       Alert.alert(
         "Add a review note",
@@ -228,12 +260,10 @@ export function ReportsScreen() {
     }
     const description =
       action === "remove_media"
-        ? "Permanently delete ALL photos, scene clips, voices and movies stored for this crew—not just the reported item. This cannot be undone. The crew remains restricted. Previously downloaded copies cannot be recalled."
-        : action === "restrict_room"
-          ? "This hides the entire crew and all of its movies from app members, and prevents new joins and generation. You can restore it later."
-          : action === "suspend_user"
-            ? "This account will lose access to crew content and cannot join crews or generate new content. You can restore it later."
-            : "Save this decision and your review notes?";
+        ? "Permanently delete media linked to the reported user: their profile photo, personal pictures, saved music, voice and authored scene media. Shared stitched videos and audio containing their scenes will also be removed as complete files. Older unlinked room files may remain because they don't record who uploaded them. Other members' individual media and the crews remain. Downloaded copies cannot be recalled. This cannot be undone."
+        : action === "suspend_user"
+          ? "This permanently suspends the account and removes its attributable stored media, including personal pictures, saved music, voice and authored scene media. Shared stitched files containing its scenes will also be removed. Older unlinked room files and copies already downloaded by users may remain. The account cannot be restored. This cannot be undone."
+          : "Save this decision and your review notes?";
     Alert.alert(
       actions.find((item) => item.action === action)?.label ?? "Save review",
       description,
@@ -241,9 +271,7 @@ export function ReportsScreen() {
         { text: "Cancel", style: "cancel" },
         {
           text: "Confirm",
-          style: ["restrict_room", "suspend_user", "remove_media"].includes(
-            action,
-          )
+          style: ["suspend_user", "remove_media"].includes(action)
             ? "destructive"
             : "default",
           onPress: () => void performAction(action),
@@ -262,13 +290,29 @@ export function ReportsScreen() {
         {
           text: "Delete report",
           style: "destructive",
-          onPress: () => void deleteReport(),
+          onPress: () => void deleteReport(false),
         },
       ],
     );
   };
 
-  const deleteReport = async () => {
+  const confirmDismissReport = () => {
+    if (!selected || saving || !allowed) return;
+    Alert.alert(
+      "Dismiss report?",
+      "This permanently deletes the report and its review history. If this member report is hiding content, that content will become visible to everyone in the crew again.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Dismiss report",
+          style: "destructive",
+          onPress: () => void deleteReport(true),
+        },
+      ],
+    );
+  };
+
+  const deleteReport = async (dismissal: boolean) => {
     if (!selected || saving || !allowed) return;
     setSaving(true);
     try {
@@ -284,8 +328,17 @@ export function ReportsScreen() {
         current.filter((report) => report.id !== selected.id),
       );
       await load();
+      Alert.alert(
+        dismissal ? "Report dismissed" : "Report deleted",
+        dismissal
+          ? "The report was deleted. Any content hidden because of this member report is visible to all crew members again."
+          : "The report and its review history were permanently deleted.",
+      );
     } catch (deleteError) {
-      Alert.alert("Report not deleted", reportErrorMessage(deleteError));
+      Alert.alert(
+        dismissal ? "Report not dismissed" : "Report not deleted",
+        reportErrorMessage(deleteError),
+      );
     } finally {
       setSaving(false);
     }
@@ -452,6 +505,7 @@ export function ReportsScreen() {
           {selected && (
             <ScrollView
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               automaticallyAdjustKeyboardInsets
             >
               <Text style={styles.cardTitle}>
@@ -543,26 +597,50 @@ export function ReportsScreen() {
               {saving && (
                 <ActivityIndicator color={THEME.colors.primaryLight} />
               )}
-              {actions
-                .filter(
-                  (item) =>
-                    selected.target_user_id ||
-                    !["suspend_user", "restore_user"].includes(item.action),
-                )
-                .map((item) => (
-                  <TouchableOpacity
-                    key={item.action}
-                    disabled={saving}
-                    style={[
-                      styles.button,
-                      item.destructive && styles.destructive,
-                      saving && { opacity: 0.5 },
-                    ]}
-                    onPress={() => confirmAction(item.action)}
-                  >
-                    <Text style={styles.text}>{item.label}</Text>
-                  </TouchableOpacity>
-                ))}
+              <TouchableOpacity
+                disabled={saving}
+                style={[
+                  styles.button,
+                  styles.destructive,
+                  saving && { opacity: 0.5 },
+                ]}
+                onPress={confirmDismissReport}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss report"
+              >
+                <Text style={styles.text}>Dismiss Report</Text>
+              </TouchableOpacity>
+              {([
+                ...(selected.target_user_id ? [["remove_media"]] : []),
+                ...(selected.target_user_id ? [["suspend_user"]] : []),
+              ] as ReviewAction[][]).map((row) => (
+                <View
+                  key={row.join("_")}
+                  style={row.length > 1 ? styles.actionRow : undefined}
+                >
+                  {row.map((action) => {
+                    const item = actions.find(
+                      (candidate) => candidate.action === action,
+                    );
+                    if (!item) return null;
+                    return (
+                      <TouchableOpacity
+                        key={item.action}
+                        disabled={saving}
+                        style={[
+                          styles.button,
+                          row.length > 1 && styles.pairedActionButton,
+                          item.destructive && styles.destructive,
+                          saving && { opacity: 0.5 },
+                        ]}
+                        onPress={() => confirmAction(item.action)}
+                      >
+                        <Text style={styles.text}>{item.label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ))}
               <Text style={styles.cardTitle}>Latest action history</Text>
               {history.length === 0 && (
                 <Text style={styles.muted}>No recorded actions.</Text>
@@ -662,6 +740,13 @@ const styles = StyleSheet.create({
     padding: 15,
     alignItems: "center",
     marginBottom: 10,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  pairedActionButton: {
+    flex: 1,
   },
   destructive: { borderColor: "#EF4444" },
   close: { padding: 12 },

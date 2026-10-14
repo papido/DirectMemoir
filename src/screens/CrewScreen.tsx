@@ -608,6 +608,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           (isRoomFullyCompleted ? selectedRoom.final_video_url : null),
         master_watermarked_url: selectedRoom.master_watermarked_url,
         final_stitch_at: selectedRoom.final_stitch_at,
+        final_stitch_scene_indices: selectedRoom.final_stitch_scene_indices,
+        final_stitch_includes_story_cards:
+          selectedRoom.final_stitch_includes_story_cards,
         last_scene_rendered_at: selectedRoom.last_scene_rendered_at,
         video_expires_at: selectedRoom.video_expires_at,
         character_a_url: selectedRoom.character_a_url,
@@ -832,6 +835,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               movieItem.final_stitch_at ||
               (isPrimaryOnlyMovie
                 ? selectedRoom.final_stitch_at || null
+                : null),
+            final_stitch_scene_indices:
+              movieItem.final_stitch_scene_indices ??
+              (isPrimaryOnlyMovie
+                ? selectedRoom.final_stitch_scene_indices ?? null
+                : null),
+            final_stitch_includes_story_cards:
+              movieItem.final_stitch_includes_story_cards ??
+              (isPrimaryOnlyMovie
+                ? selectedRoom.final_stitch_includes_story_cards ?? null
                 : null),
             ...(isThisPrimary
               ? latestSceneExpiration(movieItem, selectedRoom)
@@ -1661,6 +1674,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Resolve Admin vs Director Crew Members
   const roomCreatorId = selectedRoom?.created_by;
+  const introCreatorId = currentMovie.story?.created_by;
+  const introCreatorUsername =
+    (introCreatorId
+      ? members.find((member) => member.user_id === introCreatorId)?.profile
+          ?.username
+      : null) ||
+    (introCreatorId === currentUser?.id ? currentUser?.username : null);
   const adminMember =
     (roomCreatorId ? members.find((m) => m.user_id === roomCreatorId) : null) ||
     (roomCreatorId && currentUser?.id === roomCreatorId
@@ -1769,6 +1789,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const sourceSceneExpiry = sceneVideoExpiresAt(currentMovie);
   const sourceScenesExpired =
     sourceSceneExpiry !== null && expirationNow >= sourceSceneExpiry;
+  const storyCardExpiryBadgeText = sceneStorageLabel({
+    videoExpiresAt: currentMovie.video_expires_at,
+    lastSceneRenderedAt: currentMovie.last_scene_rendered_at,
+    createdAt: currentMovie.created_at,
+    now: expirationNow,
+  });
   const totalScenesInCarousel = sourceScenesExpired ? 0 : requiredScenes;
   const allScenesCompleted = Array.from(
     { length: requiredScenes },
@@ -1817,23 +1843,57 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     isStitchedMasterUrl(currentMovie.master_watermarked_url) ||
     (Boolean(currentMovie.final_stitch_at) &&
       hasVideoUrl(currentMovie.final_video_url));
+  const storySceneTurns = Object.values(currentMovie.story?.scene_clips ?? {});
+  const hiddenSceneClipUrls = new Set(
+    [
+      ...activeTurns
+        .filter((turn) => hiddenMemberIds.includes(turn.user_id || ""))
+        .map((turn) => turn.clip_video_url),
+      ...storySceneTurns
+        .filter((turn) => hiddenMemberIds.includes(turn.user_id || ""))
+        .map((turn) => turn.clip_video_url),
+    ].filter((url): url is string => Boolean(url)),
+  );
+  const storyCreatorIsHidden = hiddenMemberIds.includes(
+    currentMovie.story?.created_by || selectedRoom?.created_by || "",
+  );
+  const hiddenSceneIndices = new Set(
+    [
+      ...activeTurns
+        .filter((turn) => hiddenMemberIds.includes(turn.user_id || ""))
+        .map((turn) => turn.turn_index),
+      ...storySceneTurns
+        .filter((turn) => hiddenMemberIds.includes(turn.user_id || ""))
+        .map((turn) => turn.turn_index),
+    ],
+  );
+  const storedSceneIndices =
+    currentMovie.final_stitch_scene_indices ??
+    (isPrimaryOnlyMovie
+      ? selectedRoom?.final_stitch_scene_indices
+      : null);
+  const storedStitchIncludesHiddenScenes = storedSceneIndices
+    ? storedSceneIndices.some((index) => hiddenSceneIndices.has(index))
+    : [
+        ...(currentMovie.block_video_urls ?? []),
+        ...(isPrimaryOnlyMovie ? selectedRoom?.block_video_urls ?? [] : []),
+      ].some((url) => hiddenSceneClipUrls.has(url));
+  const storedStitchIncludesHiddenStoryCards =
+    storyCreatorIsHidden &&
+    (currentMovie.final_stitch_includes_story_cards ??
+      (isPrimaryOnlyMovie
+        ? selectedRoom?.final_stitch_includes_story_cards
+        : null)) !== false;
+  const storedStitchIncludesHiddenContent =
+    storedStitchIncludesHiddenScenes || storedStitchIncludesHiddenStoryCards;
   const activeFinalVideo =
     reportedMembersReady &&
-    !activeTurns.some((turn) =>
-      hiddenMemberIds.includes(turn.user_id || ""),
-    ) &&
-    !hiddenMemberIds.includes(currentMovie.story?.created_by || "") &&
+    !storedStitchIncludesHiddenContent &&
     explicitStitchedVideo &&
     (allScenesCompleted || hasStoredMasterCut)
       ? explicitStitchedVideo
       : null;
-  const hiddenFinalCut =
-    !reportedMembersReady ||
-    activeTurns.some((turn) => hiddenMemberIds.includes(turn.user_id || "")) ||
-    hiddenMemberIds.includes(currentMovie.story?.created_by || "");
-  const finalCutIncludesReportedMember =
-    activeTurns.some((turn) => reportedMemberIds.includes(turn.user_id || "")) ||
-    reportedMemberIds.includes(currentMovie.story?.created_by || "");
+  const hiddenFinalCut = !reportedMembersReady;
   const activeFinalSong = isSelectedMovieActiveRoom
     ? selectedRoom?.final_song_url
     : null;
@@ -2420,6 +2480,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 master_video_url: null,
                 master_watermarked_url: null,
                 final_stitch_at: null,
+                final_stitch_scene_indices: null,
+                final_stitch_includes_story_cards: null,
                 last_scene_rendered_at: null,
                 video_expires_at: null,
                 video_expired: false,
@@ -2448,6 +2510,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       master_watermarked_url:
                         nextMovie.master_watermarked_url || null,
                       final_stitch_at: nextMovie.final_stitch_at || null,
+                      final_stitch_scene_indices:
+                        nextMovie.final_stitch_scene_indices || null,
+                      final_stitch_includes_story_cards:
+                        nextMovie.final_stitch_includes_story_cards ?? null,
                       ...clearedSceneClaim,
                     }
                   : isPrimaryMovie
@@ -2515,6 +2581,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   // Every final stitch is a free watermarked preview. Clean exports are chosen at Save.
   const handleTriggerManualStitch = async () => {
     if (!selectedRoom || isStitching) return;
+    if (!reportedMembersReady) {
+      Alert.alert(
+        "Checking content",
+        "Please wait while crew content visibility is checked.",
+      );
+      return;
+    }
     if (
       hasFinalStitch(currentMovie) &&
       (currentMovie.restitches_used ?? 0) >= 5
@@ -2526,21 +2599,37 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       return;
     }
 
-    const clipsToStitch = Array.from(
-      { length: requiredScenes },
-      (_, i) => i + 1,
-    )
-      .map(
-        (sceneNum) =>
-          activeTurns.find((turn) => turn.turn_index === sceneNum)
-            ?.clip_video_url,
+    const hiddenIds = new Set(hiddenMemberIds);
+    const clipsToStitch = [...activeTurns]
+      .sort((a, b) => a.turn_index - b.turn_index)
+      .filter((turn) =>
+        turn.user_id
+          ? !hiddenIds.has(turn.user_id)
+          : hiddenIds.size === 0,
       )
-      .filter(Boolean) as string[];
+      .map((turn) => turn.clip_video_url)
+      .filter((url): url is string => Boolean(url));
 
-    if (clipsToStitch.length < requiredScenes) {
+    const missingVisibleScenes = Array.from(
+      { length: requiredScenes },
+      (_, index) => index + 1,
+    ).filter((sceneIndex) => {
+      const turn = activeTurns.find((item) => item.turn_index === sceneIndex);
+      if (!turn || !turn.user_id) return hiddenIds.size === 0;
+      return !hiddenIds.has(turn.user_id) && !turn.clip_video_url;
+    });
+    if (missingVisibleScenes.length > 0) {
       Alert.alert(
         "Incomplete Scenes",
-        `Please complete all ${requiredScenes} scenes before stitching.`,
+        `Complete visible scene${missingVisibleScenes.length === 1 ? "" : "s"} ${missingVisibleScenes.join(", ")} before stitching.`,
+      );
+      return;
+    }
+
+    if (clipsToStitch.length === 0) {
+      Alert.alert(
+        "No visible scenes",
+        "Every generated scene is currently hidden. Unblock or dismiss the relevant report before stitching.",
       );
       return;
     }
@@ -2606,6 +2695,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : stateActiveRoom.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
+              final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
+              final_stitch_includes_story_cards:
+                edgeData.finalStitchIncludesStoryCards === true,
               restitches_used: edgeData.restitchesUsed ?? 0,
               final_stitch_skipped: false,
               video_expires_at: sourceVideoExpiresAt,
@@ -2639,6 +2731,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : m.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
+              final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
+              final_stitch_includes_story_cards:
+                edgeData.finalStitchIncludesStoryCards === true,
               restitches_used: edgeData.restitchesUsed ?? 0,
               video_expires_at: sourceVideoExpiresAt,
               empty_since_at: null,
@@ -2676,6 +2771,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 : selectedRoom?.master_watermarked_url || null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
+              final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
+              final_stitch_includes_story_cards:
+                edgeData.finalStitchIncludesStoryCards === true,
               video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               status: "completed",
@@ -3197,16 +3295,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 {/* Non-Admin Members can easily Leave Room from header */}
-                {selectedRoom && (
-                  <ReportButton
-                    iconOnly
-                    target={{
-                      roomId: selectedRoom.id,
-                      type: "room",
-                      label: selectedRoom.title,
-                    }}
-                  />
-                )}
                 {!isAdminSelf && selectedRoom && (
                   <TouchableOpacity
                     style={styles.leaveRoomHeaderBtn}
@@ -3628,6 +3716,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             style={[
                               styles.carouselCardHeader,
                               styles.carouselCardHeaderAtCardTop,
+                              { marginBottom: 2 },
                             ]}
                           >
                             <View style={styles.sceneNumberBadge}>
@@ -3652,7 +3741,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               alignItems: "center",
                               justifyContent: "space-between",
                               gap: 8,
-                              marginBottom: 8,
+                              marginBottom: 3,
                             }}
                           >
                             <Text
@@ -3676,16 +3765,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 accessibilityRole="button"
                                 accessibilityLabel="Change intro picture before Scene 1 is rendered"
                                 style={{
-                                  minHeight: 32,
-                                  paddingHorizontal: 9,
-                                  borderRadius: 9,
+                                  minHeight: 28,
+                                  paddingHorizontal: 7,
+                                  borderRadius: 8,
                                   borderWidth: 1,
                                   borderColor: "rgba(6, 182, 212, 0.45)",
                                   backgroundColor: "rgba(6, 182, 212, 0.08)",
                                   flexDirection: "row",
                                   alignItems: "center",
                                   justifyContent: "center",
-                                  gap: 5,
+                                  gap: 4,
                                   opacity:
                                     changingIntroMovieId ||
                                     isGenerating ||
@@ -3700,12 +3789,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     color="#67E8F9"
                                   />
                                 ) : (
-                                  <ImagePlus size={13} color="#67E8F9" />
+                                  <ImagePlus size={11} color="#67E8F9" />
                                 )}
                                 <Text
                                   style={{
                                     color: "#67E8F9",
-                                    fontSize: 11,
+                                    fontSize: 10,
                                     fontWeight: "700",
                                   }}
                                 >
@@ -3716,6 +3805,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               </TouchableOpacity>
                             )}
                           </View>
+                          {introCreatorUsername && (
+                            <Text
+                              style={[
+                                styles.carouselSceneAuthor,
+                                { marginBottom: 6 },
+                              ]}
+                            >
+                              Generated by {introCreatorUsername}
+                            </Text>
+                          )}
                           <View
                             style={{
                               flex: 1,
@@ -3785,6 +3884,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </Text>
                               </View>
                             </TouchableOpacity>
+                          </View>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 6,
+                              marginTop: 6,
+                              paddingHorizontal: 4,
+                            }}
+                          >
+                            <Cloud size={12} color="#94A3B8" />
+                            <Text
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: "500",
+                                color: "#94A3B8",
+                              }}
+                            >
+                              Cloud Storage • {storyCardExpiryBadgeText}
+                            </Text>
                           </View>
                         </View>
                       )}
@@ -4279,7 +4398,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         reservedUserId && reservedUserId !== currentUser?.id,
                       );
                       const isThisSceneReserved = Boolean(reservedUserId);
-                      const sceneOwnerId = turn?.user_id || reservedUserId;
+                      const sceneOwnerId =
+                        turn?.user_id ||
+                        currentMovie.story?.scene_clips?.[String(sceneNum)]
+                          ?.user_id ||
+                        reservedUserId;
                       if (
                         !reportedMembersReady ||
                         (sceneOwnerId && hiddenMemberIds.includes(sceneOwnerId))
@@ -4407,7 +4530,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             )}
                             {selectedRoom && turn && (
                               <ReportButton
-                                iconOnly
                                 target={{
                                   roomId: selectedRoom.id,
                                   movieId: currentMovie.id,
@@ -4969,13 +5091,35 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               </View>
                             )}
                           </View>
+                          {currentMovie.story?.outro_image_url && (
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 6,
+                                marginTop: 6,
+                                paddingHorizontal: 4,
+                              }}
+                            >
+                              <Cloud size={12} color="#94A3B8" />
+                              <Text
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: "500",
+                                  color: "#94A3B8",
+                                }}
+                              >
+                                Cloud Storage • {storyCardExpiryBadgeText}
+                              </Text>
+                            </View>
+                          )}
                         </View>
                       )}
 
                     {/* Final Stitch Card is not shown for Friends Highlights. */}
                     {!isFriendsHighlights &&
                       (() => {
-                        const watermarkedVideo = [
+                        const watermarkedVideo = activeFinalVideo ? [
                           currentMovie.master_watermarked_url,
                           isPrimaryOnlyMovie
                             ? selectedRoom?.master_watermarked_url
@@ -4983,9 +5127,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           activeFinalVideo?.includes("_watermarked")
                             ? activeFinalVideo
                             : null,
-                        ].find(isPlayableMasterUrl);
-                        const candidateVideo =
-                          watermarkedVideo || activeFinalVideo;
+                        ].find(isPlayableMasterUrl) : null;
+                        const candidateVideo = activeFinalVideo
+                          ? watermarkedVideo || activeFinalVideo
+                          : null;
 
                         const handlePreviewMasterCut = () => {
                           if (!activeFinalVideo) return;
@@ -5033,12 +5178,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           const videoUrl = candidateVideo;
                           if (!videoUrl || !isPlayableMasterUrl(videoUrl))
                             return;
+                          const finalStitchClips =
+                            currentMovie.block_video_urls?.filter(Boolean) ||
+                            currentMovieClips;
                           handleDownloadMovieClip(
                             videoUrl,
                             `${currentMovie.title} (Final ${masterCutLabel})`,
                             Boolean(watermarkedVideo),
                             watermarkedVideo || null,
-                            currentMovieClips,
+                            finalStitchClips,
                             activeFinalSong,
                             false,
                             true,
@@ -5057,7 +5205,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               {hiddenFinalCut ? (
                                 <View style={styles.lockedBadge}>
                                   <Text style={styles.lockedBadgeText}>
-                                    Hidden
+                                    Checking
+                                  </Text>
+                                </View>
+                              ) : storedStitchIncludesHiddenContent ? (
+                                <View style={styles.lockedBadge}>
+                                  <Text style={styles.lockedBadgeText}>
+                                    Hidden content
                                   </Text>
                                 </View>
                               ) : isStitching ? (
@@ -5109,31 +5263,34 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               numberOfLines={1}
                             >
                               {hiddenFinalCut
-                                ? !reportedMembersReady
-                                  ? "Checking crew content visibility…"
-                                  : finalCutIncludesReportedMember
-                                    ? "This film includes content hidden for this crew"
-                                    : "This film includes content from a member you blocked"
-                                : isStitching
-                                  ? `Stitching ${requiredScenes} scenes into master film...`
-                                  : activeFinalVideo
-                                    ? `${masterCutLabel} ready to watch`
-                                    : allScenesCompleted
-                                      ? `All ${requiredScenes} scenes ready to stitch`
-                                      : `Awaiting all ${requiredScenes} scenes completion`}
+                                ? "Checking crew content visibility…"
+                                : storedStitchIncludesHiddenContent
+                                  ? "This saved film includes content hidden for this crew and can't be played."
+                                  : isStitching
+                                    ? `Stitching ${requiredScenes} scenes into master film...`
+                                    : activeFinalVideo
+                                      ? `${masterCutLabel} ready to watch`
+                                      : allScenesCompleted
+                                        ? `All ${requiredScenes} scenes ready to stitch`
+                                        : `Awaiting all ${requiredScenes} scenes completion`}
                             </Text>
 
                             {hiddenFinalCut ? (
                               <View style={styles.carouselStitchPendingBox}>
                                 <Text style={styles.stitchPendingTitle}>
-                                  {reportedMembersReady ? "Final film hidden" : "Checking film visibility"}
+                                  Checking film visibility
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  {!reportedMembersReady
-                                    ? "Checking crew content visibility…"
-                                    : finalCutIncludesReportedMember
-                                      ? "This film includes content hidden for this crew."
-                                      : "This film includes content from a member you blocked. Unblock them to watch or save it."}
+                                  Please wait while crew content visibility is checked.
+                                </Text>
+                              </View>
+                            ) : storedStitchIncludesHiddenContent ? (
+                              <View style={styles.carouselStitchPendingBox}>
+                                <Text style={styles.stitchPendingTitle}>
+                                  Final film unavailable
+                                </Text>
+                                <Text style={styles.stitchPendingSub}>
+                                  This saved film contains crew content that is currently hidden.
                                 </Text>
                               </View>
                             ) : isStitching ? (
@@ -6035,11 +6192,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    marginTop: 6,
     marginBottom: 4,
   },
   leaveRoomHeaderBtn: {
     flexDirection: "row",
     alignItems: "center",
+    marginTop: 4,
     backgroundColor: "rgba(239, 68, 68, 0.12)",
     paddingHorizontal: 8,
     paddingVertical: 3.5,
@@ -6691,6 +6850,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    marginBottom: 8,
   },
   carouselSceneAuthor: {
     color: THEME.colors.textMuted,

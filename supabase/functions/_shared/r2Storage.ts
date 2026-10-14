@@ -511,3 +511,99 @@ export async function deleteCrewRoomMedia(
 
   return { r2Deleted, supabaseDeleted };
 }
+
+/** Delete user-owned objects plus explicitly attributed media objects. */
+export async function deleteReportedUserMedia(params: {
+  userId: string;
+  objectKeys: string[];
+  objectPrefixes?: string[];
+  supabase: any;
+}): Promise<{ r2Deleted: number; supabaseDeleted: number }> {
+  const { userId, supabase } = params;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) {
+    throw new Error("Invalid reported account for media deletion.");
+  }
+
+  const prefixes = [
+    `profile-avatars/${userId}/`,
+    `reference-images/drafts/${userId}/`,
+  ];
+  for (const prefix of params.objectPrefixes || []) {
+    if (!/^tracks\/[a-zA-Z0-9_-]{1,128}\//.test(prefix) || prefix.includes("..") || prefix.includes("\\")) {
+      throw new Error("Invalid media prefix for reported account.");
+    }
+    prefixes.push(prefix);
+  }
+  const keys = new Set<string>();
+  for (const key of params.objectKeys) {
+    const cleanKey = key.replace(/^\/+/, "");
+    if (cleanKey.includes("..") || cleanKey.includes("\\") || cleanKey.startsWith("/")) {
+      throw new Error("Invalid media object path for reported account.");
+    }
+    if (/^(rooms|reference-images|frames|voice-audio|profile-avatars|tracks)\//.test(cleanKey)) {
+      keys.add(cleanKey);
+    }
+  }
+
+  const s3 = getR2Client();
+  if (!s3) throw new Error("R2 credentials are required to remove reported account media.");
+  const bucket = getR2BucketName();
+  for (const prefix of prefixes) {
+    let continuationToken: string | undefined;
+    do {
+      const page = await s3.send(new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }));
+      for (const item of page.Contents || []) {
+        if (item.Key) keys.add(item.Key);
+      }
+      continuationToken = page.NextContinuationToken;
+    } while (continuationToken);
+  }
+
+  const allKeys = Array.from(keys);
+  let r2Deleted = 0;
+  for (let offset = 0; offset < allKeys.length; offset += 1000) {
+    const batch = allKeys.slice(offset, offset + 1000);
+    const result = await s3.send(new DeleteObjectsCommand({
+      Bucket: bucket,
+      Delete: { Objects: batch.map((Key) => ({ Key })) },
+    }));
+    if (result.Errors?.length) {
+      throw new Error(`R2 could not delete ${result.Errors.length} reported account objects.`);
+    }
+    r2Deleted += batch.length;
+  }
+
+  const storage = supabase.storage.from("story-media");
+  const legacyPaths = new Set(allKeys);
+  const listFolder = async (folderPath: string): Promise<void> => {
+    let offset = 0;
+    while (true) {
+      const { data, error } = await storage.list(folderPath, { limit: 1000, offset });
+      if (error) throw error;
+      const files = data || [];
+      for (const item of files) {
+        if (!item.name || item.name === ".emptyFolderPlaceholder") continue;
+        const itemPath = `${folderPath}/${item.name}`;
+        if (item.id == null && item.metadata == null) await listFolder(itemPath);
+        else legacyPaths.add(itemPath);
+      }
+      if (files.length < 1000) break;
+      offset += files.length;
+    }
+  };
+  for (const prefix of prefixes) await listFolder(prefix.replace(/\/$/, ""));
+
+  const allLegacyPaths = Array.from(legacyPaths);
+  let supabaseDeleted = 0;
+  for (let offset = 0; offset < allLegacyPaths.length; offset += 100) {
+    const batch = allLegacyPaths.slice(offset, offset + 100);
+    const { error } = await storage.remove(batch);
+    if (error) throw error;
+    supabaseDeleted += batch.length;
+  }
+  return { r2Deleted, supabaseDeleted };
+}

@@ -45,7 +45,9 @@ export interface ContentReport {
   };
 }
 
-export type ReviewAction = "review" | "dismiss" | "resolve" | "restrict_room" | "restore_room" | "suspend_user" | "restore_user" | "remove_media";
+export type ReviewAction =
+  | "suspend_user"
+  | "remove_media";
 
 export async function submitReport(target: ReportTarget, reason: string, details: string): Promise<string> {
   const { data, error } = await supabase.rpc("submit_content_report", {

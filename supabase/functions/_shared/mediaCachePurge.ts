@@ -28,3 +28,38 @@ export async function purgeCrewMediaCache(roomId: string, creatorId: string,
   });
   if (!response.ok || (await response.json()).success !== true) throw new Error("Cloudflare media cache purge failed. Retry removal.");
 }
+
+export async function purgeReportedUserMediaCache(
+  userId: string,
+  mediaUrls: string[],
+  config = cachePurgeConfig(),
+  request = fetch,
+): Promise<void> {
+  const prefixes = [
+    `${config.host}/profile-avatars/${userId}/`,
+    `${config.host}/reference-images/drafts/${userId}/`,
+  ];
+  for (const value of mediaUrls) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" && url.host === config.host) {
+        prefixes.push(`${url.host}${url.pathname}`);
+      }
+    } catch {
+      // Ignore non-URL values; the deletion path only passes stored media URLs.
+    }
+  }
+  const uniquePrefixes = Array.from(new Set(prefixes));
+  for (let offset = 0; offset < uniquePrefixes.length; offset += 30) {
+    const batch = uniquePrefixes.slice(offset, offset + 30);
+    const response = await request(`https://api.cloudflare.com/client/v4/zones/${config.zoneId}/purge_cache`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prefixes: batch }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!response.ok || (await response.json()).success !== true) {
+      throw new Error("Cloudflare media cache purge failed. Retry removal.");
+    }
+  }
+}

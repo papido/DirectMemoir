@@ -43,6 +43,15 @@ export function ReportContentModal({ target, onClose }: { target: ReportTarget; 
           console.warn("Member report was sent, but automatic blocking failed:", error);
           blockMessage = " Their content is hidden from everyone in this crew while the report is reviewed, but the personal block could not be applied. You can block them from Profile → Blocked users.";
         }
+      }
+
+      if (target.type === "photo") {
+        blockMessage = " The reported picture creator's content is now hidden from everyone in this crew while the report is reviewed.";
+      }
+      if (target.type === "scene") {
+        blockMessage = " The reported scene creator's content is now hidden from everyone in this crew while the report is reviewed.";
+      }
+      if (target.type === "member" || target.type === "photo" || target.type === "scene") {
         await useReportedMemberStore.getState().refresh(target.roomId);
       }
 
@@ -70,6 +79,9 @@ export function ReportContentModal({ target, onClose }: { target: ReportTarget; 
             <Text style={styles.description}>Why are you reporting this? Reports are shared with our moderation team, not the reported member.</Text>
             {target.type === "member" && (
               <Text style={styles.description}>Submitting this report hides the member's content from everyone in this crew while the report is reviewed. It also blocks them for you.</Text>
+            )}
+            {(target.type === "photo" || target.type === "scene") && (
+              <Text style={styles.description}>Submitting this report hides the creator's content from everyone in this crew while the report is reviewed.</Text>
             )}
             {REPORT_REASONS.map((option) => (
               <TouchableOpacity key={option.value} onPress={() => setReason(option.value)} disabled={sending}

@@ -103,6 +103,8 @@ export interface StoryRoom {
   active_claim_expires_at?: string | null;
   scene_claims?: Record<string, { user_id: string; username: string; reserved_at?: string }>;
   final_stitch_at?: string | null;
+  final_stitch_scene_indices?: number[] | null;
+  final_stitch_includes_story_cards?: boolean | null;
   restitches_used?: number;
   last_scene_rendered_at?: string | null;
   created_at: string;
@@ -137,6 +139,8 @@ export interface ShortMovieItem {
   active_claim_username?: string | null;
   active_claim_expires_at?: string | null;
   final_stitch_at?: string | null;
+  final_stitch_scene_indices?: number[] | null;
+  final_stitch_includes_story_cards?: boolean | null;
   final_stitch_skipped?: boolean;
   restitches_used?: number;
   last_scene_rendered_at?: string | null;

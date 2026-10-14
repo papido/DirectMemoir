@@ -53,13 +53,13 @@ export function SafetySettings() {
           <Text style={styles.heading}>{page === "blocks" ? "Blocked users" : "Community rules & safety"}</Text>
           {busy && <ActivityIndicator color={THEME.colors.primaryLight} />}
           {page === "blocks" ? <>
-            <Text style={styles.copy}>Blocking hides the member's individual scenes, movie intro/outro pictures, and completed films that include their content. It also prevents credit sharing between you. Downloads already saved outside the app cannot be removed.</Text>
+            <Text style={styles.copy}>Blocking hides the member's individual scenes, movie intro/outro pictures, and completed films that include their content from everyone in crews you share. It also prevents credit sharing between you. Downloads already saved outside the app cannot be removed.</Text>
             {!busy && blocks.length === 0 && <Text style={styles.copy}>No blocked users.</Text>}
             {blocks.map((block) => <TouchableOpacity key={block.user_id} disabled={busy} style={styles.row} onPress={() => unblock(block)}><Text style={styles.title}>{block.username}</Text><Text style={styles.sub}>Tap to unblock</Text></TouchableOpacity>)}
           </> : <>
             <Text style={styles.copy}>Do not share nudity or sexually explicit content, graphic violence, threats, hateful content, bullying, scams, or personal information and photos without permission. Child exploitation is prohibited. Only upload media you have the right and consent to use.</Text>
             <Text style={styles.copy}>Photos are sent securely to OpenAI for automated safety checks before upload. Uploads are refused if checks fail. Automated checks can make mistakes; use Report for any content that concerns you.</Text>
-            <Text style={styles.copy}>Use Report on crew content or a member's credit-sharing menu. Choose a reason and add details. Reports are private and reviewed by the administrator. Reporting a member hides their content from everyone in that crew while the report is reviewed, and blocks them for you. You can undo your block in Blocked users.</Text>
+            <Text style={styles.copy}>Use Block in a member's Share a Credit window when you want their content hidden across crews you share. Use Report for possible policy violations. Reporting a member also blocks them for you while the report is reviewed. You can undo your block in Blocked users.</Text>
             <Text style={styles.copy}>We aim to review reports within 24 hours and prioritize urgent safety concerns. Confirmed violations may lead to content removal, crew restriction or account suspension. If someone is in immediate danger, contact local emergency services.</Text>
             <Text selectable style={styles.copy}>Questions or appeals: {SUPPORT_EMAIL}</Text>
             <TouchableOpacity style={styles.row} onPress={() => void contact()}><Text style={styles.title}>Email support</Text></TouchableOpacity>
