@@ -4,7 +4,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as WebBrowser from "expo-web-browser";
 import { supabase } from "../services/supabase";
 import { identifyUser } from "../services/revenuecat";
-import { getTurnstileToken } from "../services/turnstile";
 import { UserProfile } from "../types";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -222,12 +221,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signInWithEmail: async (email, password) => {
     try {
       set({ isLoading: true, error: null });
-      const captchaToken = await getTurnstileToken();
-      if (!captchaToken) return false;
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
-        options: { captchaToken },
       });
       if (error) throw error;
       set({ session: data.session });
@@ -260,13 +256,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return true;
       }
 
-      const captchaToken = await getTurnstileToken();
-      if (!captchaToken) return false;
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          captchaToken,
           data: {
             username,
             device_id: deviceId,

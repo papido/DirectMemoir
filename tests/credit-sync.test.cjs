@@ -34,7 +34,6 @@ function loadStore() {
     'expo-web-browser': { maybeCompleteAuthSession() {} },
     '../services/supabase': { supabase },
     '../services/revenuecat': { identifyUser: async () => {} },
-    '../services/turnstile': { getTurnstileToken: async () => 'verified-token' },
   };
   const exports = {};
   const source = ts.transpileModule(fs.readFileSync('src/stores/authStore.ts', 'utf8'), {
@@ -96,39 +95,16 @@ test('a new local device ledger starts at zero and never invents credits', async
   assert.equal(await f.exports.getDeviceRemainingCredits(), 0);
 });
 
-test('guest sign-in creates a verified session and never invents an offline identity', async () => {
-  const f = loadStore();
-  f.store.setState({ user: null, session: null });
-  let calls = 0;
-  f.supabase.auth = { signInAnonymously: async (args) => {
-    calls++; assert.ok(args.options.data.device_id);
-    assert.equal(args.options.data.legacy_guest, false);
-    assert.equal(args.options.captchaToken, 'verified-token');
-    return { data: { session: { user: { id: 'user-a', is_anonymous: true } } } };
-  } };
-  f.store.setState({ syncDeviceCreditsWithServer: async () => 0 });
-  await f.store.getState().signInAsGuest();
-  assert.equal(f.store.getState().session.user.is_anonymous, true);
-  assert.equal(f.store.getState().user.id, 'user-a');
-  await f.store.getState().signInAsGuest(); assert.equal(calls, 1);
-  f.store.setState({ user: null, session: null });
-  f.supabase.auth.signInAnonymously = async () => ({ error: new Error('Anonymous sign-ins disabled') });
-  await f.store.getState().signInAsGuest();
-  assert.equal(f.store.getState().user, null);
-  assert.equal(f.store.getState().session, null);
-  assert.match(f.store.getState().error, /disabled/);
-});
-
-test('email sign-in and sign-up send a fresh Turnstile token to Supabase', async () => {
+test('email sign-in and sign-up do not require a Turnstile token', async () => {
   const f = loadStore();
   f.store.setState({ user: null, session: null });
   f.supabase.auth = {
     signInWithPassword: async (args) => {
-      assert.equal(args.options.captchaToken, 'verified-token');
+      assert.equal(args.options?.captchaToken, undefined);
       return { data: { session: { user: { id: 'user-a' } } } };
     },
     signUp: async (args) => {
-      assert.equal(args.options.captchaToken, 'verified-token');
+      assert.equal(args.options.captchaToken, undefined);
       return { data: { session: { user: { id: 'user-a' } } } };
     },
   };

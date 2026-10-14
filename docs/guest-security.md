@@ -7,8 +7,8 @@ client-generated UUIDs and request-body user IDs are not trusted.
 Before release:
 
 1. Enable Anonymous Sign-Ins in Supabase Auth.
-   CAPTCHA protection also requires the Turnstile page and app flow described in
-   [turnstile.md](turnstile.md).
+   CAPTCHA protection is disabled; do not require CAPTCHA tokens in Supabase Auth
+   unless a matching challenge is added to the client.
 2. Enable manual identity linking so guests can attach Apple or Google without
    creating a second account. Add `directmemoir://auth/callback` to allowed redirect
    URLs. Email conversion sends a verification link first; the user sets a password

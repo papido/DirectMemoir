@@ -27,6 +27,8 @@ import {
 import { useAuthStore } from "../stores/authStore";
 import { THEME } from "../constants/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { LegalDocumentModal, type LegalDocumentKey } from "../components/LegalDocumentModal";
+import { useLegalAgreementStore } from "../stores/legalAgreementStore";
 
 interface AuthScreenProps {
   onAuthenticated: () => void;
@@ -48,6 +50,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [username, setUsername] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [legalDocument, setLegalDocument] = useState<LegalDocumentKey | null>(null);
 
   const {
     signInWithEmail,
@@ -59,6 +63,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   } = useAuthStore();
 
   const handleEmailAuth = async () => {
+    if (!acceptedTerms || isLoading) return;
     if (!email || (!password && !linkingGuest)) return;
     let ok = false;
     if (linkingGuest || isSignUp) {
@@ -67,6 +72,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       ok = await signInWithEmail(email, password);
     }
     if (ok) {
+      await rememberAgreement();
       if (linkingGuest)
         Alert.alert(
           "Check your email",
@@ -77,13 +83,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleGoogle = async () => {
+    if (!acceptedTerms || isLoading) return;
     const ok = await signInWithGoogle();
-    if (ok) onAuthenticated();
+    if (ok) { await rememberAgreement(); onAuthenticated(); }
   };
 
   const handleApple = async () => {
+    if (!acceptedTerms || isLoading) return;
     const ok = await signInWithApple();
-    if (ok) onAuthenticated();
+    if (ok) { await rememberAgreement(); onAuthenticated(); }
+  };
+
+  const rememberAgreement = async () => {
+    const accountId = useAuthStore.getState().session?.user?.id;
+    if (!accountId) return;
+    try { await useLegalAgreementStore.getState().accept(accountId); }
+    catch { /* The signed-in agreement gate will request acknowledgment again. */ }
   };
 
   const handleOpenPrivacyPolicy = async () => {
@@ -222,26 +237,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </View>
             )}
 
-          {/* Privacy Policy Link above Create Director Profile */}
-          {isSignUp && !linkingGuest && (
+          <View style={styles.privacyRow}>
             <TouchableOpacity
-              style={styles.privacyRow}
-              onPress={handleOpenPrivacyPolicy}
+              style={styles.agreementRow}
+              onPress={() => setAcceptedTerms(value => !value)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: acceptedTerms }}
+              accessibilityLabel="I am at least 18 and of legal age of majority, agree to the Terms of Service and Copyright and IP Policy, and acknowledge the Privacy Policy"
               activeOpacity={0.7}
             >
+              <Text style={styles.checkbox}>{acceptedTerms ? "☑" : "☐"}</Text>
               <Text style={styles.privacyNoticeText}>
-                By creating an account, you agree to our{"\n"}
-                <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+                I am at least 18 and of legal age of majority. I agree to the Terms of Service and Copyright &amp; IP Policy and acknowledge the Privacy Policy.
               </Text>
             </TouchableOpacity>
-          )}
+            <View style={styles.legalLinks}>
+              <TouchableOpacity style={styles.legalLinkButton} accessibilityRole="button" onPress={() => setLegalDocument("terms")}>
+                <Text style={styles.privacyLinkText}>Terms of Service</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.legalLinkButton} accessibilityRole="button" onPress={() => setLegalDocument("ip")}>
+                <Text style={styles.privacyLinkText}>Copyright &amp; IP Policy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.legalLinkButton} accessibilityRole="link" onPress={() => void handleOpenPrivacyPolicy()}>
+                <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
 
           {/* Primary Action Button */}
           <TouchableOpacity
-            style={styles.primaryBtn}
+            style={[styles.primaryBtn, (!acceptedTerms || isLoading) && styles.disabled]}
             onPress={handleEmailAuth}
             activeOpacity={0.8}
-            disabled={isLoading}
+            disabled={isLoading || !acceptedTerms}
           >
             {isLoading ? (
               <ActivityIndicator color="#FFF" />
@@ -286,15 +314,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         {/* Social Logins */}
         <View style={styles.socialRow}>
           <TouchableOpacity
-            style={styles.socialBtn}
+            style={[styles.socialBtn, (!acceptedTerms || isLoading) && styles.disabled]}
             onPress={handleGoogle}
+            disabled={isLoading || !acceptedTerms}
             activeOpacity={0.8}
           >
             <Text style={styles.socialBtnText}>Google</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.socialBtn}
+            style={[styles.socialBtn, (!acceptedTerms || isLoading) && styles.disabled]}
             onPress={handleApple}
+            disabled={isLoading || !acceptedTerms}
             activeOpacity={0.8}
           >
             <Text style={styles.socialBtnText}>Apple ID</Text>
@@ -302,6 +332,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </View>
 
       </ScrollView>
+      <LegalDocumentModal document={legalDocument} onClose={() => setLegalDocument(null)} />
     </KeyboardAvoidingView>
   );
 };
@@ -485,9 +516,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   privacyNoticeText: {
+    flex: 1,
     color: THEME.colors.textMuted,
     fontSize: 12,
-    textAlign: "center",
+    textAlign: "left",
     lineHeight: 18,
   },
   privacyLinkText: {
@@ -496,4 +528,9 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textDecorationLine: "underline",
   },
+  agreementRow: { flexDirection: "row", alignItems: "center", minHeight: 48, gap: 10 },
+  checkbox: { color: THEME.colors.accentCyan, fontSize: 26 },
+  legalLinks: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
+  legalLinkButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8, paddingVertical: 8 },
+  disabled: { opacity: 0.45 },
 });

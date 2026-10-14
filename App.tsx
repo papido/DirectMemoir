@@ -16,6 +16,8 @@ import {
 import { useAuthStore } from "./src/stores/authStore";
 import { useRoomStore } from "./src/stores/roomStore";
 import { AuthScreen } from "./src/screens/AuthScreen";
+import { LegalAgreementGate } from "./src/components/LegalAgreementGate";
+import { useLegalAgreementStore } from "./src/stores/legalAgreementStore";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { CreateRoomScreen } from "./src/screens/CreateRoomScreen";
 import { LobbyScreen } from "./src/screens/LobbyScreen";
@@ -119,6 +121,11 @@ export default function App() {
           return;
         }
 
+        await useLegalAgreementStore.getState().load(currentUser.id);
+        if (useLegalAgreementStore.getState().acceptedAccountId !== currentUser.id) {
+          Alert.alert("Review the terms", "Review and accept the updated terms in DirectMemoir, then reopen this crew link.");
+          return;
+        }
         const ok = await joinRoomById(roomId);
         if (ok) {
           const room = useRoomStore.getState().activeRoom;
@@ -179,6 +186,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
+      <LegalAgreementGate accountId={user.id}>
       <View style={styles.container}>
         <StatusBar style="light" />
         <NavigationContainer ref={navigationRef}>
@@ -320,6 +328,7 @@ export default function App() {
           }}
         />
       </View>
+      </LegalAgreementGate>
     </SafeAreaProvider>
   );
 }

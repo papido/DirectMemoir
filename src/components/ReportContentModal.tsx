@@ -7,6 +7,7 @@ import { Flag, X } from "lucide-react-native";
 import { THEME } from "../constants/theme";
 import { REPORT_REASONS, ReportTarget, reportErrorMessage, submitReport } from "../services/reporting";
 import { useReportedMemberStore } from "../stores/reportedMemberStore";
+import { contactIPSupport } from "./LegalDocumentModal";
 
 export function ReportContentModal({ target, onClose }: { target: ReportTarget; onClose: () => void }) {
   const [reason, setReason] = useState<string>("");
@@ -68,6 +69,20 @@ export function ReportContentModal({ target, onClose }: { target: ReportTarget; 
                 <Text style={styles.text}>{option.label}</Text>
               </TouchableOpacity>
             ))}
+            {reason === "copyright" && (
+              <View>
+                <Text style={styles.description}>Identify the original work or mark, the disputed content, and why you believe the use is unauthorized. Rights holders can also send a full complaint by email without joining this crew. See Copyright &amp; IP Policy in Profile for notice and appeal details.</Text>
+                <TouchableOpacity onPress={() => void contactIPSupport([
+                  `Reported ${target.type}: ${target.label}`,
+                  `Crew ID: ${target.roomId}`,
+                  target.movieId ? `Movie ID: ${target.movieId}` : "",
+                  target.sceneIndex !== undefined ? `Scene index: ${target.sceneIndex}` : "",
+                  details ? `Additional details: ${details}` : "",
+                ].filter(Boolean).join("\n"))} accessibilityRole="button" style={styles.option}>
+                  <Text style={styles.text}>Email an IP complaint</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             <TextInput style={styles.input} multiline maxLength={2000} value={details} onChangeText={setDetails}
               editable={!sending} placeholder="Additional details (optional)" placeholderTextColor={THEME.colors.textDim}
               accessibilityLabel="Report details" textAlignVertical="top" />

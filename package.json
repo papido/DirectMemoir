@@ -9,6 +9,7 @@
     "web": "npx expo start --web",
     "deploy:media": "bash scripts/deploy-media.sh",
     "check": "tsc --noEmit",
+    "legal:build": "node scripts/build-legal-pages.cjs",
     "test:credits": "node --test tests/*.test.cjs"
   },
   "dependencies": {

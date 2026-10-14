@@ -80,9 +80,11 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash.png",
-          "resizeMode": "cover",
-          "backgroundColor": "#0B0D13"
+          "backgroundColor": "#0B0D13",
+          "android": {
+            "image": "./assets/splash.png",
+            "resizeMode": "cover"
+          }
         }
       ],
       "expo-asset",

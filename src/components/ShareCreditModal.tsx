@@ -35,7 +35,7 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [isKicking, setIsKicking] = useState(false);
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
-  const canKick = currentUserId === hostUserId && !!recipient && recipient.user_id !== currentUserId;
+  const canKick = !!currentUserId && !!recipient && recipient.user_id !== currentUserId;
   const credits = useAuthStore((state) => state.user?.credits_balance ?? 0);
   const recipientName = recipient?.profile?.username || "crew member";
 
@@ -95,7 +95,8 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
   };
   const confirmKick = () => {
     if (!canKick || isKicking || isSending) return;
-    Alert.alert(`Kick ${recipientName}?`, "They will lose access to this crew and need approval to rejoin. Their existing contributions will stay in the crew.", [
+    const ownershipMessage = recipient?.user_id === hostUserId ? " You will become the crew host." : "";
+    Alert.alert(`Kick ${recipientName}?`, `They will lose access to this crew and need approval to rejoin. Their existing contributions will stay in the crew.${ownershipMessage}`, [
       { text: "Cancel", style: "cancel" },
       { text: "Kick Member", style: "destructive", onPress: () => void kickMember() },
     ]);

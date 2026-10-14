@@ -921,7 +921,9 @@ export const useRoomStore = create<RoomState>((set, get) => {
                 !membersError && updatedMembers
               ) {
                 const userId = useAuthStore.getState().user?.id;
-                if (get().activeRoom?.created_by !== userId && !updatedMembers.some((member) => member.user_id === userId)) {
+                // Hosts can be removed too; a cached creator ID must not keep
+                // a kicked user in the room after ownership has transferred.
+                if (!updatedMembers.some((member) => member.user_id === userId)) {
                   await get().fetchUserRooms();
                   return;
                 }

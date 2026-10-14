@@ -11,6 +11,28 @@ purchases are managed via **RevenueCat** with server-side webhook validation.
 
 ---
 
+## Terms, content rights, and IP complaints
+
+Terms of Service and Copyright & IP Policy are available offline from sign-in
+and Profile. All email, Apple, and Google authentication actions require an
+explicit adult-use and terms acknowledgment. Existing signed-in accounts see
+an agreement screen before accessing the app when this policy version has not
+been acknowledged on the device. The version, time, and adult declaration are
+stored locally per account; this is not verified age or a server consent audit.
+
+Rights holders can email `fauzankamadev@gmail.com` without an app account.
+In-app Copyright or intellectual property reports include complaint guidance.
+The developer must review reports, remove or restrict infringing content, and
+act on repeat infringement; policy text does not perform those tasks automatically.
+
+Edit `src/constants/legalDocuments.json` and run `npm run legal:build` to rebuild
+the matching public pages at `privacy-policy/terms/index.html` and
+`privacy-policy/copyright/index.html`. Deploy the `privacy-policy` folder to the
+existing website so `/terms/` and `/copyright/` are publicly reachable. Bump
+`LEGAL_VERSION` in `src/stores/legalAgreementStore.ts` for material changes that
+require renewed acknowledgment. See [the release checks](docs/content-rights-release.md)
+for provider licenses, hosting, and App Store Connect settings still requiring review.
+
 ## In-app reporting and admin review
 
 Crew members can report other members from the share-credit modal. The crew
@@ -44,10 +66,13 @@ completion is recorded only after both deletion and cache purge succeed.
 Evidence URLs can expire or become unavailable after removal, so review first.
 
 Personal blocking has been retired. Active member, photo and scene reports
-hide the reported creator's content from the crew. The host can use **Kick
-Member** in Share a Credit to remove a member from the crew. Kicking revokes
+hide the reported creator's content from the crew. Any current crew member can
+use **Kick Member** in Share a Credit to remove another member, including the
+host. Kicking the host transfers ownership to the member performing the kick.
+Self-kicking, kicking outsiders, and moderation by suspended accounts are rejected.
+Kicking revokes
 crew access and requires fresh approval to rejoin; existing contributions stay
-in the crew. Apply `20261014134737_replace_personal_blocks_with_host_kick.sql`
+in the crew. Apply `20261014225644_allow_crew_members_to_kick_each_other.sql`
 with `supabase db push --linked` to activate this behavior.
 
 The host can refresh the room invite code from the Invite Crew modal. Refreshing
@@ -320,8 +345,6 @@ SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 # RevenueCat
 EXPO_PUBLIC_REVENUECAT_APPLE_KEY=appl_your_apple_key
 EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY=goog_your_google_key
-# Optional if the Turnstile page moves
-EXPO_PUBLIC_TURNSTILE_PAGE_URL=https://recipeflow.top/turnstile/
 REVENUECAT_WEBHOOK_SECRET=your_webhook_secret
 
 # AI Production Engines

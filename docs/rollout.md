@@ -18,9 +18,8 @@ also deployed. On 24 September, migration
 2. In Supabase Auth, enable **Allow anonymous sign-ins** and **Allow manual
    linking**. Verify `directmemoir://auth/callback` is an allowed redirect URL
    and Apple/Google providers are configured for the intended platforms. With
-   CAPTCHA enabled, publish the [Turnstile page](turnstile.md) at
-   `https://recipeflow.top/turnstile/` and verify guest and email auth from a
-   physical-device build before release.
+   CAPTCHA protection should remain disabled unless a matching challenge is
+   added to the client and verified from a physical-device build.
 3. Verify the production EAS environment contains the intended
    `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, and platform
    RevenueCat key(s). Verify Supabase function secrets and RevenueCat webhook
