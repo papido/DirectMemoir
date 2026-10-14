@@ -527,173 +527,22 @@ export const useRoomStore = create<RoomState>((set, get) => {
       try {
         set({ isLoading: true, error: null });
 
-        let targetRoom: StoryRoom | null = null;
-        let joinedViaRpc = false;
-
-        // Step 1: Attempt to call join_room_v2 RPC (handles prefix code, full UUID, profiles, and room_members)
-        try {
-          const { data, error } = await supabase.rpc("join_room_v2", {
-            p_code: cleanCode,
-            p_user_id: user.id,
-            p_username: user.username,
-            p_avatar_url: user.avatar_url,
-          });
-
-          if (/restricted by moderation|suspended by moderation/i.test(error?.message || "")) {
-            set({ error: error!.message });
-            return false;
-          }
-
-          if (data?.error === "user_blocked" || /user_blocked|blocked relationship/i.test(error?.message || "")) {
-            const message = "You can't join this room because of a block between members.";
-            set({ isLoading: false, error: message });
-            return false;
-          }
-
-          if (data?.error === "crew_limit_reached" || /crew_limit_reached|maximum limit of \d+/i.test(error?.message || "")) {
-            set({
-              isLoading: false,
-              error: data?.message || `Room is full (Max ${MAX_CREW_MEMBERS} members)`,
-            });
-            return false;
-          }
-
-          if (!error && data?.success && data?.room) {
-            targetRoom = data.room as StoryRoom;
-            // join_room_v2 already writes room_members and updates turn_order.
-            // Repeating that write below uses a client upsert (INSERT ... UPDATE)
-            // and can fail when the RPC-created membership conflicts with the row.
-            joinedViaRpc = true;
-          }
-        } catch (rpcErr) {
-          console.warn("join_room_v2 RPC call notice:", rpcErr);
-        }
-
-        // Step 2: Fallback direct lookup if RPC is unavailable
-        if (!targetRoom) {
-          const isFullUuid =
-            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-              cleanCode,
-            );
-          let roomQuery = supabase.from("story_rooms").select("*");
-          if (isFullUuid) {
-            roomQuery = roomQuery.eq("id", cleanCode);
-          } else {
-            roomQuery = roomQuery
-              .or(
-                `id.ilike.${cleanCode.toLowerCase()}%,legacy_code.ilike.${cleanCode.toLowerCase()}%`,
-              )
-              .order("created_at", { ascending: false })
-              .limit(1);
-          }
-
-          const { data: rooms, error: roomErr } = await roomQuery;
-          if (!roomErr && rooms && rooms.length > 0) {
-            targetRoom = rooms[0] as StoryRoom;
-          }
-        }
-
-        // Step 2b: Try stripping 'room_' prefix if code was entered as room_84d
-        if (!targetRoom && cleanCode.toLowerCase().startsWith("room_")) {
-          const stripped = cleanCode.substring(5).trim();
-          if (stripped) {
-            const { data: strippedRooms } = await supabase
-              .from("story_rooms")
-              .select("*")
-              .ilike("id", `${stripped.toLowerCase()}%`)
-              .order("created_at", { ascending: false })
-              .limit(1);
-            if (strippedRooms && strippedRooms.length > 0) {
-              targetRoom = strippedRooms[0] as StoryRoom;
-            }
-          }
-        }
-
-        // Step 3: Fallback to local userRooms
-        if (!targetRoom) {
-          const localFound = get().userRooms.find(
-            (r) =>
-              r.id.toLowerCase() === cleanCode.toLowerCase() ||
-              r.id.toLowerCase().startsWith(cleanCode.toLowerCase()),
-          );
-          if (localFound) {
-            targetRoom = localFound;
-          }
-        }
-
-        if (!targetRoom) {
-          console.warn("joinRoomById: Room not found for code:", cleanCode);
-          set({ error: "ROOM_NOT_FOUND" });
+        const { data, error } = await supabase.rpc("join_room_v2", {
+          p_code: cleanCode,
+          p_user_id: user.id,
+          p_username: user.username,
+          p_avatar_url: user.avatar_url,
+        });
+        if (error) throw error;
+        if (data?.pending && data?.room_id) {
+          set({ error: `JOIN_REQUEST_PENDING:${data.room_id}` });
           return false;
         }
-
-        // Step 4: Ensure user profile and membership record exist in DB
-        if (!joinedViaRpc) try {
-          // Auth creates the profile; clients cannot insert balances.
-
-          const { data: existingMember } = await supabase
-            .from("room_members")
-            .select("user_id")
-            .eq("room_id", targetRoom.id)
-            .eq("user_id", user.id)
-            .maybeSingle();
-
-          if (!existingMember) {
-            // Enforce the crew limit before attempting the membership write.
-            const { count: memberCount } = await supabase
-              .from("room_members")
-              .select("user_id", { count: "exact", head: true })
-              .eq("room_id", targetRoom.id);
-
-            if ((memberCount || 0) >= MAX_CREW_MEMBERS) {
-              set({
-                isLoading: false,
-                error:
-                  `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`,
-              });
-              return false;
-            }
-          }
-
-          const { error: membershipError } = await supabase.from("room_members").upsert({
-            room_id: targetRoom.id,
-            user_id: user.id,
-          });
-          if (membershipError) throw membershipError;
-
-          if (
-            targetRoom.status === "lobby" &&
-            !targetRoom.turn_order?.includes(user.id)
-          ) {
-            const nextTurnOrder = [...(targetRoom.turn_order || []), user.id];
-            await supabase
-              .from("story_rooms")
-              .update({ turn_order: nextTurnOrder })
-              .eq("id", targetRoom.id);
-            targetRoom.turn_order = nextTurnOrder;
-          }
-        } catch (dbErr) {
-          const dbMessage = dbErr && typeof dbErr === "object" && "message" in dbErr
-            ? String(dbErr.message) : String(dbErr);
-          if (/restricted by moderation|suspended by moderation|row-level security|permission denied/i.test(dbMessage)) {
-            set({ error: "This crew is unavailable to your account." });
-            return false;
-          }
-          if (/user_blocked|blocked relationship/i.test(dbMessage)) {
-            const message = "You can't join this room because of a block between members.";
-            set({ isLoading: false, error: message });
-            return false;
-          }
-          if (/crew_limit_reached|maximum limit of \d+/i.test(dbMessage)) {
-            const message = `This room has reached the maximum limit of ${MAX_CREW_MEMBERS} crew members.`;
-            set({ isLoading: false, error: message });
-            return false;
-          }
-          console.warn(
-            "Direct membership insert warning (using local fallback):",
-            dbErr,
-          );
+        if (!data?.success || !data?.room) {
+          set({ error: data?.message || "Unable to request access to this crew." });
+          return false;
         }
+        const targetRoom = data.room as StoryRoom;
 
         // Step 5: Add the joined room to activeRoom AND userRooms immediately
         const roomToSave = targetRoom;
@@ -757,7 +606,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         return true;
       } catch (err: any) {
         console.warn("joinRoomById error:", err);
-        set({ error: err?.message || "Unable to join this crew right now." });
+        set({ error: /Room not found/i.test(err?.message || "") ? "ROOM_NOT_FOUND" : err?.message || "Unable to join this crew right now." });
         return false;
       } finally {
         set({ isLoading: false });

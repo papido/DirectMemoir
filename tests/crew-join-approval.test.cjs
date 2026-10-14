@@ -1,0 +1,137 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { PGlite } = require('@electric-sql/pglite');
+
+test('crew joins require an existing member decision, cannot bypass approval, and respect capacity', async () => {
+  const db = new PGlite();
+  const owner = '10000000-0000-4000-8000-000000000001';
+  const member = '20000000-0000-4000-8000-000000000002';
+  const applicant = '30000000-0000-4000-8000-000000000003';
+  const second = '40000000-0000-4000-8000-000000000004';
+  const room = '50000000-0000-4000-8000-000000000005';
+  const asUser = async (id) => {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
+    await db.exec('set role authenticated');
+  };
+  const request = (id) => db.query('select join_room_v2($1,$2,$3,null) as result', [room.slice(0, 8), id, 'Applicant']);
+  const review = (id, approve) => db.query('select review_crew_join($1,$2,$3)', [room, id, approve]);
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create schema auth; create schema moderation_private;
+      grant usage on schema auth, moderation_private to authenticated;
+      create function auth.uid() returns uuid language sql as $$
+        select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+      $$;
+      create table auth.users(id uuid primary key);
+      create table profiles(id uuid primary key, username text, avatar_url text);
+      create table story_rooms(id uuid primary key, created_by uuid, legacy_code text, status text, turn_order uuid[], created_at timestamptz default now());
+      create table room_members(room_id uuid, user_id uuid, primary key(room_id,user_id));
+      create table moderation_private.suspended_users(user_id uuid primary key);
+      create table moderation_private.media_removals(room_id uuid primary key);
+      create function moderation_private.room_available(p_room_id uuid, p_user_id uuid) returns boolean
+        language sql security definer set search_path = '' as $$
+          select p_user_id is not null and not exists(select 1 from moderation_private.suspended_users where user_id=p_user_id)
+        $$;
+      alter table room_members enable row level security;
+      create policy members_read on room_members for select to authenticated using(true);
+      create policy members_insert on room_members for insert to authenticated with check(user_id=auth.uid());
+      create policy members_leave on room_members for delete to authenticated using(user_id=auth.uid());
+      grant select,insert,delete on room_members to authenticated;
+      grant select on story_rooms,profiles to authenticated;
+    `);
+    for (const id of [owner, member, applicant, second]) {
+      await db.query('insert into auth.users values($1)', [id]);
+      await db.query('insert into profiles values($1,$2,null)', [id, id === applicant ? 'Real username' : 'Director']);
+    }
+    await db.query("insert into story_rooms(id,created_by,legacy_code,status,turn_order) values($1,$2,'MYCREW','lobby',array[$2,$3]::uuid[])", [room, owner, member]);
+    await db.query('insert into room_members values($1,$2),($1,$3)', [room, owner, member]);
+    const capacity = fs.readFileSync('supabase/migrations/20261010054505_personal_blocks_keep_crews_accessible.sql', 'utf8');
+    await db.exec(capacity.slice(capacity.indexOf('CREATE OR REPLACE FUNCTION public.enforce_room_member_limit()'), capacity.indexOf('CREATE OR REPLACE FUNCTION public.join_room_v2(')));
+    await db.exec('create trigger member_limit before insert on room_members for each row execute function public.enforce_room_member_limit()');
+    await db.exec(fs.readFileSync('supabase/migrations/20261014074008_require_crew_join_approval.sql', 'utf8'));
+
+    await asUser(applicant);
+    const pending = (await request(applicant)).rows[0].result;
+    assert.equal(pending.pending, true);
+    assert.equal(pending.room, undefined, 'pending response must not expose crew content');
+    assert.equal((await db.query('select count(*)::int as count from room_members')).rows[0].count, 2);
+    await assert.rejects(db.query('insert into room_members values($1,$2)', [room, applicant]), /requires approval/);
+    await assert.rejects(db.query('select * from get_pending_crew_joins($1)', [room]), /Crew membership required/);
+    await assert.rejects(review(applicant, true), /Crew membership required/);
+    await assert.rejects(request(second), /Unauthorized/);
+    await assert.rejects(db.query('select * from moderation_private.crew_join_requests'), /permission denied/);
+
+    await asUser(second);
+    await request(second);
+    await asUser(member);
+    const queue = (await db.query('select * from get_pending_crew_joins($1)', [room])).rows;
+    assert.equal(queue.length, 2);
+    assert.equal(queue.find((row) => row.user_id === applicant).username, 'Real username');
+    await review(applicant, true);
+    assert.equal((await db.query('select count(*)::int as count from room_members')).rows[0].count, 3);
+    assert.ok((await db.query('select turn_order from story_rooms where id=$1', [room])).rows[0].turn_order.includes(applicant));
+    await assert.rejects(review(second, true), /crew_limit_reached/);
+    await db.exec('reset role');
+    assert.equal((await db.query('select status from moderation_private.crew_join_requests where user_id=$1', [second])).rows[0].status, 'pending');
+    await asUser(owner);
+    await review(second, false);
+    await assert.rejects(review(second, true), /already been reviewed/);
+    await asUser(second);
+    assert.equal((await db.query('select get_my_crew_join_status($1) as status', [room])).rows[0].status, 'rejected');
+
+    await asUser(applicant);
+    assert.equal((await request(applicant)).rows[0].result.success, true, 'approved member can enter without another request');
+    await db.query('delete from room_members where room_id=$1 and user_id=$2', [room, applicant]);
+    await assert.rejects(db.query('insert into room_members values($1,$2)', [room, applicant]), /requires approval/);
+    assert.equal((await request(applicant)).rows[0].result.pending, true, 'leaving requires fresh approval to rejoin');
+    await asUser(member);
+    await review(applicant, true);
+
+    await asUser(owner);
+    const newRoom = '60000000-0000-4000-8000-000000000006';
+    await db.exec('reset role');
+    await db.query("insert into story_rooms(id,created_by,status) values($1,$2,'lobby')", [newRoom, owner]);
+    await asUser(owner);
+    await db.query('insert into room_members values($1,$2)', [newRoom, owner]);
+    assert.equal((await db.query('select count(*)::int as count from room_members where room_id=$1', [newRoom])).rows[0].count, 1, 'room creator can create a crew without requesting approval');
+
+    await db.exec('reset role');
+    await db.query('insert into moderation_private.suspended_users values($1)', [second]);
+    await asUser(second);
+    await assert.rejects(request(second), /unavailable to your account/);
+    await db.exec('reset role');
+    await db.exec(fs.readFileSync('supabase/migrations/20261014081610_allow_suspended_accounts_to_join_crews.sql', 'utf8'));
+    await db.query('delete from room_members where room_id=$1 and user_id=$2', [room, applicant]);
+    await asUser(second);
+    assert.equal((await request(second)).rows[0].result.pending, true, 'suspended accounts can request approval');
+    await asUser(owner);
+    assert.ok((await db.query('select * from get_pending_crew_joins($1)', [room])).rows.some((row) => row.user_id === second));
+    await review(second, true);
+    assert.ok((await db.query('select user_id from room_members where room_id=$1', [room])).rows.some((row) => row.user_id === second), 'suspended applicant can be approved by a crew member');
+    await db.exec('reset role');
+    await db.query('insert into moderation_private.media_removals values($1)', [room]);
+    await asUser(second);
+    await assert.rejects(request(second), /unavailable to your account/, 'legacy permanent crew takedowns still prevent joining');
+    await db.exec('reset role; set role anon');
+    await assert.rejects(db.query('select * from get_pending_crew_joins($1)', [room]), /permission denied/);
+
+    await db.exec('reset role');
+    await db.exec(fs.readFileSync('supabase/migrations/20261014082334_restore_four_member_crew_approval_limit.sql', 'utf8'));
+    await db.query('delete from moderation_private.media_removals where room_id=$1', [room]);
+    const fifth = '70000000-0000-4000-8000-000000000007';
+    await db.query('insert into auth.users values($1)', [fifth]);
+    await asUser(applicant);
+    assert.equal((await request(applicant)).rows[0].result.pending, true, 'fourth applicant can request entry');
+    await asUser(fifth);
+    assert.equal((await request(fifth)).rows[0].result.pending, true);
+    await asUser(member);
+    await review(applicant, true);
+    assert.equal((await db.query('select count(*)::int as count from room_members where room_id=$1', [room])).rows[0].count, 4, 'fourth crew member can be approved');
+    await assert.rejects(review(fifth, true), /crew_limit_reached/, 'fifth approval is rejected');
+    await asUser(fifth);
+    assert.equal((await request(fifth)).rows[0].result.error, 'crew_limit_reached', 'full crew refuses further requests');
+    assert.equal((await db.query('select get_my_crew_join_status($1) as status', [room])).rows[0].status, 'pending', 'failed approval does not consume the request');
+  } finally { await db.close(); }
+});

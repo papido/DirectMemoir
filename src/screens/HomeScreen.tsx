@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -23,6 +23,7 @@ import {
 import * as Clipboard from "expo-clipboard";
 import { useAuthStore } from "../stores/authStore";
 import { useRoomStore } from "../stores/roomStore";
+import { supabase } from "../services/supabase";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CreditBadge } from "../components/CreditBadge";
 import { inviteViaWhatsApp, inviteViaIMessage } from "../services/sharing";
@@ -52,6 +53,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const { userRooms, joinRoomById } = useRoomStore();
   const [joinCode, setJoinCode] = useState("");
   const [isJoining, setIsJoining] = useState(false);
+  const [pendingJoinRoomId, setPendingJoinRoomId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingJoinRoomId || !user?.id) return;
+    let cancelled = false;
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase.rpc("get_my_crew_join_status", { p_room_id: pendingJoinRoomId });
+        if (cancelled || error) return;
+        if (data === "rejected") {
+          setPendingJoinRoomId(null);
+          Alert.alert("Join request declined", "A crew member declined your request.");
+        } else if (data === "approved") {
+          const joined = await joinRoomById(pendingJoinRoomId);
+          if (cancelled || !joined) return;
+          setPendingJoinRoomId(null);
+          setJoinCode("");
+          const room = useRoomStore.getState().activeRoom;
+          if (room) {
+            if (onOpenCrewRoom) onOpenCrewRoom(room.id);
+            else if (onOpenCrew) onOpenCrew();
+            else onOpenRoom(room);
+          }
+        }
+      } catch (error) {
+        console.warn("Join request status unavailable:", error);
+      } finally {
+        checking = false;
+      }
+    };
+    void check();
+    const interval = setInterval(() => void check(), 5000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [pendingJoinRoomId, user?.id, joinRoomById, onOpenCrewRoom, onOpenCrew, onOpenRoom]);
 
   // Identify latest active room if user is already participating in one
   const activeRoom = userRooms.find((r) => r.status !== "completed");
@@ -133,6 +170,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
     } else {
       const joinError = useRoomStore.getState().error;
+      if (joinError?.startsWith("JOIN_REQUEST_PENDING:")) {
+        setPendingJoinRoomId(joinError.split(":")[1]);
+        Alert.alert("Join request sent", "An existing crew member needs to approve your request before you can join.");
+        return;
+      }
       if (joinError === "ROOM_NOT_FOUND") {
         Alert.alert(
           "Room Not Found",
@@ -304,11 +346,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 disabled={isJoining || !joinCode.trim()}
               >
                 <Text style={styles.joinBtnText}>
-                  {isJoining ? "Joining..." : "Join"}
+                  {isJoining ? "Sending..." : "Join"}
                 </Text>
                 <ArrowRight size={14} color="#FFF" style={{ marginLeft: 4 }} />
               </TouchableOpacity>
             </View>
+            {pendingJoinRoomId && (
+              <Text style={{ color: THEME.colors.textDim, marginTop: 8 }}>
+                Waiting for a crew member to approve your join request.
+              </Text>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

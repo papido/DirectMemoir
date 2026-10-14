@@ -1,6 +1,6 @@
 // CineRelay: Main Application Entry & Native Stack Navigation
 import React, { useEffect } from "react";
-import { StyleSheet, View, ActivityIndicator, Modal } from "react-native";
+import { StyleSheet, View, ActivityIndicator, Modal, Alert } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Linking from "expo-linking";
@@ -125,6 +125,14 @@ export default function App() {
               params: { selectedRoomId: room.id },
             } as any);
           }
+        } else {
+          const message = useRoomStore.getState().error;
+          Alert.alert(
+            message?.startsWith("JOIN_REQUEST_PENDING:") ? "Join request sent" : "Unable to join crew",
+            message?.startsWith("JOIN_REQUEST_PENDING:")
+              ? "An existing crew member needs to approve your request before you can join."
+              : message || "Please try again.",
+          );
         }
       }
     };

@@ -40,13 +40,8 @@ const actions: {
   destructive?: boolean;
 }[] = [
   {
-    action: "remove_media",
-    label: "Permanently remove reported user media",
-    destructive: true,
-  },
-  {
     action: "suspend_user",
-    label: "Permanently suspend & remove media",
+    label: "Permanently suspend & remove all media",
     destructive: true,
   },
 ];
@@ -180,58 +175,36 @@ export function ReportsScreen() {
     setSaving(true);
     let suspensionSaved = false;
     try {
-      let result: any;
-      if (action === "remove_media") {
-        result = await supabase.functions.invoke("remove-reported-media", {
-          body: { reportId: selected.id, notes: notes.trim() },
-        });
-      } else {
-        result = await supabase.rpc("review_content_report", {
-          p_report_id: selected.id,
-          p_action: action,
-          p_notes: notes.trim(),
-        });
-        if (result.error) throw result.error;
+      const suspension = await supabase.rpc("review_content_report", {
+        p_report_id: selected.id,
+        p_action: action,
+        p_notes: notes.trim(),
+      });
+      if (suspension.error) throw suspension.error;
+      suspensionSaved = true;
 
-        if (action === "suspend_user") {
-          suspensionSaved = true;
-          result = await supabase.functions.invoke("remove-reported-media", {
-            body: { reportId: selected.id, notes: notes.trim() },
-          });
-          if (result.error) {
-            const detail = await (result.error as any)?.context
-              ?.json?.()
-              .catch(() => null);
-            throw new Error(
-              `The account is permanently suspended, but media removal did not finish. ${detail?.error ?? "Retry using Permanently remove reported user media on this report."}`,
-            );
-          }
-        }
-      }
-      if (result.error && action === "remove_media") {
-        const detail = await (result.error as any)?.context
+      const removal = await supabase.functions.invoke("remove-reported-media", {
+        body: { reportId: selected.id, notes: notes.trim() },
+      });
+      if (removal.error) {
+        const detail = await (removal.error as any)?.context
           ?.json?.()
           .catch(() => null);
         throw new Error(
           detail?.error ??
-            "Removal failed. Retry removal from this report.",
+            "The account is permanently suspended, but media removal did not finish. Retry the suspension action from this report.",
         );
       }
-      if (result.error) throw result.error;
-      if (
-        ["remove_media", "suspend_user"].includes(action) &&
-        result.data?.success !== true
-      )
-        throw new Error("Media removal was not confirmed. Retry removal.");
+      if (removal.data?.success !== true) {
+        throw new Error(
+          "The account is permanently suspended, but media removal was not confirmed. Retry the suspension action from this report.",
+        );
+      }
       setSelected(null);
       await load();
       Alert.alert(
         "Review saved",
-        action === "suspend_user"
-          ? "The account is permanently suspended and cannot be restored. Its attributable stored media has been removed, including shared stitched files containing its scenes. Previously downloaded copies cannot be recalled."
-          : action === "remove_media"
-            ? "The reported user's attributable stored media has been removed permanently. Shared stitched videos and audio containing their scenes were also removed. Copies already downloaded by users cannot be recalled."
-            : "Your action and review notes have been recorded.",
+        "The account is permanently suspended and cannot be restored. Its attributable stored media, including shared stitched films containing its scenes, has been removed. Previously downloaded copies cannot be recalled.",
       );
     } catch (reviewError) {
       Alert.alert(
@@ -244,13 +217,6 @@ export function ReportsScreen() {
   };
 
   const confirmAction = (action: ReviewAction) => {
-    if (action === "remove_media" && !selected?.target_user_id) {
-      Alert.alert(
-        "User unavailable",
-        "This report does not identify a user whose media can be removed.",
-      );
-      return;
-    }
     if (notes.trim().length < 3) {
       Alert.alert(
         "Add a review note",
@@ -259,11 +225,7 @@ export function ReportsScreen() {
       return;
     }
     const description =
-      action === "remove_media"
-        ? "Permanently delete media linked to the reported user: their profile photo, personal pictures, saved music, voice and authored scene media. Shared stitched videos and audio containing their scenes will also be removed as complete files. Older unlinked room files may remain because they don't record who uploaded them. Other members' individual media and the crews remain. Downloaded copies cannot be recalled. This cannot be undone."
-        : action === "suspend_user"
-          ? "This permanently suspends the account and removes its attributable stored media, including personal pictures, saved music, voice and authored scene media. Shared stitched files containing its scenes will also be removed. Older unlinked room files and copies already downloaded by users may remain. The account cannot be restored. This cannot be undone."
-          : "Save this decision and your review notes?";
+      "This permanently suspends the account and removes its attributable stored media, including profile photos, personal pictures, saved music, voice, authored scene media, and shared stitched films containing its scenes. Older unlinked room files and copies already downloaded by users may remain. The account cannot be restored. This cannot be undone.";
     Alert.alert(
       actions.find((item) => item.action === action)?.label ?? "Save review",
       description,
@@ -271,9 +233,7 @@ export function ReportsScreen() {
         { text: "Cancel", style: "cancel" },
         {
           text: "Confirm",
-          style: ["suspend_user", "remove_media"].includes(action)
-            ? "destructive"
-            : "default",
+          style: "destructive",
           onPress: () => void performAction(action),
         },
       ],
@@ -611,7 +571,6 @@ export function ReportsScreen() {
                 <Text style={styles.text}>Dismiss Report</Text>
               </TouchableOpacity>
               {([
-                ...(selected.target_user_id ? [["remove_media"]] : []),
                 ...(selected.target_user_id ? [["suspend_user"]] : []),
               ] as ReviewAction[][]).map((row) => (
                 <View

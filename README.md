@@ -96,6 +96,13 @@ so in-flight stitches cannot republish media after a crew takedown.
 
 ## 🌟 Key Features
 
+Joining a crew by pasted code or invite link sends a pending request. Existing
+crew members see the person's avatar and name beside Invite, with a tick to
+approve and an X to reject. Pending people are not added to the crew until
+approved. Approval checks the crew capacity again; leaving requires fresh
+approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
+`supabase db push --linked` before using this flow.
+
 1. **Collaborative Turn-Based Writers Room**:
    - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
      24-second movie. The backend reserves each scene for a crew member when

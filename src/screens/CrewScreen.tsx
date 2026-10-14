@@ -22,6 +22,7 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import {
   Users,
+  Check,
   UserPlus,
   Plus,
   Film,
@@ -506,6 +507,47 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     userRooms[0] ||
     completedFilms[0] ||
     null;
+
+  const [joinRequests, setJoinRequests] = useState<{ user_id: string; username: string; avatar_url: string | null }[]>([]);
+  const [reviewingJoin, setReviewingJoin] = useState<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    setJoinRequests([]);
+    if (!selectedRoom?.id || !currentUser?.id) return;
+    let cancelled = false;
+    let checking = false;
+    const refresh = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase.rpc("get_pending_crew_joins", { p_room_id: selectedRoom.id });
+        if (!cancelled && !error) {
+          const nextRequests = data || [];
+          setJoinRequests((previous) => JSON.stringify(previous) === JSON.stringify(nextRequests) ? previous : nextRequests);
+        }
+      } catch (error) {
+        console.warn("Crew join requests unavailable:", error);
+      } finally { checking = false; }
+    };
+    void refresh();
+    const interval = setInterval(() => void refresh(), 5000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [selectedRoom?.id, currentUser?.id]));
+
+  const reviewJoinRequest = async (userId: string, approve: boolean) => {
+    if (!selectedRoom || reviewingJoin) return;
+    const roomId = selectedRoom.id;
+    setReviewingJoin(userId);
+    try {
+      const { error } = await supabase.rpc("review_crew_join", {
+        p_room_id: roomId, p_user_id: userId, p_approve: approve,
+      });
+      if (error) throw error;
+      setJoinRequests((requests) => requests.filter((request) => request.user_id !== userId));
+      if (approve) await loadRoomDetails(roomId);
+    } catch (error: any) {
+      Alert.alert("Unable to review request", error?.message || "Please try again.");
+    } finally { setReviewingJoin(null); }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -3425,6 +3467,28 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   );
                 })}
 
+                {/* Pending people sit beside the invite icon until a member approves. */}
+                {joinRequests.map((request) => (
+                  <View key={request.user_id} style={styles.memberAvatarCol}>
+                    <View style={styles.avatarBorderWrapperMuted}>
+                      <Image source={{ uri: request.avatar_url || `https://api.dicebear.com/7.x/bottts/png?seed=${request.user_id}` }} style={styles.memberAvatarImg} />
+                    </View>
+                    <Text style={styles.memberNameText} numberOfLines={1}>{request.username}</Text>
+                    <Text style={styles.memberRoleTag}>Wants to join</Text>
+                    <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                      <TouchableOpacity disabled={!!reviewingJoin} onPress={() => void reviewJoinRequest(request.user_id, true)}
+                        accessibilityRole="button" accessibilityLabel={`Approve ${request.username}'s join request`}
+                        style={{ padding: 8, backgroundColor: "rgba(16,185,129,0.15)", borderRadius: 10, opacity: reviewingJoin ? 0.5 : 1 }}>
+                        <Check size={18} color="#10B981" />
+                      </TouchableOpacity>
+                      <TouchableOpacity disabled={!!reviewingJoin} onPress={() => void reviewJoinRequest(request.user_id, false)}
+                        accessibilityRole="button" accessibilityLabel={`Reject ${request.username}'s join request`}
+                        style={{ padding: 8, backgroundColor: "rgba(239,68,68,0.15)", borderRadius: 10, opacity: reviewingJoin ? 0.5 : 1 }}>
+                        <X size={18} color="#EF4444" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
                 {/* Quick Add Member Pill */}
                 <TouchableOpacity
                   style={[

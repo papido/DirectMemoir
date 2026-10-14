@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import {
   Modal,
+  Alert,
   View,
   Text,
   TextInput,
@@ -65,6 +66,22 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const completeJoin = async () => {
+    const joined = await joinRoomById(room.id);
+    if (joined) {
+      onSuccess?.();
+      onClose();
+    } else {
+      const message = useRoomStore.getState().error;
+      if (message?.startsWith("JOIN_REQUEST_PENDING:")) {
+        Alert.alert("Join request sent", "An existing crew member must approve your request. Your crew will appear after approval.");
+        onClose();
+      } else {
+        setErrorMsg(message || "Unable to join this crew.");
+      }
+    }
+  };
+
   const handleJoinAsGuest = async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -75,9 +92,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
       if (guestName.trim()) {
         await updateProfile({ username: guestName.trim() });
       }
-      await joinRoomById(room.id);
-      onSuccess?.();
-      onClose();
+      await completeJoin();
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to join as guest");
     } finally {
@@ -95,9 +110,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
     try {
       const ok = await signInWithEmail(email.trim(), password.trim());
       if (ok) {
-        await joinRoomById(room.id);
-        onSuccess?.();
-        onClose();
+        await completeJoin();
       } else {
         setErrorMsg("Invalid email or password");
       }
@@ -122,9 +135,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
         username.trim(),
       );
       if (ok) {
-        await joinRoomById(room.id);
-        onSuccess?.();
-        onClose();
+        await completeJoin();
       } else {
         setErrorMsg("Could not register account");
       }
@@ -144,9 +155,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
           ? await signInWithGoogle()
           : await signInWithApple();
       if (ok) {
-        await joinRoomById(room.id);
-        onSuccess?.();
-        onClose();
+        await completeJoin();
       }
     } catch (err: any) {
       setErrorMsg(err.message || `Failed to sign in with ${provider}`);

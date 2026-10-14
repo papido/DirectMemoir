@@ -46,8 +46,7 @@ export interface ContentReport {
 }
 
 export type ReviewAction =
-  | "suspend_user"
-  | "remove_media";
+  | "suspend_user";
 
 export async function submitReport(target: ReportTarget, reason: string, details: string): Promise<string> {
   const { data, error } = await supabase.rpc("submit_content_report", {

@@ -302,6 +302,9 @@ Deno.serve(async (req: Request) => {
       const values: Record<string, unknown> = {};
       if (changed) values.scene_clips = cleanedSceneClips;
       if (story.created_by === targetUserId) {
+        // The intro/outro can appear inside the saved final stitch even when
+        // this user authored no scene turns in the room. Remove those exports too.
+        contributedRoomIds.add(roomId);
         rememberFields(story, ["intro_image_url", "outro_image_url"]);
         values.intro_image_url = null;
         values.outro_image_url = null;
@@ -338,6 +341,8 @@ Deno.serve(async (req: Request) => {
         for (const field of ROOM_EXPORT_FIELDS) {
           values[field] = field === "block_video_urls" ? [] : null;
         }
+        values.final_stitch_scene_indices = [];
+        values.final_stitch_includes_story_cards = false;
       }
       if (Object.keys(values).length) roomUpdates.push({ id: roomId, values });
     }
