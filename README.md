@@ -324,6 +324,7 @@ Authenticate with the Supabase CLI, then apply pending database migrations befor
 deploying the Edge Functions:
 
 ```bash
+supabase migration list --linked
 supabase db push --linked
 supabase functions deploy --project-ref xglkynabkhbusmgsnnga
 ```

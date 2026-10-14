@@ -9,14 +9,13 @@ import {
   View,
   Alert,
 } from "react-native";
-import { ArrowRight, Ban, Flag, X, Zap } from "lucide-react-native";
+import { ArrowRight, Flag, X, Zap } from "lucide-react-native";
 import { ReportContentModal } from "./ReportContentModal";
 import { RoomMember } from "../types";
 import { THEME } from "../constants/theme";
 import { defaultDirectorAvatarUrl } from "../constants/avatar";
 import { supabase } from "../services/supabase";
 import { useAuthStore } from "../stores/authStore";
-import { useRoomStore } from "../stores/roomStore";
 
 interface ShareCreditModalProps {
   visible: boolean;
@@ -33,7 +32,6 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
 }) => {
   const [isSending, setIsSending] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
-  const [isBlocking, setIsBlocking] = useState(false);
   const [isCheckingBlock, setIsCheckingBlock] = useState(false);
   const [blockStatus, setBlockStatus] = useState<{
     blockedByMe: boolean;
@@ -78,66 +76,6 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
       cancelled = true;
     };
   }, [visible, recipient?.user_id]);
-
-  const applyBlockChange = async (isUnblocking: boolean) => {
-    if (!recipient || isBlocking) return;
-    setIsBlocking(true);
-    try {
-      const { data, error } = await supabase.rpc(
-        isUnblocking ? "unblock_crew_member" : "block_crew_member",
-        isUnblocking
-          ? { p_blocked_user_id: recipient.user_id }
-          : { p_room_id: roomId, p_blocked_user_id: recipient.user_id },
-      );
-      if (error) throw error;
-      if (!data?.success) {
-        throw new Error(
-          data?.error === "room_member_required"
-            ? "Both people must still be in this crew to block a member here."
-            : "Could not update the block. Please try again.",
-        );
-      }
-
-      setBlockStatus((current) => ({
-        blockedByMe: !isUnblocking,
-        blockedYou: current?.blockedYou ?? false,
-      }));
-      Alert.alert(
-        isUnblocking ? "Member unblocked" : "Member blocked",
-        isUnblocking
-          ? `${recipientName}'s individual content is visible again. Credit sharing is available unless they have also blocked you.`
-          : `Their individual scenes are hidden from you and credit sharing is disabled between you. Shared crews and completed group films remain accessible. Manage blocks in Profile.`,
-      );
-      onClose();
-      await useRoomStore.getState().fetchUserRooms();
-    } catch (error) {
-      Alert.alert(
-        isUnblocking ? "Could not unblock member" : "Could not block member",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    } finally {
-      setIsBlocking(false);
-    }
-  };
-
-  const confirmBlockChange = () => {
-    if (!recipient || isBlocking || !blockStatus) return;
-    const isUnblocking = blockStatus.blockedByMe;
-    Alert.alert(
-      `${isUnblocking ? "Unblock" : "Block"} ${recipientName}?`,
-      isUnblocking
-        ? `Show ${recipientName}'s individual content again?`
-        : `Hide this member's individual scenes from you and stop credit sharing between you. No one is removed from the crew. Completed group films remain visible and may include this member. You can undo this in Profile → Blocked users.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: isUnblocking ? "Unblock" : "Block",
-          style: isUnblocking ? "default" : "destructive",
-          onPress: () => void applyBlockChange(isUnblocking),
-        },
-      ],
-    );
-  };
 
   const sendOneCredit = async () => {
     if (!recipient || isSending) return;
@@ -259,33 +197,10 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
           )}
 
           {recipient && (
-            <View style={styles.blockSection}>
-              <TouchableOpacity style={styles.blockButton} onPress={() => setIsReporting(true)}
-                disabled={isBlocking || isSending} accessibilityRole="button" accessibilityLabel={`Report ${recipientName}`}>
-                <Flag size={16} color="#F87171" /><Text style={styles.blockButtonText}>Report member</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.blockButton,
-                  blockStatus?.blockedByMe && styles.unblockButton,
-                  (isCheckingBlock || isBlocking || !blockStatus) && styles.disabledButton,
-                ]}
-                onPress={confirmBlockChange}
-                disabled={isCheckingBlock || isBlocking || !blockStatus}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={`${blockStatus?.blockedByMe ? "Unblock" : "Block"} ${recipientName}`}
-              >
-                {isBlocking || isCheckingBlock ? (
-                  <ActivityIndicator color="#F87171" size="small" />
-                ) : (
-                  <>
-                    <Ban size={16} color={blockStatus?.blockedByMe ? THEME.colors.text : "#F87171"} />
-                    <Text style={[styles.blockButtonText, blockStatus?.blockedByMe && styles.unblockButtonText]}>
-                      {blockStatus?.blockedByMe ? "Unblock member" : "Block member"}
-                    </Text>
-                  </>
-                )}
+            <View style={styles.reportSection}>
+              <TouchableOpacity style={styles.reportButton} onPress={() => setIsReporting(true)}
+                disabled={isSending} accessibilityRole="button" accessibilityLabel={`Report ${recipientName}`}>
+                <Flag size={16} color="#F87171" /><Text style={styles.reportButtonText}>Report member</Text>
               </TouchableOpacity>
               {blockStatus?.blockedYou && !blockStatus.blockedByMe && (
                 <Text style={styles.blockStatusNote}>
@@ -417,13 +332,13 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 8,
   },
-  blockSection: {
+  reportSection: {
     marginTop: 18,
     paddingTop: 14,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
   },
-  blockButton: {
+  reportButton: {
     minHeight: 44,
     borderRadius: THEME.radius.md,
     borderWidth: 1,
@@ -434,17 +349,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
-  blockButtonText: {
+  reportButtonText: {
     color: "#F87171",
     fontSize: 13,
     fontWeight: "700",
-  },
-  unblockButton: {
-    borderColor: THEME.colors.border,
-    backgroundColor: THEME.colors.surfaceSubtle,
-  },
-  unblockButtonText: {
-    color: THEME.colors.text,
   },
   blockStatusNote: {
     color: THEME.colors.textMuted,

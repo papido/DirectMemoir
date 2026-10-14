@@ -23,6 +23,8 @@ import {
   Sparkles,
   ChevronRight,
   X,
+  Eye,
+  EyeOff,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { THEME } from "../constants/theme";
@@ -46,6 +48,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [username, setUsername] = useState("");
 
   const {
@@ -203,8 +206,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   placeholderTextColor={THEME.colors.textDim}
                   value={password}
                   onChangeText={setPassword}
-                  secureTextEntry
+                  secureTextEntry={!passwordVisible}
                 />
+                <TouchableOpacity
+                  style={styles.passwordToggle}
+                  onPress={() => setPasswordVisible((visible) => !visible)}
+                  accessibilityRole="button"
+                  accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+                  hitSlop={8}
+                >
+                  {passwordVisible ? (
+                    <EyeOff size={18} color={THEME.colors.textMuted} />
+                  ) : (
+                    <Eye size={18} color={THEME.colors.textMuted} />
+                  )}
+                </TouchableOpacity>
               </View>
             )}
 
@@ -407,6 +423,10 @@ const styles = StyleSheet.create({
   },
   inputIcon: {
     marginRight: 10,
+  },
+  passwordToggle: {
+    padding: 4,
+    marginLeft: 6,
   },
   input: {
     flex: 1,

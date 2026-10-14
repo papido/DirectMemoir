@@ -5,7 +5,11 @@ import {
 } from "react-native";
 import { Flag, X } from "lucide-react-native";
 import { THEME } from "../constants/theme";
+import { supabase } from "../services/supabase";
 import { REPORT_REASONS, ReportTarget, reportErrorMessage, submitReport } from "../services/reporting";
+import { usePersonalBlockStore } from "../stores/personalBlockStore";
+import { useReportedMemberStore } from "../stores/reportedMemberStore";
+import { useRoomStore } from "../stores/roomStore";
 
 export function ReportContentModal({ target, onClose }: { target: ReportTarget; onClose: () => void }) {
   const [reason, setReason] = useState<string>("");
@@ -16,8 +20,34 @@ export function ReportContentModal({ target, onClose }: { target: ReportTarget; 
     setSending(true);
     try {
       const id = await submitReport(target, reason, details);
+
+      let blockMessage = "";
+      if (target.type === "member" && target.userId) {
+        try {
+          const { data, error } = await supabase.rpc("block_crew_member", {
+            p_room_id: target.roomId,
+            p_blocked_user_id: target.userId,
+          });
+          if (error) throw error;
+          if (!data?.success) {
+            throw new Error(data?.error === "room_member_required"
+              ? "Both people must still be in this crew."
+              : "Please try again from Profile → Blocked users.");
+          }
+          await Promise.allSettled([
+            usePersonalBlockStore.getState().refresh(),
+            useRoomStore.getState().fetchUserRooms(),
+          ]);
+          blockMessage = " Their content is now hidden from everyone in this crew while the report is reviewed, and the member is blocked for you.";
+        } catch (error) {
+          console.warn("Member report was sent, but automatic blocking failed:", error);
+          blockMessage = " Their content is hidden from everyone in this crew while the report is reviewed, but the personal block could not be applied. You can block them from Profile → Blocked users.";
+        }
+        await useReportedMemberStore.getState().refresh(target.roomId);
+      }
+
       onClose();
-      Alert.alert("Report received", `Thank you. Your report will be reviewed. Reference: ${id.slice(0, 8)}.`);
+      Alert.alert("Report received", `Thank you. Your report will be reviewed.${blockMessage} Reference: ${id.slice(0, 8)}.`);
     } catch (error) {
       Alert.alert("Report not sent", reportErrorMessage(error));
     } finally {
@@ -38,6 +68,9 @@ export function ReportContentModal({ target, onClose }: { target: ReportTarget; 
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={styles.description}>{target.label}</Text>
             <Text style={styles.description}>Why are you reporting this? Reports are shared with our moderation team, not the reported member.</Text>
+            {target.type === "member" && (
+              <Text style={styles.description}>Submitting this report hides the member's content from everyone in this crew while the report is reviewed. It also blocks them for you.</Text>
+            )}
             {REPORT_REASONS.map((option) => (
               <TouchableOpacity key={option.value} onPress={() => setReason(option.value)} disabled={sending}
                 accessibilityRole="radio" accessibilityState={{ checked: reason === option.value }}

@@ -20,6 +20,8 @@ import {
   Sparkles,
   X,
   ArrowRight,
+  Eye,
+  EyeOff,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { useRoomStore } from "../stores/roomStore";
@@ -58,6 +60,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [username, setUsername] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -364,8 +367,21 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                     placeholderTextColor={THEME.colors.textDim}
                     value={password}
                     onChangeText={setPassword}
-                    secureTextEntry
+                    secureTextEntry={!passwordVisible}
                   />
+                  <TouchableOpacity
+                    style={styles.passwordToggle}
+                    onPress={() => setPasswordVisible((visible) => !visible)}
+                    accessibilityRole="button"
+                    accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+                    hitSlop={8}
+                  >
+                    {passwordVisible ? (
+                      <EyeOff size={16} color={THEME.colors.textMuted} />
+                    ) : (
+                      <Eye size={16} color={THEME.colors.textMuted} />
+                    )}
+                  </TouchableOpacity>
                 </View>
 
                 <TouchableOpacity
@@ -460,8 +476,21 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
                     placeholderTextColor={THEME.colors.textDim}
                     value={password}
                     onChangeText={setPassword}
-                    secureTextEntry
+                    secureTextEntry={!passwordVisible}
                   />
+                  <TouchableOpacity
+                    style={styles.passwordToggle}
+                    onPress={() => setPasswordVisible((visible) => !visible)}
+                    accessibilityRole="button"
+                    accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+                    hitSlop={8}
+                  >
+                    {passwordVisible ? (
+                      <EyeOff size={16} color={THEME.colors.textMuted} />
+                    ) : (
+                      <Eye size={16} color={THEME.colors.textMuted} />
+                    )}
+                  </TouchableOpacity>
                 </View>
 
                 <TouchableOpacity
@@ -631,6 +660,10 @@ const styles = StyleSheet.create({
   },
   inputIcon: {
     marginRight: 8,
+  },
+  passwordToggle: {
+    padding: 4,
+    marginLeft: 6,
   },
   input: {
     flex: 1,
