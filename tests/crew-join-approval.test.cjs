@@ -133,5 +133,46 @@ test('crew joins require an existing member decision, cannot bypass approval, an
     await asUser(fifth);
     assert.equal((await request(fifth)).rows[0].result.error, 'crew_limit_reached', 'full crew refuses further requests');
     assert.equal((await db.query('select get_my_crew_join_status($1) as status', [room])).rows[0].status, 'pending', 'failed approval does not consume the request');
+
+    await db.exec('reset role');
+    await db.exec(`
+      alter table profiles add column credits_balance integer default 0;
+      create table public.user_blocks(blocker_id uuid, blocked_id uuid);
+      create table public.content_reports(room_id uuid, target_type text, target_user_id uuid, status text);
+      create table public.story_turns(room_id uuid, user_id uuid, scene_text text);
+      create table public.micro_scene_stories(room_id uuid);
+      alter table story_rooms enable row level security;
+      alter table story_turns enable row level security;
+      alter table micro_scene_stories enable row level security;
+      create policy baseline_rooms on story_rooms for select to authenticated using(true);
+      create policy baseline_turns on story_turns for select to authenticated using(true);
+      create policy baseline_stories on micro_scene_stories for select to authenticated using(true);
+      grant select on story_turns,micro_scene_stories to authenticated;
+      create function public.block_crew_member(uuid,uuid) returns void language sql as $$ select $$;
+      grant execute on function public.block_crew_member(uuid,uuid) to authenticated;
+    `);
+    await db.query('insert into user_blocks values($1,$2)', [member, applicant]);
+    await db.query("insert into content_reports values($1,'scene',$2,'new')", [room, second]);
+    await db.query("insert into story_turns values($1,$2,'Existing contribution')", [room, applicant]);
+    await db.query('update profiles set credits_balance=2 where id=$1', [member]);
+    await db.exec(fs.readFileSync('supabase/migrations/20261014134737_replace_personal_blocks_with_host_kick.sql', 'utf8'));
+    await asUser(member);
+    assert.equal((await db.query('select share_crew_credit($1,$2) as result', [room, applicant])).rows[0].result.success, true, 'legacy blocks no longer prevent sharing credits');
+    const hidden = (await db.query('select moderation_private.list_hidden_crew_members($1) as user_id', [room])).rows.map((row) => row.user_id);
+    assert.deepEqual(hidden, [second], 'reports still hide content but legacy personal blocks do not');
+    await assert.rejects(db.query('select block_crew_member($1,$2)', [room, applicant]), /permission denied/, 'personal block API is retired');
+    await assert.rejects(db.query('select kick_crew_member($1,$2)', [room, applicant]), /Only the host/, 'ordinary members cannot kick others');
+    await asUser(owner);
+    await assert.rejects(db.query('select kick_crew_member($1,$2)', [room, owner]), /host cannot be kicked/);
+    await db.query('select kick_crew_member($1,$2)', [room, applicant]);
+    assert.ok(!(await db.query('select turn_order from story_rooms where id=$1', [room])).rows[0].turn_order.includes(applicant));
+    assert.equal((await db.query('select scene_text from story_turns where room_id=$1', [room])).rows[0].scene_text, 'Existing contribution', 'kicking preserves media and story contributions');
+    await asUser(applicant);
+    assert.equal((await db.query('select * from story_rooms where id=$1', [room])).rows.length, 0, 'kicked member cannot read crew');
+    assert.equal((await db.query('select * from story_turns where room_id=$1', [room])).rows.length, 0, 'kicked member cannot read scenes');
+    assert.equal((await db.query('select * from room_members where room_id=$1', [room])).rows.length, 0, 'kicked member cannot read roster');
+    await assert.rejects(db.query('select share_crew_credit($1,$2)', [room, member]), /Sender must be a member/, 'kicked member cannot share credits');
+    await assert.rejects(db.query('insert into room_members values($1,$2)', [room, applicant]), /requires approval/, 'kick revokes prior approval');
+    assert.equal((await request(applicant)).rows[0].result.pending, true, 'kicked member needs fresh approval to rejoin');
   } finally { await db.close(); }
 });

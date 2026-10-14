@@ -225,7 +225,7 @@ export async function invokeOrchestrateMedia(
         data: { session },
       } = await supabase.auth.getSession();
       if (!session) {
-        throw new Error("Start a guest session or sign in before generating.");
+        throw new Error("Sign in before generating.");
       }
 
       let data: any;

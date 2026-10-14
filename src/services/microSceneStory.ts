@@ -86,12 +86,12 @@ export async function refreshSoloFriendScene(roomId: string, movieId: string, sc
   return (await invokeStory({ action: "refresh_solo_scene", roomId, movieId, scene })).story;
 }
 
-export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
-  return invokeStory({ action: "retry_outro", roomId, movieId });
+export async function retryMicroSceneIntroImage(roomId: string, movieId: string) {
+  return invokeStory({ action: "retry_intro", roomId, movieId });
 }
 
-export async function changeMicroSceneIntroImage(roomId: string, movieId: string, imageUrl: string) {
-  return invokeStory({ action: "set_custom_intro_image", roomId, movieId, imageUrl });
+export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
+  return invokeStory({ action: "retry_outro", roomId, movieId });
 }
 
 

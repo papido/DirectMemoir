@@ -27,7 +27,7 @@ export function formatInviteMessage(
   const modeDetails = isFriendsHighlights
     ? `⭐ Format: Friends Highlights Reel`
     : `🎬 Format: 30-Second Micro-Scene`;
-  const shortCode = (room.id || "").slice(0, 8).toLowerCase();
+  const shortCode = room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
 
   return `🎬 *DirectMemoir Crew Invite!*
 
@@ -129,10 +129,9 @@ export async function copyInviteLink(room: StoryRoom): Promise<boolean> {
 /**
  * Copy 8-character short room code to system clipboard
  */
-export async function copyRoomCode(roomId: string): Promise<boolean> {
+export async function copyRoomCode(codeOrRoomId: string): Promise<boolean> {
   try {
-    const shortCode = (roomId || "").slice(0, 8).toLowerCase();
-    await Clipboard.setStringAsync(shortCode);
+    await Clipboard.setStringAsync(codeOrRoomId || "");
     return true;
   } catch (err) {
     console.warn("Could not copy room code to clipboard:", err);
@@ -155,7 +154,7 @@ export function formatNudgeMessage(
   const isFriendsHighlights = format === "friends_highlights";
   const isFriendScene = format === "friend_scene";
   const effectiveTitle = movieTitle?.trim() || room.title;
-  const shortCode = (room.id || "").slice(0, 8).toLowerCase();
+  const shortCode = room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
     : isFriendScene

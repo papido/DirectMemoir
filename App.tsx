@@ -108,11 +108,15 @@ export default function App() {
 
       const roomId = extractRoomIdFromUrl(url);
       if (roomId) {
-        // If user is not yet logged in or guest initialized, create guest profile so they can enter room
-        let currentUser = useAuthStore.getState().user;
+        // Joining a room requires an account. Ask the invite recipient to sign
+        // in first; they can reopen the invite link after authentication.
+        const currentUser = useAuthStore.getState().user;
         if (!currentUser) {
-          await useAuthStore.getState().signInAsGuest();
-          currentUser = useAuthStore.getState().user;
+          Alert.alert(
+            "Sign in required",
+            "Create an account or sign in, then open the invite link again to join this crew.",
+          );
+          return;
         }
 
         const ok = await joinRoomById(roomId);

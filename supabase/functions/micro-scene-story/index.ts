@@ -1,6 +1,6 @@
 /// <reference path="../deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { getR2PublicUrl, uploadToR2 } from "../_shared/r2Storage.ts";
+import { uploadToR2 } from "../_shared/r2Storage.ts";
 import {
   MOVIE_ANALYSIS_SCHEMA, MOVIE_ANALYSIS_INSTRUCTION, MOVIE_SCENE_KEYS,
   isObject as object, validateMovieAnalysis,
@@ -321,35 +321,33 @@ Deno.serve(async (req) => {
       return reply({ picture: { imageUrl: signed.data.signedUrl, referenceId: personal.data.storage_path } });
     }
 
-    if (body.action === "set_custom_intro_image") {
+    if (body.action === "retry_intro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
-      if (existing.created_by !== auth.user.id) return reply({ error: "Only the movie creator can change its intro picture." }, 403);
-      const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl : "";
-      const allowedPrefix = getR2PublicUrl(`reference-images/${roomId}/`);
-      if (!imageUrl.startsWith(allowedPrefix) || imageUrl.includes("..")) {
-        return reply({ error: "Choose a moderated picture uploaded to this crew." }, 400);
+      if (existing.project_type !== "friend_scene") {
+        return reply({ error: "Intro image retry is only available for Friend-Scene movies." }, 400);
       }
-      const { data: imageApproved, error: imageApprovalError } = await admin.rpc(
-        "get_image_publication_access",
-        { p_url: imageUrl },
+      if (existing.intro_image_url) return reply({ story: existing });
+      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
+      const hook = typeof analysis.intro_hook === "string" ? analysis.intro_hook : "";
+      const plot = typeof existing.seed_text === "string" ? existing.seed_text : "";
+      const introUrl = await generateCard(
+        falKey,
+        roomId,
+        movieId,
+        "intro",
+        introImagePrompt(hook, plot),
       );
-      if (imageApprovalError) throw imageApprovalError;
-      if (imageApproved !== true) return reply({ error: "Photo safety approval is required before using this picture." }, 422);
-      const sceneClips = object(existing.scene_clips) ? existing.scene_clips : {};
-      const firstScene = object(sceneClips["1"]) ? sceneClips["1"] : {};
-      if (typeof firstScene.clip_video_url === "string" && firstScene.clip_video_url) {
-        return reply({ error: "The intro picture can only be changed before Scene 1 is rendered." }, 409);
-      }
-      const { data: activeJobs, error: activeJobsError } = await admin.from("generation_jobs")
-        .select("id").eq("room_id", roomId).eq("status", "reserved").limit(1);
-      if (activeJobsError) throw activeJobsError;
-      if (activeJobs?.length) return reply({ error: "Wait for the current scene render to finish before changing the intro picture." }, 409);
-      const { data: story, error } = await admin.from("micro_scene_stories").update({
-        intro_image_url: imageUrl,
-        updated_at: new Date().toISOString(),
-      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
-      if (error) throw error;
-      return reply({ story });
+      const { data: savedStory, error: saveError } = await admin.from("micro_scene_stories")
+        .update({ intro_image_url: introUrl, updated_at: new Date().toISOString() })
+        .eq("room_id", roomId).eq("movie_id", movieId).is("intro_image_url", null)
+        .select().maybeSingle();
+      if (saveError) throw saveError;
+      if (savedStory) return reply({ story: savedStory });
+      const { data: latestStory, error: latestError } = await admin.from("micro_scene_stories")
+        .select("*").eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (latestError) throw latestError;
+      if (!latestStory) return reply({ error: "Movie story not found" }, 404);
+      return reply({ story: latestStory });
     }
 
     if (body.action === "retry_outro") {
@@ -400,8 +398,14 @@ Deno.serve(async (req) => {
       if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
       analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
-      const introUrl = await generateCard(falKey, roomId, movieId, "intro",
-        introImagePrompt(analysis.intro_hook, storySeed));
+      let introUrl: string | null = null;
+      try {
+        introUrl = await generateCard(falKey, roomId, movieId, "intro",
+          introImagePrompt(analysis.intro_hook, storySeed));
+      } catch (imageError) {
+        // Persist the movie plan even if intro art fails so the crew can retry it.
+        console.error("Initial intro image generation failed:", imageError);
+      }
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,

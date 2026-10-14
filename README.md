@@ -43,11 +43,17 @@ undone. A durable pending removal stays restricted and retryable on failure;
 completion is recorded only after both deletion and cache purge succeed.
 Evidence URLs can expire or become unavailable after removal, so review first.
 
-Blocking also hides existing shared crews for both people (including owned
-crews) and denies reads, writes, generation and uploads while the blocked
-person remains a member/creator. Other members keep access. Profile → Blocked
-users allows unblocking even after the shared crew is hidden. Public URLs and
-downloads already saved outside the app cannot be made private by a block.
+Personal blocking has been retired. Active member, photo and scene reports
+hide the reported creator's content from the crew. The host can use **Kick
+Member** in Share a Credit to remove a member from the crew. Kicking revokes
+crew access and requires fresh approval to rejoin; existing contributions stay
+in the crew. Apply `20261014134737_replace_personal_blocks_with_host_kick.sql`
+with `supabase db push --linked` to activate this behavior.
+
+The host can refresh the room invite code from the Invite Crew modal. Refreshing
+invalidates the previous short code; previously shared full room links still
+work. Apply `20261014135930_add_refreshable_crew_invite_codes.sql` with
+`supabase db push --linked` to enable code rotation.
 
 All new camera/gallery reference, frame and avatar uploads pass through
 `r2-upload-url` for server-side OpenAI image moderation **before** publishing
@@ -81,7 +87,7 @@ It restricts the crew first, so content remains hidden until setup and retry.
 New shared-helper uploads use `Cache-Control: no-store`; still configure purge
 for older cached objects. The purge targets only crew paths, not the whole zone.
 Do not configure URL transform rules that move crew objects outside those paths.
-Neither takedown nor blocking can recall downloaded copies or third-party URLs.
+Neither media removal nor kicking can recall downloaded copies or third-party URLs.
 
 To activate this feature, apply the migrations (including
 `20261010020540_block_crew_members.sql` and
@@ -159,7 +165,7 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
      `room_members`.
    - Public Storage bucket `story-media` for audio/video assets.
    - Supabase Deno Edge Functions for AI orchestration and RevenueCat webhooks.
-   - Multi-provider Auth: Email + Password, Google, Apple ID, and Instant Guest
+   - Multi-provider Auth: Email + Password, Google, and Apple ID
      Access. Credits are purchased in-app; new accounts do not receive a signup grant.
 
 ---
@@ -262,7 +268,7 @@ CineRelay/
 │   │   ├── music.ts                           # Genres, BPM presets, and musical keys
 │   │   └── theme.ts                           # Cinema Dark color palette & styles
 │   ├── screens/
-│   │   ├── AuthScreen.tsx                     # Cinema login (Email, Google, Apple, Guest)
+│   │   ├── AuthScreen.tsx                     # Cinema login (Email, Google, Apple)
 │   │   ├── HomeScreen.tsx                     # Active rooms, premiere vault, hero banner
 │   │   ├── CreateRoomModal.tsx                # Title, genre, BPM, key setup wizard
 │   │   ├── LobbyScreen.tsx                    # Turn sequence board & invite triggers
@@ -274,7 +280,7 @@ CineRelay/
 │   │   ├── revenuecat.ts                      # RevenueCat SDK & purchase handling
 │   │   └── sharing.ts                         # WhatsApp, iMessage, SMS & deep link URLs
 │   ├── stores/
-│   │   ├── authStore.ts                       # User session, credits, guest access
+│   │   ├── authStore.ts                       # User session, credits, account linking
 │   │   ├── roomStore.ts                       # Realtime rooms, turns, and generation state
 │   │   └── paywallStore.ts                    # In-app purchase packages & checkout modal
 │   └── types/

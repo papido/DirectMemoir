@@ -912,15 +912,19 @@ export const useRoomStore = create<RoomState>((set, get) => {
           },
           async () => {
             try {
-              const { data: updatedMembers } = await supabase
+              const { data: updatedMembers, error: membersError } = await supabase
                 .from("room_members")
                 .select("*, profile:profiles(*)")
                 .eq("room_id", roomId);
               if (
                 isCurrentSubscription() &&
-                updatedMembers &&
-                updatedMembers.length > 0
+                !membersError && updatedMembers
               ) {
+                const userId = useAuthStore.getState().user?.id;
+                if (get().activeRoom?.created_by !== userId && !updatedMembers.some((member) => member.user_id === userId)) {
+                  await get().fetchUserRooms();
+                  return;
+                }
                 set({ members: updatedMembers });
               }
             } catch (e) {

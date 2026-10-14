@@ -1,41 +1,12 @@
 import React, { useState } from "react";
-import { Alert, Linking, Modal, ScrollView, Text, TouchableOpacity, View, StyleSheet, ActivityIndicator } from "react-native";
+import { Alert, Linking, Modal, ScrollView, Text, TouchableOpacity, View, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { supabase } from "../services/supabase";
-import { useRoomStore } from "../stores/roomStore";
-import { usePersonalBlockStore } from "../stores/personalBlockStore";
-import { reportErrorMessage } from "../services/reporting";
 import { THEME } from "../constants/theme";
 
 const SUPPORT_EMAIL = "fauzankamadev@gmail.com";
-type Block = { user_id: string; username: string };
 export function SafetySettings() {
-  const [page, setPage] = useState<"rules" | "blocks" | null>(null);
-  const [blocks, setBlocks] = useState<Block[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const insets = useSafeAreaInsets();
-  const openBlocks = async () => {
-    setPage("blocks"); setBusy(true); setBlocks([]);
-    try {
-      const { data, error } = await supabase.rpc("get_my_blocked_users");
-      if (error) throw error;
-      setBlocks(data ?? []);
-    } catch (error) { Alert.alert("Could not load blocked users", reportErrorMessage(error)); }
-    finally { setBusy(false); }
-  };
-  const unblock = (block: Block) => Alert.alert(`Unblock ${block.username}?`, "Their individual content will be visible again. Credit sharing remains disabled if they have also blocked you.", [
-    { text: "Cancel", style: "cancel" }, { text: "Unblock", onPress: async () => {
-      setBusy(true);
-      try {
-        const result = await supabase.rpc("unblock_crew_member", { p_blocked_user_id: block.user_id });
-        if (result.error || result.data?.success !== true) throw result.error ?? new Error("Unblocking was not confirmed.");
-        setBlocks((current) => current.filter((item) => item.user_id !== block.user_id));
-        await usePersonalBlockStore.getState().refresh();
-        await useRoomStore.getState().fetchUserRooms();
-      } catch (error) { Alert.alert("Could not unblock", reportErrorMessage(error)); }
-      finally { setBusy(false); }
-    } },
-  ]);
   const contact = async () => {
     try { await Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=DirectMemoir%20Support`); }
     catch { Alert.alert("Contact support", `Email ${SUPPORT_EMAIL}. No email app is available on this device.`); }
@@ -44,26 +15,18 @@ export function SafetySettings() {
     <TouchableOpacity style={styles.row} onPress={() => void contact()} accessibilityRole="button">
       <Text style={styles.title}>Contact support</Text><Text selectable style={styles.sub}>{SUPPORT_EMAIL}</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={styles.row} onPress={() => setPage("rules")}><Text style={styles.title}>Community rules & safety</Text><Text style={styles.sub}>Content rules and how to report concerns</Text></TouchableOpacity>
-    <TouchableOpacity style={styles.row} onPress={() => void openBlocks()}><Text style={styles.title}>Blocked users</Text><Text style={styles.sub}>Manage hidden content and credit-sharing restrictions</Text></TouchableOpacity>
-    <Modal visible={page !== null} animationType="slide" onRequestClose={() => !busy && setPage(null)}>
+    <TouchableOpacity style={styles.row} onPress={() => setRulesOpen(true)}><Text style={styles.title}>Community rules & safety</Text><Text style={styles.sub}>Content rules and how to report concerns</Text></TouchableOpacity>
+    <Modal visible={rulesOpen} animationType="slide" onRequestClose={() => setRulesOpen(false)}>
       <View style={[styles.page, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
-        <TouchableOpacity disabled={busy} style={styles.row} onPress={() => setPage(null)}><Text style={styles.title}>Close</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.row} onPress={() => setRulesOpen(false)}><Text style={styles.title}>Close</Text></TouchableOpacity>
         <ScrollView>
-          <Text style={styles.heading}>{page === "blocks" ? "Blocked users" : "Community rules & safety"}</Text>
-          {busy && <ActivityIndicator color={THEME.colors.primaryLight} />}
-          {page === "blocks" ? <>
-            <Text style={styles.copy}>Blocking hides the member's individual scenes, movie intro/outro pictures, and completed films that include their content from everyone in crews you share. It also prevents credit sharing between you. Downloads already saved outside the app cannot be removed.</Text>
-            {!busy && blocks.length === 0 && <Text style={styles.copy}>No blocked users.</Text>}
-            {blocks.map((block) => <TouchableOpacity key={block.user_id} disabled={busy} style={styles.row} onPress={() => unblock(block)}><Text style={styles.title}>{block.username}</Text><Text style={styles.sub}>Tap to unblock</Text></TouchableOpacity>)}
-          </> : <>
+          <Text style={styles.heading}>Community rules & safety</Text>
             <Text style={styles.copy}>Do not share nudity or sexually explicit content, graphic violence, threats, hateful content, bullying, scams, or personal information and photos without permission. Child exploitation is prohibited. Only upload media you have the right and consent to use.</Text>
             <Text style={styles.copy}>Photos are sent securely to OpenAI for automated safety checks before upload. Uploads are refused if checks fail. Automated checks can make mistakes; use Report for any content that concerns you.</Text>
-            <Text style={styles.copy}>Use Block in a member's Share a Credit window when you want their content hidden across crews you share. Use Report for possible policy violations. Reporting a member also blocks them for you while the report is reviewed. You can undo your block in Blocked users.</Text>
+            <Text style={styles.copy}>Use Report for possible policy violations. Reporting a member or their content hides the creator's content from the crew while the report is reviewed. Hosts can remove members from the Share a Credit window.</Text>
             <Text style={styles.copy}>We aim to review reports within 24 hours and prioritize urgent safety concerns. Confirmed violations may lead to content removal, crew restriction or account suspension. If someone is in immediate danger, contact local emergency services.</Text>
             <Text selectable style={styles.copy}>Questions or appeals: {SUPPORT_EMAIL}</Text>
             <TouchableOpacity style={styles.row} onPress={() => void contact()}><Text style={styles.title}>Email support</Text></TouchableOpacity>
-          </>}
         </ScrollView>
       </View>
     </Modal>

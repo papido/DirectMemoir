@@ -44,10 +44,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const currentUser = useAuthStore((s) => s.user);
   const members = useRoomStore((s) => s.members);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  const isGuestUser = !currentUser || currentUser.id.startsWith("guest_");
+  const needsAccountCheckIn = !currentUser || currentUser.id.startsWith("guest_");
   const isMember = members.some((m) => m.user_id === currentUser?.id);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(
-    openCheckInOnLoad || (isGuestUser && !isMember),
+    openCheckInOnLoad || (needsAccountCheckIn && !isMember),
   );
 
   // Dynamic turn slots: If more than 2 friends joined (>3 total), expand slots for ensemble directing
@@ -218,8 +218,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           );
         })}
 
-        {/* Guest / Check-in CTA Banner if user is currently a guest or not yet member */}
-        {isGuestUser && (
+        {/* Sign-in CTA for invited users who are not signed in yet */}
+        {needsAccountCheckIn && (
           <TouchableOpacity
             style={styles.guestCheckInBanner}
             onPress={() => setAuthModalOpen(true)}
@@ -228,14 +228,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <View style={styles.guestCheckInLeft}>
               <UserCheck size={18} color="#F59E0B" />
               <View style={{ marginLeft: 10, flex: 1 }}>
-                <Text style={styles.guestCheckInTitle}>Director Check-In</Text>
+                <Text style={styles.guestCheckInTitle}>Account Check-In</Text>
                 <Text style={styles.guestCheckInSub}>
-                  Playing as @{currentUser?.username || "Guest"}. Tap to change
-                  name, sign in or sign up.
+                  {currentUser
+                    ? `Playing as @${currentUser.username}. Sign in or create an account to join.`
+                    : "Sign in or create an account to join this crew."}
                 </Text>
               </View>
             </View>
-            <Text style={styles.guestCheckInAction}>Change →</Text>
+            <Text style={styles.guestCheckInAction}>Continue →</Text>
           </TouchableOpacity>
         )}
 
@@ -258,7 +259,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         onClose={() => setInviteModalOpen(false)}
       />
 
-      {/* In-Room Check-In Modal (Sign In / Sign Up / Guest) */}
+      {/* In-Room Check-In Modal (Sign In / Sign Up) */}
       <JoinRoomAuthModal
         visible={authModalOpen}
         room={room}

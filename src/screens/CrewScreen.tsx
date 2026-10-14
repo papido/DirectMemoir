@@ -19,7 +19,6 @@ import {
   Platform,
   useWindowDimensions,
 } from "react-native";
-import * as ImagePicker from "expo-image-picker";
 import {
   Users,
   Check,
@@ -45,10 +44,8 @@ import {
   ShieldCheck,
   ChevronDown,
   Bell,
-  ImagePlus,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
-import { usePersonalBlockStore } from "../stores/personalBlockStore";
 import { useReportedMemberStore } from "../stores/reportedMemberStore";
 import { useRoomStore } from "../stores/roomStore";
 import { usePaywallStore } from "../stores/paywallStore";
@@ -62,10 +59,9 @@ import {
 } from "../services/supabase";
 import {
   createMicroSceneStory,
-  changeMicroSceneIntroImage,
+  retryMicroSceneIntroImage,
   retryMicroSceneOutroImage,
 } from "../services/microSceneStory";
-import { uploadLocalMediaToR2 } from "../services/r2Upload";
 import { movieAnalysisTitle, movieAnalysisScene } from "../utils/movieAnalysis";
 import {
   saveVideoToDevice,
@@ -320,15 +316,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const { height: windowHeight } = useWindowDimensions();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const currentUser = useAuthStore((s) => s.user);
-  const personalBlocks = usePersonalBlockStore();
   const reportedMembers = useReportedMemberStore();
-  const blockedMemberIds =
-    personalBlocks.ownerId === currentUser?.id ? personalBlocks.blockedIds : [];
-  useFocusEffect(
-    useCallback(() => {
-      void usePersonalBlockStore.getState().refresh();
-    }, [currentUser?.id]),
-  );
   const {
     userRooms,
     completedFilms,
@@ -565,7 +553,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     ? reportedMembers.memberIds
     : [];
   const reportedMembersReady = reportedMembers.roomId === selectedRoom?.id && reportedMembers.loaded;
-  const hiddenMemberIds = [...new Set([...blockedMemberIds, ...reportedMemberIds])];
+  const hiddenMemberIds = reportedMemberIds;
 
   useEffect(() => {
     if (!pendingHomeMovieHint || !selectedRoom || isCreateModalOpen) return;
@@ -597,7 +585,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
     string | null
   >(null);
-  const [changingIntroMovieId, setChangingIntroMovieId] = useState<
+  const [generatingIntroMovieId, setGeneratingIntroMovieId] = useState<
     string | null
   >(null);
   const resumedRequestIdRef = useRef<string | null>(null);
@@ -1376,20 +1364,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
-  const firstSceneHasRenderedVideo = Boolean(
-    currentMovie.story?.scene_clips?.["1"]?.clip_video_url ||
-    currentMovie.turns?.some(
-      (turn) => turn.turn_index === 1 && hasVideoUrl(turn.clip_video_url),
-    ) ||
-    currentMovie.block_video_urls?.[0] ||
-    (currentMovie.id === selectedRoom?.id &&
-      selectedRoom?.block_video_urls?.[0]),
-  );
-  const canChangeIntroPicture = Boolean(
-    currentMovie.project_type === "friend_scene" &&
-    currentMovie.story?.created_by === currentUser?.id &&
-    !firstSceneHasRenderedVideo,
-  );
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -1612,59 +1586,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   };
 
-  const pickAndChangeIntroPicture = async (source: "camera" | "gallery") => {
+  const handleGenerateIntroImage = async () => {
     if (
       !selectedRoom?.id ||
       !currentMovie.story ||
-      !canChangeIntroPicture ||
-      changingIntroMovieId ||
+      generatingIntroMovieId ||
       isGenerating ||
       isStitching
-    )
-      return;
-    setChangingIntroMovieId(currentMovie.id);
+    ) return;
+    setGeneratingIntroMovieId(currentMovie.id);
     try {
-      const permission =
-        source === "camera"
-          ? await ImagePicker.requestCameraPermissionsAsync()
-          : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          "Permission Required",
-          source === "camera"
-            ? "Camera access is needed to take an intro picture."
-            : "Photo library access is needed to choose an intro picture.",
-        );
-        return;
-      }
-      const result =
-        source === "camera"
-          ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ["images"],
-              allowsEditing: false,
-              quality: 0.85,
-            })
-          : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ["images"],
-              allowsEditing: false,
-              quality: 0.85,
-            });
-      const uri = !result.canceled ? result.assets?.[0]?.uri : undefined;
-      if (!uri) return;
-
-      const accountId = useAuthStore.getState().session?.user?.id;
-      const imageUrl = await uploadLocalMediaToR2(
-        supabase,
-        selectedRoom.id,
-        uri,
-        "reference",
-      );
-      if (useAuthStore.getState().session?.user?.id !== accountId) return;
-      const { story } = await changeMicroSceneIntroImage(
+      const { story } = await retryMicroSceneIntroImage(
         selectedRoom.id,
         currentMovie.id,
-        imageUrl,
       );
+      if (!story.intro_image_url) {
+        throw new Error("The image service completed without saving an intro image.");
+      }
       setShortMovies((previous) => {
         const updated = previous.map((movie) =>
           movie.id === currentMovie.id ? { ...movie, story } : movie,
@@ -1679,39 +1617,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       });
     } catch (error) {
       Alert.alert(
-        "Intro Picture Could Not Be Changed",
+        "Intro Image Could Not Be Generated",
         error instanceof Error
           ? error.message
-          : "Choose another picture and try again.",
+          : "Could not generate the intro image. Please retry.",
       );
     } finally {
-      setChangingIntroMovieId(null);
+      setGeneratingIntroMovieId(null);
     }
-  };
-
-  const handleChangeIntroPicture = () => {
-    if (
-      !canChangeIntroPicture ||
-      changingIntroMovieId ||
-      isGenerating ||
-      isStitching
-    )
-      return;
-    Alert.alert(
-      "Change Intro Picture",
-      "Choose a replacement picture. It will be safety checked before it is shared with your crew.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Photo Gallery",
-          onPress: () => void pickAndChangeIntroPicture("gallery"),
-        },
-        {
-          text: "Take Photo",
-          onPress: () => void pickAndChangeIntroPicture("camera"),
-        },
-      ],
-    );
   };
 
   // Resolve Admin vs Director Crew Members
@@ -1831,6 +1744,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const sourceSceneExpiry = sceneVideoExpiresAt(currentMovie);
   const sourceScenesExpired =
     sourceSceneExpiry !== null && expirationNow >= sourceSceneExpiry;
+  const endingSceneHasVideo = Boolean(
+    activeTurns.some(
+      (turn) =>
+        turn.turn_index === requiredScenes && Boolean(turn.clip_video_url),
+    ) || currentMovie.block_video_urls?.[requiredScenes - 1],
+  );
   const storyCardExpiryBadgeText = sceneStorageLabel({
     videoExpiresAt: currentMovie.video_expires_at,
     lastSceneRenderedAt: currentMovie.last_scene_rendered_at,
@@ -1978,7 +1897,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         !isFriendsHighlights &&
         reportedMembersReady &&
         !hiddenMemberIds.includes(currentMovie.story?.created_by || "") &&
-        currentMovie.story?.intro_image_url,
+        currentMovie.story,
       );
       const cardIndex = sceneIndex - 1 + (introIsVisible ? 1 : 0);
       scheduleScroll(
@@ -3769,7 +3688,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       !hiddenMemberIds.includes(
                         currentMovie.story?.created_by || "",
                       ) &&
-                      currentMovie.story?.intro_image_url && (
+                      currentMovie.story && (
                         <View
                           style={[
                             styles.carouselSceneCard,
@@ -3786,7 +3705,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>INTRO</Text>
                             </View>
-                            {selectedRoom && (
+                            {selectedRoom && currentMovie.story.intro_image_url && (
                               <ReportButton
                                 label="Report"
                                 target={{
@@ -3817,57 +3736,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               Intro
                             </Text>
-                            {canChangeIntroPicture && (
-                              <TouchableOpacity
-                                onPress={handleChangeIntroPicture}
-                                disabled={
-                                  Boolean(changingIntroMovieId) ||
-                                  isGenerating ||
-                                  isStitching
-                                }
-                                activeOpacity={0.8}
-                                accessibilityRole="button"
-                                accessibilityLabel="Change intro picture before Scene 1 is rendered"
-                                style={{
-                                  minHeight: 28,
-                                  paddingHorizontal: 7,
-                                  borderRadius: 8,
-                                  borderWidth: 1,
-                                  borderColor: "rgba(6, 182, 212, 0.45)",
-                                  backgroundColor: "rgba(6, 182, 212, 0.08)",
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  gap: 4,
-                                  opacity:
-                                    changingIntroMovieId ||
-                                    isGenerating ||
-                                    isStitching
-                                      ? 0.6
-                                      : 1,
-                                }}
-                              >
-                                {changingIntroMovieId === currentMovie.id ? (
-                                  <ActivityIndicator
-                                    size="small"
-                                    color="#67E8F9"
-                                  />
-                                ) : (
-                                  <ImagePlus size={11} color="#67E8F9" />
-                                )}
-                                <Text
-                                  style={{
-                                    color: "#67E8F9",
-                                    fontSize: 10,
-                                    fontWeight: "700",
-                                  }}
-                                >
-                                  {changingIntroMovieId === currentMovie.id
-                                    ? "Saving…"
-                                    : "Change Picture"}
-                                </Text>
-                              </TouchableOpacity>
-                            )}
                           </View>
                           {introCreatorUsername && (
                             <Text
@@ -3886,68 +3754,110 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               justifyContent: "center",
                             }}
                           >
-                            <TouchableOpacity
-                              style={{
-                                width: "100%",
-                                aspectRatio: 16 / 9,
-                                borderRadius: THEME.radius.md,
-                                borderWidth: 1,
-                                borderColor: THEME.colors.border,
-                                overflow: "hidden",
-                              }}
-                              activeOpacity={0.9}
-                              accessibilityRole="button"
-                              accessibilityLabel="View intro picture"
-                              onPress={() =>
-                                setPreviewStoryImage({
-                                  imageUrl:
-                                    currentMovie.story!.intro_image_url!,
-                                  title: `${currentMovie.title} — Intro picture`,
-                                  prompt:
-                                    currentMovie.story?.seed_text?.trim() || "",
-                                  promptLabel: "PLOT PROMPT",
-                                  overlayText:
-                                    movieAnalysisTitle(currentMovie.story) ||
-                                    currentMovie.title,
-                                })
-                              }
-                            >
-                              <Image
-                                source={{
-                                  uri: currentMovie.story.intro_image_url,
-                                }}
-                                style={StyleSheet.absoluteFill}
-                                resizeMode="contain"
-                              />
-                              <View
-                                pointerEvents="none"
+                            {currentMovie.story.intro_image_url ? (
+                              <TouchableOpacity
                                 style={{
-                                  position: "absolute",
-                                  left: 0,
-                                  right: 0,
-                                  top: 0,
-                                  bottom: 0,
-                                  backgroundColor: "rgba(0,0,0,0.32)",
-                                  justifyContent: "center",
-                                  padding: 12,
+                                  width: "100%",
+                                  aspectRatio: 16 / 9,
+                                  borderRadius: THEME.radius.md,
+                                  borderWidth: 1,
+                                  borderColor: THEME.colors.border,
+                                  overflow: "hidden",
                                 }}
+                                activeOpacity={0.9}
+                                accessibilityRole="button"
+                                accessibilityLabel="View intro picture"
+                                onPress={() =>
+                                  setPreviewStoryImage({
+                                    imageUrl: currentMovie.story!.intro_image_url!,
+                                    title: `${currentMovie.title} — Intro picture`,
+                                    prompt:
+                                      currentMovie.story?.seed_text?.trim() || "",
+                                    promptLabel: "PLOT PROMPT",
+                                    overlayText:
+                                      movieAnalysisTitle(currentMovie.story) ||
+                                      currentMovie.title,
+                                  })
+                                }
                               >
-                                <Text
+                                <Image
+                                  source={{ uri: currentMovie.story.intro_image_url }}
+                                  style={StyleSheet.absoluteFill}
+                                  resizeMode="contain"
+                                />
+                                <View
+                                  pointerEvents="none"
                                   style={{
-                                    color: storyCardTypography.color,
-                                    fontSize: 20,
-                                    fontWeight: "700",
-                                    fontFamily: storyCardTypography.fontFamily,
-                                    letterSpacing:
-                                      storyCardTypography.letterSpacing,
-                                    textAlign: "center",
+                                    position: "absolute",
+                                    left: 0,
+                                    right: 0,
+                                    top: 0,
+                                    bottom: 0,
+                                    backgroundColor: "rgba(0,0,0,0.32)",
+                                    justifyContent: "center",
+                                    padding: 12,
                                   }}
                                 >
-                                  {movieAnalysisTitle(currentMovie.story) ||
-                                    currentMovie.title}
+                                  <Text
+                                    style={{
+                                      color: storyCardTypography.color,
+                                      fontSize: 20,
+                                      fontWeight: "700",
+                                      fontFamily: storyCardTypography.fontFamily,
+                                      letterSpacing: storyCardTypography.letterSpacing,
+                                      textAlign: "center",
+                                    }}
+                                  >
+                                    {movieAnalysisTitle(currentMovie.story) ||
+                                      currentMovie.title}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            ) : (
+                              <View
+                                style={{
+                                  width: "100%",
+                                  aspectRatio: 16 / 9,
+                                  borderRadius: THEME.radius.md,
+                                  borderWidth: 1,
+                                  borderColor: THEME.colors.border,
+                                  backgroundColor: THEME.colors.surfaceSubtle,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  padding: 14,
+                                }}
+                              >
+                                <Text style={styles.carouselLockedText}>
+                                  The intro picture is missing.
                                 </Text>
+                                <TouchableOpacity
+                                  onPress={() => void handleGenerateIntroImage()}
+                                  disabled={
+                                    Boolean(generatingIntroMovieId) ||
+                                    isGenerating ||
+                                    isStitching
+                                  }
+                                  activeOpacity={0.8}
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Retry intro picture generation"
+                                  style={[
+                                    styles.storyImageRetryButton,
+                                    (isGenerating || isStitching) && { opacity: 0.55 },
+                                  ]}
+                                >
+                                  {generatingIntroMovieId === currentMovie.id ? (
+                                    <ActivityIndicator size="small" color="#10B981" />
+                                  ) : (
+                                    <RefreshCw size={14} color="#10B981" />
+                                  )}
+                                  <Text style={styles.storyImageRetryText}>
+                                    {generatingIntroMovieId === currentMovie.id
+                                      ? "Generating intro…"
+                                      : "Retry intro picture"}
+                                  </Text>
+                                </TouchableOpacity>
                               </View>
-                            </TouchableOpacity>
+                            )}
                           </View>
                           <View
                             style={{
@@ -4069,8 +3979,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           ? prevTurnForChaining.last_frame_url
                           : null;
                       const sceneFallbackPhoto = isFriendScene
-                        ? currentMovie.story?.custom_intro_image_url ||
-                          currentMovie.story?.intro_image_url
+                        ? currentMovie.story?.intro_image_url
                         : isFriendsHighlights && sceneNum > 1
                           ? null
                           : movieCharA || movieRef0;
@@ -4945,7 +4854,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         currentMovie.story?.created_by || "",
                       ) &&
                       (Boolean(currentMovie.story?.outro_image_url) ||
-                        !sourceScenesExpired) && (
+                        !sourceScenesExpired ||
+                        endingSceneHasVideo) && (
                         <View
                           style={[
                             styles.carouselSceneCard,
@@ -5147,8 +5057,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     >
                                       {generatingOutroMovieId ===
                                       currentMovie.id
-                                        ? "Generating epilogue…"
-                                        : "Generate epilogue image"}
+                                        ? "Generating outro…"
+                                        : "Retry outro picture"}
                                     </Text>
                                   </TouchableOpacity>
                                 )}
@@ -5967,9 +5877,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           visible={creditRecipient !== null}
           recipient={creditRecipient}
           roomId={selectedRoom.id}
+          hostUserId={selectedRoom.created_by || null}
           onClose={() => {
             setCreditRecipient(null);
-            void usePersonalBlockStore.getState().refresh();
           }}
         />
       )}
@@ -7042,6 +6952,24 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     textAlign: "center",
+  },
+  storyImageRetryButton: {
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.65)",
+    backgroundColor: "rgba(16, 185, 129, 0.08)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  storyImageRetryText: {
+    color: "#10B981",
+    fontSize: 12,
+    fontWeight: "700",
   },
   carouselScrollHintBadge: {
     backgroundColor: "rgba(139, 92, 246, 0.15)",

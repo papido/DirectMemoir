@@ -26,7 +26,6 @@ interface AuthState {
   signInWithGoogle: () => Promise<boolean>;
   signInWithApple: () => Promise<boolean>;
   handleOAuthCallback: (url: string) => Promise<boolean>;
-  signInAsGuest: () => Promise<void>;
   updateProfile: (updates: {
     username?: string;
     avatar_url?: string;
@@ -131,7 +130,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         session = res.data?.session ?? null;
       } catch (e) {
         console.warn(
-          "Could not fetch Supabase session, continuing in guest/offline mode:",
+          "Could not fetch Supabase session, continuing without an authenticated session:",
           e,
         );
       }
@@ -141,7 +140,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await get().syncDeviceCreditsWithServer(session.user.id);
         await get().refreshProfile();
       } else {
-        // New guest sessions need an interactive Turnstile challenge.
         set({ user: null, session: null });
       }
 
@@ -409,30 +407,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (err: any) {
       set({ error: err.message || "Failed to sign in with Apple" });
       return false;
-    } finally {
-      set({ isLoading: false });
-    }
-  },
-
-  signInAsGuest: async () => {
-    if (get().session?.user) return;
-    set({ isLoading: true, error: null });
-    try {
-      const deviceId = await getOrCreateDeviceId();
-      const legacyGuest = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
-      const captchaToken = await getTurnstileToken();
-      if (!captchaToken) return;
-      const { data, error } = await supabase.auth.signInAnonymously({
-        options: { captchaToken, data: { device_id: deviceId, legacy_guest: !!legacyGuest } },
-      });
-      if (error) throw error;
-      if (!data.session) throw new Error("Could not start a guest session.");
-      set({ session: data.session, deviceId });
-      await get().syncDeviceCreditsWithServer(data.session.user.id);
-      await get().refreshProfile();
-      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-    } catch (err: any) {
-      set({ error: err.message || "Guest access requires a connection. Please try again." });
     } finally {
       set({ isLoading: false });
     }

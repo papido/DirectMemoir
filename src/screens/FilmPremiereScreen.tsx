@@ -40,7 +40,6 @@ import {
 } from "../services/sharing";
 import { useRoomStore } from "../stores/roomStore";
 import { useAuthStore } from "../stores/authStore";
-import { usePersonalBlockStore } from "../stores/personalBlockStore";
 import { useReportedMemberStore } from "../stores/reportedMemberStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
@@ -60,9 +59,8 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
 }) => {
   const turns = useRoomStore((s) => s.turns);
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const personalBlocks = usePersonalBlockStore();
   const reportedMembers = useReportedMemberStore();
-  const [blockCheckComplete, setBlockCheckComplete] = useState(false);
+  const [visibilityCheckComplete, setVisibilityCheckComplete] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const crewAvailable = useCrewAvailability(room.id);
@@ -70,13 +68,12 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      setBlockCheckComplete(false);
+      setVisibilityCheckComplete(false);
       void Promise.allSettled([
-        usePersonalBlockStore.getState().refresh(),
         useReportedMemberStore.getState().refresh(room.id),
       ])
         .finally(() => {
-          if (active) setBlockCheckComplete(true);
+          if (active) setVisibilityCheckComplete(true);
         });
       const interval = setInterval(() => {
         void useReportedMemberStore.getState().refresh(room.id);
@@ -88,9 +85,6 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
     }, [room.id, userId]),
   );
 
-  const blockedIds = personalBlocks.ownerId === userId
-    ? personalBlocks.blockedIds
-    : [];
   const reportedIds = reportedMembers.roomId === room.id
     ? reportedMembers.memberIds
     : [];
@@ -99,15 +93,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const sceneClipAuthors = Object.values(room.story?.scene_clips || {})
     .map((turn) => turn?.user_id)
     .filter((authorId): authorId is string => typeof authorId === "string");
-  const filmHasBlockedMember = blockCheckComplete && blockedIds.some(
-    (blockedId) =>
-      blockedId === room.created_by ||
-      blockedId === room.story?.created_by ||
-      room.turn_order?.includes(blockedId) ||
-      visibleTurns.some((turn) => turn.user_id === blockedId) ||
-      sceneClipAuthors.includes(blockedId),
-  );
-  const filmHasReportedMember = blockCheckComplete && reportedContentReady && reportedIds.some(
+  const filmHasReportedMember = visibilityCheckComplete && reportedContentReady && reportedIds.some(
     (reportedId) =>
       reportedId === room.created_by ||
       reportedId === room.story?.created_by ||
@@ -119,7 +105,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
   const masterExpired =
     room.final_stitch_at != null &&
     (masterVideoExpirationTime(room.final_stitch_at) ?? Infinity) <= Date.now();
-  const videoSource = !blockCheckComplete || !reportedContentReady || filmHasBlockedMember || filmHasReportedMember || room.video_expired || masterExpired
+  const videoSource = !visibilityCheckComplete || !reportedContentReady || filmHasReportedMember || room.video_expired || masterExpired
     ? null
     : room.master_video_url || room.final_video_url || null;
   const audioSource =
@@ -135,8 +121,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         "Video Unavailable",
         filmHasReportedMember
           ? "This film includes content hidden for this crew."
-          : filmHasBlockedMember
-          ? "This film includes content from a member you blocked. Unblock them to watch or save it."
+
           : room.video_expired || masterExpired
             ? "This video's storage period has ended."
             : "The video is still rendering. Please try again in a moment.",
@@ -197,13 +182,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
               This film includes content hidden for this crew.
             </Text>
           </View>
-        ) : filmHasBlockedMember ? (
-          <View style={styles.storageNoticeCard}>
-            <Text style={styles.storageNoticeText}>
-              This film includes content from a member you blocked. Unblock them to watch or save it.
-            </Text>
-          </View>
-        ) : !blockCheckComplete || !reportedContentReady ? (
+        ) : !visibilityCheckComplete || !reportedContentReady ? (
           <View style={styles.storageNoticeCard}>
             <ActivityIndicator color={THEME.colors.primaryLight} />
             <Text style={styles.storageNoticeText}>Checking crew content visibility…</Text>
@@ -271,7 +250,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         </View>
 
         {/* Storyboard & Visual Continuity Strip */}
-        {reportedContentReady && blockCheckComplete && !filmHasBlockedMember && !filmHasReportedMember && <View style={styles.continuityCard}>
+        {reportedContentReady && visibilityCheckComplete && !filmHasReportedMember && <View style={styles.continuityCard}>
           <View style={styles.continuityHeader}>
             <Layers size={14} color="#EC4899" />
             <Text style={styles.continuityTitle}>
@@ -285,7 +264,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
             style={styles.framesRow}
           >
             {/* Uploaded Reference Art */}
-            {referenceImages.filter(() => !reportedIds.includes(room.created_by) && !blockedIds.includes(room.created_by)).map((uri, idx) => (
+            {referenceImages.filter(() => !reportedIds.includes(room.created_by)).map((uri, idx) => (
               <View key={`ref_${idx}`} style={styles.frameCard}>
                 <Image source={{ uri }} style={styles.frameImage} />
                 <View
@@ -297,7 +276,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
             ))}
 
             {/* Extracted Last Frames for Each Scene */}
-            {blockCheckComplete && visibleTurns.filter((turn) => !blockedIds.includes(turn.user_id) && !reportedIds.includes(turn.user_id)).map((turn, idx) => {
+            {visibilityCheckComplete && visibleTurns.filter((turn) => !reportedIds.includes(turn.user_id)).map((turn, idx) => {
               const frameUrl =
                 turn.last_frame_url ||
                 "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80";
@@ -318,7 +297,7 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
         </View>}
 
         {/* Social Share Bar */}
-        {reportedContentReady && blockCheckComplete && !filmHasBlockedMember && !filmHasReportedMember && <View style={styles.shareSection}>
+        {reportedContentReady && visibilityCheckComplete && !filmHasReportedMember && <View style={styles.shareSection}>
           <Text style={styles.sectionHeading}>SHARE PREMIERE CUT</Text>
           <View style={styles.shareButtonsRow}>
             <TouchableOpacity

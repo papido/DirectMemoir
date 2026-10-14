@@ -1,4 +1,4 @@
-// AuthScreen: Email, Password, Google, Apple ID & Guest Demo Access
+// AuthScreen: Email, Password, Google, Apple ID account access
 import React, { useState } from "react";
 import {
   View,
@@ -20,8 +20,6 @@ import {
   Mail,
   Lock,
   User,
-  Sparkles,
-  ChevronRight,
   X,
   Eye,
   EyeOff,
@@ -303,27 +301,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </TouchableOpacity>
         </View>
 
-        {/* Continue as Guest Button */}
-        {!linkingGuest &&
-          !useAuthStore.getState().session?.user?.is_anonymous && (
-            <TouchableOpacity
-              style={styles.guestBtn}
-              disabled={isLoading}
-              onPress={async () => {
-                await useAuthStore.getState().signInAsGuest();
-                if (useAuthStore.getState().session?.user) onAuthenticated();
-              }}
-              activeOpacity={0.8}
-            >
-              <View style={styles.guestContent}>
-                <Sparkles size={16} color="#F59E0B" />
-                <Text style={styles.guestBtnText}>
-                  Continue as Guest Director
-                </Text>
-              </View>
-              <ChevronRight size={16} color={THEME.colors.textMuted} />
-            </TouchableOpacity>
-          )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -499,27 +476,6 @@ const styles = StyleSheet.create({
     color: "#FFF",
     fontSize: 14,
     fontWeight: "600",
-  },
-  guestBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: THEME.colors.surfaceHighlight,
-    borderRadius: THEME.radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.25)",
-  },
-  guestContent: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  guestBtnText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "600",
-    marginLeft: 8,
   },
   privacyRow: {
     alignItems: "center",

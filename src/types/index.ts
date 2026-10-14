@@ -47,8 +47,6 @@ export interface MicroSceneStory {
   } | null;
   scene_inputs?: Record<string, string>;
   intro_image_url: string | null;
-  custom_intro_image_url?: string | null;
-  intro_image_retake_count?: number;
   outro_image_url: string | null;
   epilogue: string | null;
 }
@@ -65,6 +63,7 @@ export interface UserProfile {
 
 export interface StoryRoom {
   id: string;
+  invite_code?: string | null;
   title: string;
   story?: MicroSceneStory | null;
   story_seed?: string | null;

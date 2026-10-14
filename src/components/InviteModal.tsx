@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import {
   X,
@@ -19,6 +20,7 @@ import {
   Users,
   User,
   Lock,
+  RefreshCw,
 } from "lucide-react-native";
 import {
   inviteViaWhatsApp,
@@ -30,6 +32,8 @@ import { useAuthStore } from "../stores/authStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
 import { MAX_CREW_MEMBERS } from "../constants/limits";
+import { supabase } from "../services/supabase";
+import { useRoomStore } from "../stores/roomStore";
 
 interface InviteModalProps {
   visible: boolean;
@@ -48,8 +52,11 @@ export const InviteModal: React.FC<InviteModalProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [isRefreshingCode, setIsRefreshingCode] = useState(false);
 
   if (!room) return null;
+
+  const roomCode = room.invite_code || room.id.slice(0, 8).toLowerCase();
 
   const handleWhatsApp = async () => {
     setIsSending(true);
@@ -72,10 +79,30 @@ export const InviteModal: React.FC<InviteModalProps> = ({
   };
 
   const handleCopyCode = async () => {
-    const ok = await copyRoomCode(room.id);
+    const ok = await copyRoomCode(roomCode);
     if (ok) {
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 2000);
+    }
+  };
+
+  const handleRefreshCode = async () => {
+    if (!currentUser || currentUser.id !== room.created_by || isRefreshingCode) return;
+    setIsRefreshingCode(true);
+    try {
+      const { data, error } = await supabase.rpc("refresh_crew_invite_code", {
+        p_room_id: room.id,
+      });
+      if (error) throw error;
+      if (typeof data !== "string" || !data) {
+        throw new Error("The room code could not be refreshed.");
+      }
+      await useRoomStore.getState().updateRoom(room.id, { invite_code: data });
+      setCopiedCode(false);
+    } catch (error: any) {
+      Alert.alert("Could not refresh code", error?.message || "Please try again.");
+    } finally {
+      setIsRefreshingCode(false);
     }
   };
 
@@ -103,7 +130,29 @@ export const InviteModal: React.FC<InviteModalProps> = ({
 
           {/* Film Summary & Tap-to-Copy Room Code */}
           <View style={styles.filmCard}>
-            <Text style={styles.filmTitle}>"{room.title}"</Text>
+            <View style={styles.filmTitleRow}>
+              <Text style={styles.filmTitle} numberOfLines={1}>
+                "{room.title}"
+              </Text>
+              {currentUser?.id === room.created_by && (
+                <TouchableOpacity
+                  onPress={handleRefreshCode}
+                  disabled={isRefreshingCode}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh room code"
+                  style={styles.refreshCodeButton}
+                >
+                  {isRefreshingCode ? (
+                    <ActivityIndicator size="small" color="#A78BFA" />
+                  ) : (
+                    <View style={styles.refreshCodeContent}>
+                      <RefreshCw size={14} color="#A78BFA" />
+                      <Text style={styles.refreshCodeText}>Refresh code</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
+            </View>
             <TouchableOpacity
               style={styles.codeRow}
               onPress={handleCopyCode}
@@ -112,7 +161,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({
               <View style={styles.codeTextGroup}>
                 <Text style={styles.codeLabel}>Room Code:</Text>
                 <Text style={styles.codeValue}>
-                  {room.id.slice(0, 8).toLowerCase()}
+                  {roomCode}
                 </Text>
               </View>
               <View style={styles.codeCopyBadge}>
@@ -416,10 +465,32 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   filmTitle: {
+    flex: 1,
     color: "#FFF",
     fontSize: 16,
     fontWeight: "700",
     marginBottom: 4,
+  },
+  filmTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  refreshCodeButton: {
+    padding: 6,
+    marginLeft: 8,
+    borderRadius: 8,
+    backgroundColor: "rgba(167, 139, 250, 0.12)",
+  },
+  refreshCodeContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  refreshCodeText: {
+    color: "#A78BFA",
+    fontSize: 10,
+    fontWeight: "700",
   },
   filmGenre: {
     color: THEME.colors.accentCyan,

@@ -323,7 +323,7 @@ def stitch_master_film(
                 all_clips_normalized = False
                 normalized_video_paths.append(clip_path)
 
-        # Still cards are rendered as two-second video clips. The outro keeps its lesson text.
+        # Still cards are rendered as two-second clips with their title or lesson text.
         def render_story_card(image_url: str, label: str, text: str) -> str:
             if not image_url or (label != "intro" and not text):
                 raise RuntimeError(f"Missing {label} image or text")
@@ -335,10 +335,11 @@ def stitch_master_film(
                         image_file.write(chunk)
             card_path = os.path.join(tmp_dir, f"{label}.mp4")
             video_filter = "scale=854:480:force_original_aspect_ratio=increase,crop=854:480,setsar=1,fps=25"
-            if label != "intro":
+            if text:
                 text_path = os.path.join(tmp_dir, f"{label}.txt")
                 with open(text_path, "w", encoding="utf-8") as text_file:
-                    text_file.write(textwrap.fill(text.strip(), width=32))
+                    wrap_width = 26 if label == "intro" else 32
+                    text_file.write(textwrap.fill(text.strip(), width=wrap_width))
             normalized_genre = (genre or "").lower()
             if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
@@ -355,11 +356,13 @@ def stitch_master_film(
             else:
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                 font_color = "white"
-            if label != "intro":
+            if text:
+                font_size = 30 if label == "intro" else 27
+                background = ",box=1:boxcolor=black@0.28:boxborderw=14" if label == "intro" else ""
                 video_filter += (
                     f",drawtext=fontfile={font_file}:"
-                    f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize=27:"
-                    "shadowcolor=black@0.8:shadowx=2:shadowy=2:"
+                    f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"
+                    f"shadowcolor=black@0.8:shadowx=2:shadowy=2{background}:"
                     "x=(w-text_w)/2:y=(h-text_h)/2"
                 )
             if is_watermarked:

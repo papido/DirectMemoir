@@ -1,4 +1,4 @@
-// JoinRoomAuthModal: In-room check-in modal for invited users (Sign In, Sign Up, or Join as Guest)
+// JoinRoomAuthModal: Sign in or create an account to join an invited room
 import React, { useState } from "react";
 import {
   Modal,
@@ -18,7 +18,6 @@ import {
   User,
   Mail,
   Lock,
-  Sparkles,
   X,
   ArrowRight,
   Eye,
@@ -36,7 +35,7 @@ interface JoinRoomAuthModalProps {
   onSuccess?: () => void;
 }
 
-type AuthTab = "guest" | "signin" | "signup";
+type AuthTab = "signin" | "signup";
 
 export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   visible,
@@ -45,9 +44,6 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   onSuccess,
 }) => {
   const {
-    user,
-    signInAsGuest,
-    updateProfile,
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
@@ -55,10 +51,7 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
   } = useAuthStore();
   const { joinRoomById } = useRoomStore();
 
-  const [activeTab, setActiveTab] = useState<AuthTab>("guest");
-  const [guestName, setGuestName] = useState(
-    user?.username || "Guest Director",
-  );
+  const [activeTab, setActiveTab] = useState<AuthTab>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -79,24 +72,6 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
       } else {
         setErrorMsg(message || "Unable to join this crew.");
       }
-    }
-  };
-
-  const handleJoinAsGuest = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      if (!user) {
-        await signInAsGuest();
-      }
-      if (guestName.trim()) {
-        await updateProfile({ username: guestName.trim() });
-      }
-      await completeJoin();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to join as guest");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -208,34 +183,8 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             </Text>
           </View>
 
-          {/* Tabs: Guest / Sign In / Sign Up */}
+          {/* Tabs: Sign In / Sign Up */}
           <View style={styles.tabBar}>
-            <TouchableOpacity
-              style={[
-                styles.tabBtn,
-                activeTab === "guest" && styles.tabBtnActive,
-              ]}
-              onPress={() => {
-                setActiveTab("guest");
-                setErrorMsg(null);
-              }}
-              activeOpacity={0.8}
-            >
-              <Sparkles
-                size={13}
-                color={activeTab === "guest" ? "#FFF" : THEME.colors.textMuted}
-                style={{ marginRight: 4 }}
-              />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === "guest" && styles.tabBtnTextActive,
-                ]}
-              >
-                Guest (Fast)
-              </Text>
-            </TouchableOpacity>
-
             <TouchableOpacity
               style={[
                 styles.tabBtn,
@@ -291,57 +240,6 @@ export const JoinRoomAuthModal: React.FC<JoinRoomAuthModalProps> = ({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.bodyContent}
           >
-            {/* Guest Tab Content */}
-            {activeTab === "guest" && (
-              <View>
-                <Text style={styles.inputLabel}>
-                  Choose Your Director Nickname
-                </Text>
-                <View style={styles.inputWrap}>
-                  <User
-                    size={16}
-                    color={THEME.colors.textMuted}
-                    style={styles.inputIcon}
-                  />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="e.g. Director Sarah"
-                    placeholderTextColor={THEME.colors.textDim}
-                    value={guestName}
-                    onChangeText={setGuestName}
-                    autoCapitalize="words"
-                  />
-                </View>
-
-                <Text style={styles.helperText}>
-                  ✨ 0-friction access. Start co-directing immediately. You can
-                  register an account later to keep your projects across devices.
-                </Text>
-
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={handleJoinAsGuest}
-                  activeOpacity={0.8}
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#FFF" />
-                  ) : (
-                    <>
-                      <Text style={styles.primaryBtnText}>
-                        Join Set as Guest
-                      </Text>
-                      <ArrowRight
-                        size={16}
-                        color="#FFF"
-                        style={{ marginLeft: 6 }}
-                      />
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
-
             {/* Sign In Tab Content */}
             {activeTab === "signin" && (
               <View>

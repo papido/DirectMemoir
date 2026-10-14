@@ -1,5 +1,8 @@
 project_id = "cinerelay"
 
+[auth]
+enable_anonymous_sign_ins = false
+
 [api]
 port = 54321
 extra_search_path = ["public", "extensions"]
