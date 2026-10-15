@@ -259,6 +259,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           keyboardDismissMode="interactive"
         >
           {/* Create Room Hero Banner */}
+          <View style={styles.welcomeHeader}>
+            <View style={styles.welcomeEyebrow}>
+              <Clapperboard size={13} color="#FBBF24" />
+              <Text style={styles.welcomeEyebrowText}>
+                YOUR CREW'S MOVIE STUDIO
+              </Text>
+              <Sparkles size={13} color="#A78BFA" />
+            </View>
+            <Text style={styles.welcomeTitle}>
+              Direct<Text style={styles.welcomeTitleAccent}>Memoir</Text>
+              <Text style={styles.welcomeTitleEmoji}> 🎬</Text>
+            </Text>
+            <Text style={styles.welcomeSubtitle}>
+              Lights, friends, action. Make a movie together. 🍿
+            </Text>
+          </View>
+
           <View style={styles.heroCard}>
             <View style={styles.heroBadge}>
               <Sparkles size={14} color="#F59E0B" />
@@ -409,6 +426,48 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 10,
     paddingBottom: 60,
+  },
+  welcomeHeader: {
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  welcomeEyebrow: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    backgroundColor: "rgba(139, 92, 246, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(139, 92, 246, 0.24)",
+    borderRadius: THEME.radius.full,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    marginBottom: 7,
+  },
+  welcomeEyebrowText: {
+    color: "#C4B5FD",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 1,
+  },
+  welcomeTitle: {
+    color: "#FFF",
+    fontSize: 27,
+    fontWeight: "900",
+    letterSpacing: -0.7,
+    lineHeight: 32,
+  },
+  welcomeTitleAccent: {
+    color: "#C4B5FD",
+  },
+  welcomeTitleEmoji: {
+    fontSize: 23,
+  },
+  welcomeSubtitle: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 2,
   },
   heroCard: {
     backgroundColor: THEME.colors.surface,

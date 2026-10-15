@@ -12,6 +12,15 @@ export function SafetySettings() {
     try { await Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=DirectMemoir%20Support`); }
     catch { Alert.alert("Contact support", `Email ${SUPPORT_EMAIL}. No email app is available on this device.`); }
   };
+  const openContactOptions = () => Alert.alert(
+    "Contact DirectMemoir",
+    "Choose what you need help with.",
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: "General support", onPress: () => void contact() },
+      { text: "IP infringement", onPress: () => void contactIPSupport() },
+    ],
+  );
   return <>
     <TouchableOpacity style={styles.row} accessibilityRole="button" onPress={() => setLegalDocument("terms")}>
       <Text style={styles.title}>Terms of Service</Text><Text style={styles.sub}>Account, content, credits, and AI output terms</Text>
@@ -19,12 +28,8 @@ export function SafetySettings() {
     <TouchableOpacity style={styles.row} accessibilityRole="button" onPress={() => setLegalDocument("ip")}>
       <Text style={styles.title}>Copyright &amp; IP Policy</Text><Text style={styles.sub}>Rights complaints, removal requests, and appeals</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={styles.row} accessibilityRole="button" onPress={() => void contactIPSupport()}>
-      <Text style={styles.title}>Report an IP infringement</Text><Text style={styles.sub}>Email the developer about a rights concern</Text>
-    </TouchableOpacity>
-    <View style={styles.row}><Text style={styles.sub}>AI video powered by MiniMax H3 via fal. Images generated with FLUX.1 schnell.</Text></View>
-    <TouchableOpacity style={styles.row} onPress={() => void contact()} accessibilityRole="button">
-      <Text style={styles.title}>Contact support</Text><Text selectable style={styles.sub}>{SUPPORT_EMAIL}</Text>
+    <TouchableOpacity style={styles.row} onPress={openContactOptions} accessibilityRole="button">
+      <Text style={styles.title}>Contact support</Text><Text style={styles.sub}>General help or report an IP infringement</Text>
     </TouchableOpacity>
     <TouchableOpacity style={styles.row} onPress={() => setRulesOpen(true)}><Text style={styles.title}>Community rules & safety</Text><Text style={styles.sub}>Content rules and how to report concerns</Text></TouchableOpacity>
     <Modal visible={rulesOpen} animationType="slide" onRequestClose={() => setRulesOpen(false)}>

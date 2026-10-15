@@ -137,6 +137,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (session?.user) {
         set({ session });
         await get().syncDeviceCreditsWithServer(session.user.id);
+        await supabase.rpc("claim_verified_account_trial");
         await get().refreshProfile();
       } else {
         set({ user: null, session: null });
@@ -148,6 +149,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (newSession?.user) {
           setTimeout(() => {
             void get().syncDeviceCreditsWithServer(newSession.user.id)
+              .then(async () => {
+                const { error } = await supabase.rpc("claim_verified_account_trial");
+                if (error) {
+                  console.warn("[authStore] Verified trial credit claim failed:", error);
+                }
+              })
               .then(() => get().refreshProfile());
           }, 0);
         } else if (!get().user) {
