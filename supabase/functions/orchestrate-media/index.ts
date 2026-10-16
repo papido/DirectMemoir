@@ -621,7 +621,7 @@ async function generateMedia(req: Request): Promise<Response> {
             ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
           outro_image_url: !hiddenMemberIds.has(exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
             ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
-          title_text: exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
+          title_text: exportStory?.movie_analysis?.intro_title || exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
           epilogue_text: exportStory?.movie_analysis?.outro_moral || exportStory?.epilogue || "",
           genre: exportStory?.blueprint?.genre || room.genre || "Cinematic",
           master_audio_url: isFriendScene ? "" : body.audioUrl || room.final_song_url || "",
@@ -812,7 +812,7 @@ async function generateMedia(req: Request): Promise<Response> {
               video_clip_urls: workerClipUrls,
               intro_image_url: introImageUrl,
               outro_image_url: outroImageUrl,
-              title_text: movieStory?.movie_analysis?.movie_title || movieStory?.blueprint?.title || room.title,
+              title_text: movieStory?.movie_analysis?.intro_title || movieStory?.movie_analysis?.movie_title || movieStory?.blueprint?.title || room.title,
               epilogue_text: movieStory?.movie_analysis?.outro_moral || movieStory?.epilogue || "",
               genre: movieStory?.blueprint?.genre || room.genre || "Cinematic",
               master_audio_url: isFriendScene ? "" : finalSongUrl,

@@ -44,6 +44,7 @@ import {
   ShieldCheck,
   ChevronDown,
   Bell,
+  Pencil,
 } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { useReportedMemberStore } from "../stores/reportedMemberStore";
@@ -61,8 +62,13 @@ import {
   createMicroSceneStory,
   retryMicroSceneIntroImage,
   retryMicroSceneOutroImage,
+  updateMicroSceneIntroTitle,
 } from "../services/microSceneStory";
-import { movieAnalysisTitle, movieAnalysisScene } from "../utils/movieAnalysis";
+import {
+  movieAnalysisScene,
+  movieAnalysisTitle,
+  movieIntroTitle,
+} from "../utils/movieAnalysis";
 import {
   saveVideoToDevice,
   promptAndSaveVideo,
@@ -588,6 +594,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [generatingIntroMovieId, setGeneratingIntroMovieId] = useState<
     string | null
   >(null);
+  const [editingIntroTitleMovieId, setEditingIntroTitleMovieId] =
+    useState<string | null>(null);
+  const [introTitleInput, setIntroTitleInput] = useState("");
+  const [isSavingIntroTitle, setIsSavingIntroTitle] = useState(false);
   const resumedRequestIdRef = useRef<string | null>(null);
   const [expirationNow, setExpirationNow] = useState(() => Date.now());
 
@@ -1624,6 +1634,45 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       );
     } finally {
       setGeneratingIntroMovieId(null);
+    }
+  };
+
+  const handleSaveIntroTitle = async () => {
+    if (!selectedRoom?.id || !currentMovie.story || isSavingIntroTitle) return;
+    const title = introTitleInput.trim();
+    if (!title) {
+      Alert.alert("Title Needed", "Enter a title for the intro picture.");
+      return;
+    }
+    setIsSavingIntroTitle(true);
+    try {
+      const { story } = await updateMicroSceneIntroTitle(
+        selectedRoom.id,
+        currentMovie.id,
+        title,
+      );
+      setShortMovies((previous) => {
+        const updated = previous.map((movie) =>
+          movie.id === currentMovie.id
+            ? { ...movie, story }
+            : movie,
+        );
+        void AsyncStorage.setItem(
+          `@cinerelay_short_movies_${selectedRoom.id}`,
+          JSON.stringify(updated),
+        ).catch((error) =>
+          console.warn("Could not cache the updated intro title:", error),
+        );
+        return updated;
+      });
+      setEditingIntroTitleMovieId(null);
+    } catch (error) {
+      Alert.alert(
+        "Title Could Not Be Saved",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    } finally {
+      setIsSavingIntroTitle(false);
     }
   };
 
@@ -3736,7 +3785,63 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               Intro
                             </Text>
+                            {!currentMovie.turns?.some((turn: any) =>
+                              turn.turn_index === 1 && turn.clip_video_url,
+                            ) &&
+                              !currentMovie.story.scene_clips?.["1"]
+                                ?.clip_video_url && (
+                              <TouchableOpacity
+                                onPress={() => {
+                                  setIntroTitleInput(
+                                    movieIntroTitle(currentMovie.story) ||
+                                      currentMovie.title,
+                                  );
+                                  setEditingIntroTitleMovieId(currentMovie.id);
+                                }}
+                                disabled={isSavingIntroTitle}
+                                accessibilityRole="button"
+                                accessibilityLabel="Edit intro picture title"
+                                style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 5 }}
+                              >
+                                <Pencil size={12} color="#A5F3FC" />
+                                <Text style={{ color: "#A5F3FC", fontSize: 11, fontWeight: "700" }}>Edit title</Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
+                          {editingIntroTitleMovieId === currentMovie.id && (
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                              <TextInput
+                                value={introTitleInput}
+                                onChangeText={setIntroTitleInput}
+                                maxLength={80}
+                                placeholder="Intro picture title"
+                                placeholderTextColor={THEME.colors.textMuted}
+                                returnKeyType="done"
+                                onSubmitEditing={() => void handleSaveIntroTitle()}
+                                editable={!isSavingIntroTitle}
+                                accessibilityLabel="Intro picture title"
+                                style={{ flex: 1, minHeight: 38, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: THEME.radius.sm, paddingHorizontal: 9, color: THEME.colors.text, backgroundColor: THEME.colors.surfaceSubtle, fontSize: 13 }}
+                              />
+                              <TouchableOpacity
+                                onPress={() => void handleSaveIntroTitle()}
+                                disabled={isSavingIntroTitle}
+                                accessibilityRole="button"
+                                accessibilityLabel="Save intro picture title"
+                                style={{ minHeight: 36, paddingHorizontal: 10, borderRadius: THEME.radius.sm, backgroundColor: "#0891B2", alignItems: "center", justifyContent: "center" }}
+                              >
+                                {isSavingIntroTitle ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>Save</Text>}
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                onPress={() => setEditingIntroTitleMovieId(null)}
+                                disabled={isSavingIntroTitle}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cancel title edit"
+                                style={{ padding: 7 }}
+                              >
+                                <X size={16} color={THEME.colors.textMuted} />
+                              </TouchableOpacity>
+                            </View>
+                          )}
                           {introCreatorUsername && (
                             <Text
                               style={[
@@ -3775,7 +3880,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       currentMovie.story?.seed_text?.trim() || "",
                                     promptLabel: "PLOT PROMPT",
                                     overlayText:
-                                      movieAnalysisTitle(currentMovie.story) ||
+                                      movieIntroTitle(currentMovie.story) ||
                                       currentMovie.title,
                                   })
                                 }
@@ -3808,7 +3913,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                       textAlign: "center",
                                     }}
                                   >
-                                    {movieAnalysisTitle(currentMovie.story) ||
+                                    {movieIntroTitle(currentMovie.story) ||
                                       currentMovie.title}
                                   </Text>
                                 </View>
@@ -5093,6 +5198,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                     {/* Final Stitch Card is not shown for Friends Highlights. */}
                     {!isFriendsHighlights &&
                       (() => {
+                        const introTitle =
+                          movieIntroTitle(currentMovie.story) || currentMovie.title;
                         const watermarkedVideo = activeFinalVideo ? [
                           currentMovie.master_watermarked_url,
                           isPrimaryOnlyMovie
@@ -5120,7 +5227,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                           setPreviewAudioUrl(activeFinalSong || null);
                           setPreviewTitle(
-                            `${currentMovie.title} (Final ${masterCutLabel})`,
+                            `${introTitle} (Final ${masterCutLabel})`,
                           );
                           const scenePrompts = Array.from(
                             { length: totalScenesInCarousel },
@@ -5157,7 +5264,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             currentMovieClips;
                           handleDownloadMovieClip(
                             videoUrl,
-                            `${currentMovie.title} (Final ${masterCutLabel})`,
+                            `${introTitle} (Final ${masterCutLabel})`,
                             Boolean(watermarkedVideo),
                             watermarkedVideo || null,
                             finalStitchClips,
@@ -5229,7 +5336,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             >
                               Final Stitch
                               {shortMovies.length > 0 && currentMovie.title
-                                ? `: ${currentMovie.title}`
+                                ? `: ${introTitle}`
                                 : ""}
                             </Text>
                             <Text

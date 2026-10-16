@@ -90,6 +90,14 @@ export async function retryMicroSceneIntroImage(roomId: string, movieId: string)
   return invokeStory({ action: "retry_intro", roomId, movieId });
 }
 
+export async function updateMicroSceneIntroTitle(
+  roomId: string,
+  movieId: string,
+  title: string,
+) {
+  return invokeStory({ action: "update_title", roomId, movieId, title });
+}
+
 export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
   return invokeStory({ action: "retry_outro", roomId, movieId });
 }

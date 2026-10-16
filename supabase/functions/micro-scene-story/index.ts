@@ -350,6 +350,23 @@ Deno.serve(async (req) => {
       return reply({ story: latestStory });
     }
 
+    if (body.action === "update_title") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+      if (!title) return reply({ error: "Enter a title for the intro picture" }, 400);
+      const sceneOne = object(existing.scene_clips) ? existing.scene_clips["1"] : null;
+      if (object(sceneOne) && (sceneOne.clip_video_url || sceneOne.video_url)) {
+        return reply({ error: "The intro title can only be changed before Scene 1 is generated." }, 409);
+      }
+      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
+      const { data: story, error } = await admin.from("micro_scene_stories").update({
+        movie_analysis: { ...analysis, intro_title: title },
+        updated_at: new Date().toISOString(),
+      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+      if (error) throw error;
+      return reply({ story });
+    }
+
     if (body.action === "retry_outro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       if (existing.outro_image_url) return reply({ story: existing });

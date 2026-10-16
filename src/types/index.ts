@@ -15,6 +15,8 @@ export interface MovieSceneBreakdown {
 
 export interface MovieAnalysis {
   movie_title: string;
+  /** Optional user-edited title shown on the intro picture. */
+  intro_title?: string;
   intro_hook: string;
   scene_1_act1: MovieSceneBreakdown;
   scene_2_act2: MovieSceneBreakdown;

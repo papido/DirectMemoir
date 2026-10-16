@@ -4,6 +4,10 @@ export function movieAnalysisTitle(story?: MicroSceneStory | null): string {
   return story?.movie_analysis?.movie_title || story?.blueprint?.title || "";
 }
 
+export function movieIntroTitle(story?: MicroSceneStory | null): string {
+  return story?.movie_analysis?.intro_title?.trim() || movieAnalysisTitle(story);
+}
+
 export function movieAnalysisScene(
   story: MicroSceneStory | null | undefined,
   scene: number,
