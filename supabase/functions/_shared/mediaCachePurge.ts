@@ -63,3 +63,40 @@ export async function purgeReportedUserMediaCache(
     }
   }
 }
+
+export async function purgeReportedItemMediaCache(
+  mediaUrls: string[],
+  request = fetch,
+): Promise<void> {
+  const hosts = [Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL")]
+    .filter((base): base is string => Boolean(base))
+    .flatMap((base) => {
+      try { return [new URL(base).host]; } catch { return []; }
+    });
+  if (!hosts.length) return;
+  const prefixes = Array.from(new Set(mediaUrls.flatMap((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && hosts.includes(url.host)
+        ? [`${url.host}${url.pathname}`]
+        : [];
+    } catch {
+      return [];
+    }
+  })));
+  if (!prefixes.length) return;
+
+  const config = cachePurgeConfig();
+  for (let offset = 0; offset < prefixes.length; offset += 30) {
+    const batch = prefixes.slice(offset, offset + 30);
+    const response = await request(`https://api.cloudflare.com/client/v4/zones/${config.zoneId}/purge_cache`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prefixes: batch }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!response.ok || (await response.json()).success !== true) {
+      throw new Error("Cloudflare media cache purge failed. Retry removal.");
+    }
+  }
+}

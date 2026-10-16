@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as WebBrowser from "expo-web-browser";
-import { supabase } from "../services/supabase";
+import { GENERATION_PENDING_PREFIX, supabase } from "../services/supabase";
 import { identifyUser } from "../services/revenuecat";
 import { UserProfile } from "../types";
 
@@ -44,6 +44,46 @@ const GUEST_STORAGE_KEY = "@cinerelay_guest_profile";
 const DEVICE_ID_KEY = "@cinerelay_device_id";
 const DEVICE_CREDITS_KEY = "@cinerelay_device_credits_ledger";
 const DEVICE_CLAIMED_KEY = "@cinerelay_device_welcome_claimed";
+
+async function clearDeletedAccountLocalData(userId: string): Promise<void> {
+  const allKeys = await AsyncStorage.getAllKeys();
+  const accountRoomsKey = `@cinerelay_user_rooms_${userId}`;
+  const roomIds = new Set<string>();
+  const cachedRooms = await AsyncStorage.getItem(accountRoomsKey);
+  if (cachedRooms) {
+    try {
+      const parsed = JSON.parse(cachedRooms);
+      if (Array.isArray(parsed)) {
+        for (const room of parsed) if (typeof room?.id === "string") roomIds.add(room.id);
+      }
+    } catch {
+      // The cache is disposable; continue cleaning the keys that identify this account.
+    }
+  }
+
+  const remove = new Set<string>([
+    accountRoomsKey,
+    `@directmemoir_legal_agreement:${userId}`,
+    ...allKeys.filter((key) =>
+      key.startsWith(`@cinerelay_movie_chars_${userId}_`) ||
+      key.startsWith(`@cinerelay_scene_char_${userId}_`)),
+  ]);
+  for (const roomId of roomIds) remove.add(`@cinerelay_short_movies_${roomId}`);
+
+  const pendingKeys = allKeys.filter((key) => key.startsWith(GENERATION_PENDING_PREFIX));
+  if (pendingKeys.length) {
+    const pendingEntries = await AsyncStorage.multiGet(pendingKeys);
+    for (const [key, raw] of pendingEntries) {
+      if (!raw) continue;
+      try {
+        if (JSON.parse(raw)?.userId === userId) remove.add(key);
+      } catch {
+        // Leave malformed pending records to the existing recovery cleanup.
+      }
+    }
+  }
+  if (remove.size) await AsyncStorage.multiRemove(Array.from(remove));
+}
 
 /**
  * Generate standard UUID v4 string compatible with Postgres UUID columns
@@ -519,37 +559,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       set({ isLoading: true, error: null });
       const { session } = get();
+      if (!session?.user?.id) throw new Error("Sign in again before deleting your account.");
 
-      if (session?.user?.id) {
-        try {
-          const { error: rpcError } = await supabase.rpc("delete_user_account");
-          if (rpcError) {
-            console.warn("RPC delete_user_account fallback:", rpcError);
-            await supabase
-              .from("room_members")
-              .delete()
-              .eq("user_id", session.user.id);
-            await supabase
-              .from("story_turns")
-              .delete()
-              .eq("user_id", session.user.id);
-            await supabase.from("profiles").delete().eq("id", session.user.id);
-          }
-        } catch (e) {
-          console.warn("Error during remote account deletion:", e);
+      const { data, error } = await supabase.functions.invoke("delete-account", {
+        body: {},
+      });
+      let serverMessage = typeof data?.error === "string" ? data.error : null;
+      if (error && !serverMessage) {
+        const response = (error as any).context;
+        if (response && typeof response.clone === "function") {
+          const details = await response.clone().json().catch(() => null);
+          if (typeof details?.error === "string") serverMessage = details.error;
         }
       }
+      if (error || data?.success !== true) {
+        throw new Error(serverMessage || "Account deletion was not confirmed. Your account is still active.");
+      }
 
-      await supabase.auth.signOut().catch(() => {});
-      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-      await AsyncStorage.removeItem(DEVICE_CLAIMED_KEY);
-      await AsyncStorage.removeItem(DEVICE_CREDITS_KEY);
+      // The server already removed the Auth user. Clear this device's session
+      // locally without depending on a remote sign-out for the deleted account.
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      try {
+        await clearDeletedAccountLocalData(session.user.id);
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        await AsyncStorage.removeItem(DEVICE_CLAIMED_KEY);
+        await AsyncStorage.removeItem(DEVICE_CREDITS_KEY);
+      } catch (localCleanupError) {
+        // Server deletion is confirmed; a local cache failure must not tell the
+        // user that the account remains active.
+        console.warn("Could not clear every local account cache:", localCleanupError);
+      }
 
       set({ user: null, session: null, error: null });
       return true;
     } catch (err: any) {
-      console.error("Delete account error:", err);
-      set({ error: err.message || "Failed to delete account" });
+      const message = err.message || "Account deletion failed. Your account is still active.";
+      console.error("Delete account error:", message);
+      set({ error: message });
       return false;
     } finally {
       set({ isLoading: false });

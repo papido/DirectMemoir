@@ -9,15 +9,18 @@ export function ReportButton({ target, label = "Report", iconOnly = false, addit
 }) {
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const openReport = () => {
-    if (!additionalTargets.length) { setReportTarget(target); return; }
+    const eligibleTargets = [target, ...additionalTargets].filter((option) => Boolean(option.userId));
+    if (!eligibleTargets.length) return;
+    if (eligibleTargets.length === 1) { setReportTarget(eligibleTargets[0]); return; }
     Alert.alert("Report content", "Choose what you want to report.", [
-      ...[target, ...additionalTargets].map((option) => ({
+      ...eligibleTargets.map((option) => ({
         text: option.type === "photo" ? "Report reference picture" : "Report scene",
         onPress: () => setReportTarget(option),
       })),
       { text: "Cancel", style: "cancel" },
     ]);
   };
+  if (![target, ...additionalTargets].some((option) => Boolean(option.userId))) return null;
   return <>
     <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${label}: ${target.label}`}
       onPress={openReport} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, padding: 10, minWidth: 44, minHeight: 44 }}>

@@ -950,9 +950,31 @@ async function generateMedia(req: Request): Promise<Response> {
     }
     currentBlockTurns = [targetTurn];
     const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
-      .select("movie_analysis, blueprint, intro_image_url, scene_clips")
+      .select("movie_analysis, blueprint, intro_image_url, scene_clips, created_by")
       .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
     if (sceneStoryError) throw sceneStoryError;
+    const visibilityClient = createClient(
+      supabaseUrl,
+      Deno.env.get("SUPABASE_ANON_KEY") || "",
+      { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
+    );
+    const { data: hiddenAuthors, error: hiddenAuthorsError } = await visibilityClient.rpc(
+      "get_hidden_crew_members",
+      { p_room_id: roomId },
+    );
+    if (hiddenAuthorsError || !Array.isArray(hiddenAuthors)) {
+      throw new Error("Could not verify crew content visibility. Please try again.");
+    }
+    const hiddenAuthorIds = new Set<string>(hiddenAuthors);
+    if (
+      (targetTurn.user_id && hiddenAuthorIds.has(targetTurn.user_id)) ||
+      (sceneStory?.created_by && hiddenAuthorIds.has(sceneStory.created_by))
+    ) {
+      return Response.json(
+        { error: "This scene is hidden because of a report or block." },
+        { status: 403, headers: corsHeaders },
+      );
+    }
     if (isFriendScene && !sceneStory?.intro_image_url) throw new Error("Friend-Scene needs its intro photo before rendering.");
     const movieAnalysis = sceneStory?.movie_analysis;
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];

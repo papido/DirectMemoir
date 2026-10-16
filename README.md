@@ -51,29 +51,36 @@ history. Pull to refresh; check the queue regularly and review urgent reports
 promptly. The 24-hour queue indicator is an operational reminder, not an
 automatic review process.
 
-**Restrict crew** hides the entire crew and its movie/scene records from app
-members, prevents new joins, and blocks generation. **Suspend reported account**
-prevents that account from accessing crew records, joining/creating crews, or
-generating content. Both actions can be reversed from the report. Restrictions
-are enforced by RLS, database write triggers, and Edge Function admission checks.
-Open room screens recheck access every 30 seconds. These actions do not erase
-stored media files or remove downloaded copies. Use **Permanently remove all
-crew media** to restrict the crew, delete its R2 and legacy Supabase objects
-(including creator draft photos), and purge its Cloudflare cache prefixes. This
-deletes the entire crew's stored media, not just the reported item, and cannot be
-undone. A durable pending removal stays restricted and retryable on failure;
-completion is recorded only after both deletion and cache purge succeed.
-Evidence URLs can expire or become unavailable after removal, so review first.
+**Permanently suspend & remove all media** is available when a report identifies
+a user account. Suspension blocks that account from accessing crew records,
+joining or creating crews, and generating content. It is permanent and cannot be
+restored. The follow-up removal deletes media attributed to that user, including
+shared stitched films containing their scenes; older unlinked files and copies
+already downloaded by users may remain. If media removal fails, the account
+stays suspended and cleanup can be retried from the report. Evidence URLs can
+expire or become unavailable after removal, so review the evidence first.
+Suspension and removal are enforced by database access rules, write triggers,
+and Edge Function admission checks. Open room screens recheck access every
+30 seconds. Room-level and master-video reports without an attributed user do
+not show this account-suspension action.
 
-Personal blocking has been retired. Active member, photo and scene reports
-hide the reported creator's content from the crew. Any current crew member can
-use **Kick Member** in Share a Credit to remove another member, including the
-host. Kicking the host transfers ownership to the member performing the kick.
-Self-kicking, kicking outsiders, and moderation by suspended accounts are rejected.
-Kicking revokes
+Active member, photo and scene reports hide the reported creator's content from
+the crew. Any current crew member can use **Kick Member** in Share a Credit to
+remove another member from that crew, including the host. Kicking the host
+transfers ownership to the member performing the kick. Self-kicking, kicking
+outsiders, and moderation by suspended accounts are rejected. Kicking revokes
 crew access and requires fresh approval to rejoin; existing contributions stay
-in the crew. Apply `20261014225644_allow_crew_members_to_kick_each_other.sql`
-with `supabase db push --linked` to activate this behavior.
+in the crew.
+
+**Block User and Remove** creates a persistent, account-to-account block and
+is available from member actions and the member report form. It removes the
+blocked person from every crew shared with the blocker. The pair
+cannot join a crew containing the other until the blocker unblocks them. The
+blocker no longer sees the blocked person's crew contributions; existing
+contributions remain visible to other crew members. Unblocking does not restore
+membership; a new join request still needs crew approval. Manage blocks from
+Profile → Blocked Users. Apply
+`20261016120000_block_users_with_crew_removal.sql` with `supabase db push --linked`.
 
 The host can refresh the room invite code from the Invite Crew modal. Refreshing
 invalidates the previous short code; previously shared full room links still
@@ -90,7 +97,10 @@ the migration, not retrospectively certified safe. Signup metadata cannot set
 an arbitrary avatar: an unapproved signup avatar becomes the default avatar.
 Old clients must upgrade; previously issued PUT URLs expire after five minutes. Existing
 photos are not retrospectively scanned. Generated intro/outro images retain
-their provider safety checker, and generation prompts retain text checks.
+their provider safety checker, and generation prompts retain text checks. Story
+plots, scene prompts, and intro titles are screened server-side before provider
+processing or database writes; generated and refreshed scene text is checked
+before it is saved. Media generation still performs its own prompt checks.
 Automatic checks are not perfect and not every category supports image inputs.
 
 Profile includes the published support email `fauzankamadev@gmail.com`, community
@@ -101,25 +111,35 @@ data and retention, and add the same contact information to App Store Connect.
 
 ### Media takedown configuration
 
-Before using permanent media removal, add these Supabase Edge Function secrets:
+Before using permanent media removal or account deletion, add these Supabase
+Edge Function secrets:
 
 - `CLOUDFLARE_MEDIA_ZONE_ID`: zone ID for the domain hosting `R2_PUBLIC_URL`.
 - `CLOUDFLARE_CACHE_PURGE_TOKEN`: Cloudflare API token with **Zone → Cache Purge**
   permission, limited to that zone. Keep it server-side, never `EXPO_PUBLIC_*`.
 
-The action refuses to mark removal completed when these secrets are missing.
-It restricts the crew first, so content remains hidden until setup and retry.
+Reported-media removal and account deletion fail closed when these secrets are
+missing. Account deletion removes attributed R2 media, legacy `story-media`
+objects, and private scene pictures before calling the account-deletion RPC. If
+storage cleanup or the RPC fails, the client stays signed in and does not report
+success; retrying is safe after partial media cleanup.
+Reported-media removal restricts the crew first, so content remains hidden
+until setup and retry.
 New shared-helper uploads use `Cache-Control: no-store`; still configure purge
-for older cached objects. The purge targets only crew paths, not the whole zone.
-Do not configure URL transform rules that move crew objects outside those paths.
-Neither media removal nor kicking can recall downloaded copies or third-party URLs.
+for older cached objects. The purge targets only affected crew and user media
+paths, not the whole zone. Do not configure URL transform rules that move those
+objects outside their recorded paths.
+Neither media removal, kicking nor blocking can recall downloaded copies or
+third-party URLs. Blocking hides in-app contributions from the blocker; it does
+not delete the other person's media for the rest of the crew.
 
-To activate this feature, apply the migrations (including
+To activate the UGC safety and block features, apply the migrations (including
 `20261010020540_block_crew_members.sql` and
 `20261010023126_in_app_reports_and_admin_review.sql` and
-`20261010025840_complete_ugc_safeguards.sql`), then deploy
-`orchestrate-media`, `micro-scene-story`, `r2-upload-url`, `remove-reported-media`
-and `delete-crew-room`. Run `npm run check` and
+`20261010025840_complete_ugc_safeguards.sql` and
+`20261016120000_block_users_with_crew_removal.sql`), then deploy
+`orchestrate-media`, `micro-scene-story`, `r2-upload-url`, `remove-reported-media`,
+`delete-account`, and `delete-crew-room`. Run `npm run check` and
 `node --test tests/reporting.test.cjs tests/image-moderation.test.cjs tests/media-safety.test.cjs tests/guest-generation.test.cjs` to verify
 the frontend and moderation access rules.
 Also deploy `serverless-gpu/ffmpeg_pipeline_worker.py` (`npm run deploy:media`)

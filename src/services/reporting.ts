@@ -17,7 +17,7 @@ export interface ReportTarget {
   label: string;
   movieId?: string;
   sceneIndex?: number;
-  userId?: string;
+  userId: string;
   photoSlot?: "intro" | "outro" | "reference";
 }
 
@@ -46,6 +46,7 @@ export interface ContentReport {
 }
 
 export type ReviewAction =
+  | "remove_reported_item"
   | "suspend_user";
 
 export async function submitReport(target: ReportTarget, reason: string, details: string): Promise<string> {

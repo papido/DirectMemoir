@@ -1,6 +1,7 @@
 /// <reference path="../deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { uploadToR2 } from "../_shared/r2Storage.ts";
+import { moderateText } from "../_shared/textModeration.ts";
 import {
   MOVIE_ANALYSIS_SCHEMA, MOVIE_ANALYSIS_INSTRUCTION, MOVIE_SCENE_KEYS,
   isObject as object, validateMovieAnalysis,
@@ -261,6 +262,15 @@ Deno.serve(async (req) => {
     const { data: auth, error: authError } = await admin.auth.getUser(token);
     if (authError || !auth.user) return reply({ error: "Invalid session" }, 401);
     const body = await req.json();
+    if (body.action === "moderate_text") {
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text || text.length > 12000) return reply({ error: "Invalid text" }, 400);
+      const result = await moderateText(text, openaiKey);
+      if (!result.passed) {
+        return reply({ error: result.reason }, result.unavailable ? 503 : 400);
+      }
+      return reply({ ok: true });
+    }
     const roomId = body.roomId;
     const movieId = body.movieId;
     if (typeof roomId !== "string" || !/^[0-9a-f-]{36}$/i.test(roomId) ||
@@ -283,6 +293,27 @@ Deno.serve(async (req) => {
     const { data: existing, error: lookupError } = await admin.from("micro_scene_stories")
       .select("*").eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
     if (lookupError) throw lookupError;
+
+    const checkText = async (text: string) => {
+      const result = await moderateText(text, openaiKey);
+      if (!result.passed) {
+        return reply({ error: result.reason }, result.unavailable ? 503 : 400);
+      }
+      return null;
+    };
+    if (existing?.created_by && existing.created_by !== auth.user.id) {
+      const [blockedByActor, actorBlocked] = await Promise.all([
+        admin.from("user_blocks").select("blocker_id").eq("blocker_id", auth.user.id)
+          .eq("blocked_id", existing.created_by).eq("is_active", true).maybeSingle(),
+        admin.from("user_blocks").select("blocker_id").eq("blocker_id", existing.created_by)
+          .eq("blocked_id", auth.user.id).eq("is_active", true).maybeSingle(),
+      ]);
+      if (blockedByActor.error) throw blockedByActor.error;
+      if (actorBlocked.error) throw actorBlocked.error;
+      if (blockedByActor.data || actorBlocked.data) {
+        return reply({ error: "This movie is unavailable because of a block between members." }, 404);
+      }
+    }
 
     if (["get_personal_picture", "set_personal_picture"].includes(body.action)) {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
@@ -330,6 +361,8 @@ Deno.serve(async (req) => {
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
       const hook = typeof analysis.intro_hook === "string" ? analysis.intro_hook : "";
       const plot = typeof existing.seed_text === "string" ? existing.seed_text : "";
+      const moderationResponse = await checkText(`${hook}\n${plot}`);
+      if (moderationResponse) return moderationResponse;
       const introUrl = await generateCard(
         falKey,
         roomId,
@@ -354,6 +387,8 @@ Deno.serve(async (req) => {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
       if (!title) return reply({ error: "Enter a title for the intro picture" }, 400);
+      const moderationResponse = await checkText(title);
+      if (moderationResponse) return moderationResponse;
       const sceneOne = object(existing.scene_clips) ? existing.scene_clips["1"] : null;
       if (object(sceneOne) && (sceneOne.clip_video_url || sceneOne.video_url)) {
         return reply({ error: "The intro title can only be changed before Scene 1 is generated." }, 409);
@@ -374,8 +409,12 @@ Deno.serve(async (req) => {
       const endingScene = storySceneCount(existing);
       const prompt = typeof inputs[String(endingScene)] === "string" ? inputs[String(endingScene)] : "";
       if (!prompt) return reply({ error: `Save the Scene ${endingScene} prompt before generating its epilogue image` }, 409);
+      const moderationResponse = await checkText(prompt);
+      if (moderationResponse) return moderationResponse;
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
+      const moralModerationResponse = await checkText(moral);
+      if (moralModerationResponse) return moralModerationResponse;
       const outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(moral));
       const { data: story, error } = await admin.from("micro_scene_stories").update({
         outro_image_url: outroUrl,
@@ -396,7 +435,15 @@ Deno.serve(async (req) => {
       if (!Number.isInteger(scene) || scene < 1 || scene > 4) {
         return reply({ error: "Invalid scene" }, 400);
       }
+      const sourceSceneKey = MOVIE_SCENE_KEYS[scene - 1];
+      const previousScene = existing.movie_analysis?.[sourceSceneKey];
+      const sourceModerationResponse = await checkText(
+        `${existing.seed_text || ""}\n${JSON.stringify(previousScene || {})}`,
+      );
+      if (sourceModerationResponse) return sourceModerationResponse;
       const { sceneKey, rewritten } = await rewriteFriendScenePrompt(openaiKey, existing, scene);
+      const moderationResponse = await checkText(JSON.stringify(rewritten));
+      if (moderationResponse) return moderationResponse;
       const analysis = { ...existing.movie_analysis, [sceneKey]: rewritten };
       const { data: story, error } = await admin.from("micro_scene_stories").update({
         movie_analysis: analysis,
@@ -413,8 +460,14 @@ Deno.serve(async (req) => {
       }
       const storySeed = typeof body.storyPlot === "string" ? body.storyPlot.trim().slice(0, 1000) : "";
       if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
+      const inputModerationResponse = await checkText(storySeed);
+      if (inputModerationResponse) return inputModerationResponse;
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
+      const analysisModerationResponse = await checkText(JSON.stringify(analysis));
+      if (analysisModerationResponse) return analysisModerationResponse;
       analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
+      const lessonModerationResponse = await checkText(analysis.outro_moral);
+      if (lessonModerationResponse) return lessonModerationResponse;
       let introUrl: string | null = null;
       try {
         introUrl = await generateCard(falKey, roomId, movieId, "intro",
@@ -439,6 +492,8 @@ Deno.serve(async (req) => {
       const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 6000) : "";
       const totalScenes = storySceneCount(existing);
       if (!Number.isInteger(scene) || scene < 1 || scene > totalScenes || !prompt) return reply({ error: "Invalid scene" }, 400);
+      const moderationResponse = await checkText(prompt);
+      if (moderationResponse) return moderationResponse;
       const isFriendScene = existing.project_type === "friend_scene";
       const inputs = object(existing.scene_inputs) ? { ...existing.scene_inputs } : {};
       if (!isFriendScene && scene > 1 && !inputs[String(scene - 1)]) return reply({ error: "Finish the previous scene first" }, 409);
@@ -451,6 +506,8 @@ Deno.serve(async (req) => {
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
       let outroUrl = existing.outro_image_url || null;
       if (scene === totalScenes) {
+        const moralModerationResponse = await checkText(moral);
+        if (moralModerationResponse) return moralModerationResponse;
         try {
           outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(moral));
         } catch (imageError) {

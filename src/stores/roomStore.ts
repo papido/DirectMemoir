@@ -9,7 +9,11 @@ import {
   deleteCrewRoomWithMedia,
 } from "../services/supabase";
 import { extractLastFrameFromVideo } from "../services/videoFrame";
-import { createMicroSceneStory, recordMicroSceneInput } from "../services/microSceneStory";
+import {
+  createMicroSceneStory,
+  moderateUserSubmittedText,
+  recordMicroSceneInput,
+} from "../services/microSceneStory";
 import { movieSceneCount } from "../utils/movieScenes";
 import { MAX_CREW_MEMBERS } from "../constants/limits";
 import { useAuthStore, generateUUID } from "./authStore";
@@ -364,6 +368,10 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
       try {
         set({ isLoading: true, error: null });
+
+        await moderateUserSubmittedText(
+          [title, genre, plotSummary?.trim()].filter(Boolean).join("\n"),
+        );
 
         const tempRoomId = generateUUID();
         const uploadedImageUrls: string[] = [];
@@ -1039,6 +1047,25 @@ export const useRoomStore = create<RoomState>((set, get) => {
 
       try {
         set({ isLoading: true, error: null });
+
+        if (
+          !activeRoom.id.startsWith("room_") &&
+          activeRoom.project_type === "friends_highlights"
+        ) {
+          await moderateUserSubmittedText(JSON.stringify({
+            sceneText,
+            shot_1_subject: shotData?.shot_1_subject,
+            shot_1_camera: shotData?.shot_1_camera,
+            shot_1_action: shotData?.shot_1_action,
+            shot_1_dialogue: shotData?.shot_1_dialogue,
+            shot_1_sound: shotData?.shot_1_sound,
+            shot_2_subject: shotData?.shot_2_subject,
+            shot_2_camera: shotData?.shot_2_camera,
+            shot_2_action: shotData?.shot_2_action,
+            shot_2_dialogue: shotData?.shot_2_dialogue,
+            shot_2_sound: shotData?.shot_2_sound,
+          }));
+        }
 
         const maxTurns = movieSceneCount(activeRoom.project_type, activeRoom.scene_count);
         let updatedMovieStory = targetRoom?.story || activeRoom.story || null;

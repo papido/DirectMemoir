@@ -29,7 +29,6 @@ import {
 import { useFocusEffect } from "@react-navigation/native";
 import { MediaSyncPlayer } from "../components/MediaSyncPlayer";
 import { CreditBadge } from "../components/CreditBadge";
-import { ReportButton } from "../components/ReportButton";
 import { useCrewAvailability } from "../hooks/useCrewAvailability";
 import {
   shareCompletedFilm,
@@ -167,7 +166,6 @@ export const FilmPremiereScreen: React.FC<FilmPremiereScreenProps> = ({
           </Text>
           <Text style={styles.headerSub}>Premiere Screening Room</Text>
         </View>
-        <ReportButton iconOnly target={{ roomId: room.id, movieId: room.movie_id || room.id, type: "video", label: room.title }} />
         <CreditBadge />
       </View>
 

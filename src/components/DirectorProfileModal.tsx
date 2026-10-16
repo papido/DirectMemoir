@@ -218,7 +218,7 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
   const handleDeleteAccount = () => {
     Alert.alert(
       "Delete Account",
-      "Are you sure you want to permanently delete your account? All your data, profile, and credits will be erased immediately. This action cannot be undone.",
+      "Permanently delete your account, profile, credits, and personal media. In shared crews, your scenes and related finished exports will be removed, while the crew may remain. This cannot be undone.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -233,7 +233,10 @@ export const DirectorProfileModal: React.FC<DirectorProfileModalProps> = ({
                 }
               });
             } else {
-              Alert.alert("Error", "Failed to delete account.");
+              Alert.alert(
+                "Error",
+                "Account deletion could not be confirmed. Your account is still active. Please retry or contact support.",
+              );
             }
           },
         },

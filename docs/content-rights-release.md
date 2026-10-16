@@ -1,7 +1,8 @@
 # Content rights and legal policy release checks
 
-Prepared October 15, 2026. These changes cover the app's terms and IP reporting
-experience; they do not certify legal clearance or App Store approval.
+Prepared October 16, 2026. These changes cover the app's terms, IP reporting,
+and user-blocking experience; they do not certify legal clearance or App Store
+approval.
 
 ## Implemented
 
@@ -46,15 +47,22 @@ experience; they do not certify legal clearance or App Store approval.
    and deletion actions in the current admin UI cannot be undone.
 6. Verify Apple's full UGC requirements separately: filtering, reporting and
    timely handling, ability to block abusive users, and published contact details.
-   The current app has report-based hiding, member-to-member kick (including the
-   host), and admin suspension. Kicking the host transfers ownership to the
-   member performing the kick. Individual user blocking was retired. Explain
-   these controls in App Review notes; do not describe crew removal as a personal
-   block feature or claim approval is guaranteed.
+   The app now has report-based hiding, a persistent **Block User and Remove**
+   action that removes the blocked account from all crews shared with the blocker,
+   hides that user's contributions from the blocker, and prevents the pair from
+   sharing a crew until unblocked; **Kick Member** remains a one-crew action.
+   Verify both controls on devices and with two accounts, including an existing
+   shared crew, a new join request, unblocking, and the separate moderator
+   suspension action. Explain the user-facing controls accurately in App Review
+   notes; do not claim approval is guaranteed.
 7. In a device build, check email signup/login, Apple/Google auth, a saved session
    that has not acknowledged this policy version, sign-out from the agreement
    screen, all legal document links, reporting, removal, and the mail-app fallback.
    An existing session must not reach collaboration/generation until acknowledgment.
+8. Deploy the `delete-account` Edge Function and verify account deletion removes
+   the account's R2 media, legacy `story-media` files, and private scene pictures
+   before deleting the Auth user. Confirm a failed storage or database operation
+   leaves the account signed in and reports that deletion did not complete.
 
 ## Provider review findings
 

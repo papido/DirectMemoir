@@ -1,7 +1,7 @@
 {
   "terms": {
     "title": "Terms of Service",
-    "updated": "October 15, 2026",
+    "updated": "October 16, 2026",
     "sections": [
       {
         "title": "1. Agreement and contact",
@@ -49,7 +49,7 @@
         "title": "7. Reports, removals, and appeals",
         "paragraphs": [
           "We review reports and may remove or disable access to content, restrict a crew, or suspend an account for violations or legal reasons. We aim to review reports within 24 hours and prioritize urgent cases; this is a response target rather than a guaranteed legal deadline. Repeated substantiated infringement can result in account suspension or termination. We consider the facts and applicable law rather than treating every allegation as proof.",
-          "Any current crew member can kick another member, including the host, using Kick Member in the Share a Credit window. If the host is kicked, the member performing the kick becomes the new host and receives crew-management permissions. The removed person loses crew access and needs fresh approval to rejoin. Existing contributions remain in the crew unless separately removed through moderation or deletion. You cannot kick yourself; use the leave option where available.",
+          "Any current crew member can kick another member, including the host, using Kick Member in the Share a Credit window. If the host is kicked, the member performing the kick becomes the new host and receives crew-management permissions. A kick removes the person from that crew; a new join request needs approval. Use Block User and Remove for a persistent personal block: it removes the blocked person from every crew you share, hides their contributions from your account, and prevents the pair from joining a crew containing the other until you unblock them. Unblocking does not restore crew membership; a new join request still needs approval. Existing contributions remain available to other crew members unless separately removed through moderation or deletion. You cannot kick or block yourself; use the leave option where available.",
           "To report an infringement or appeal a moderation decision, follow the Copyright & IP Policy or email fauzankamadev@gmail.com. Include the relevant content and report reference if available. We may request information, consider a response, and restore content where it is still available, appropriate, and lawful. Some removals and account suspensions are permanent and cannot be technically reversed. Restoration is not automatic."
         ]
       },

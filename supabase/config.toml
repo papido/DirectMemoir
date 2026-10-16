@@ -41,3 +41,9 @@ verify_jwt = false
 
 [functions.remove-reported-media]
 verify_jwt = false
+
+[functions.remove-reported-item]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false

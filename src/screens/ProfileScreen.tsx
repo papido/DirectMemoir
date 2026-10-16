@@ -40,6 +40,7 @@ import { defaultDirectorAvatarUrl } from "../constants/avatar";
 import { DirectorAvatarPhotoActions } from "../components/DirectorAvatarPhotoActions";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 import { SafetySettings } from "../components/SafetySettings";
+import { BlockedUsersModal } from "../components/BlockedUsersModal";
 
 interface ProfileScreenProps {
   onSwitchAccount?: () => void;
@@ -62,6 +63,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const openPaywall = usePaywallStore((s) => s.openPaywall);
 
   const [isLinkingGuest, setIsLinkingGuest] = useState(false);
+  const [isBlockedUsersOpen, setIsBlockedUsersOpen] = useState(false);
 
   // Change Password Modal state
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
@@ -256,7 +258,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const handleDeleteAccount = () => {
     Alert.alert(
       "Delete Account",
-      "Are you sure you want to permanently delete your account? This action is irreversible. All your profile data, writer rooms, turns, and credits will be permanently deleted.",
+      "Permanently delete your account, profile, credits, and personal media. In shared crews, your scenes and related finished exports will be removed, while the crew may remain. This cannot be undone.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -269,7 +271,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             if (ok) {
               Alert.alert(
                 "Account Deleted",
-                "Your account and data have been completely deleted.",
+                "Your account and its associated media have been deleted.",
               );
               if (onSwitchAccount) {
                 onSwitchAccount();
@@ -277,7 +279,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             } else {
               Alert.alert(
                 "Error",
-                "Failed to delete account. Please try again or contact support.",
+                "Account deletion could not be confirmed. Your account is still active. Please retry or contact support.",
               );
             }
           },
@@ -318,6 +320,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           onCancel={() => setIsLinkingGuest(false)}
         />
       </Modal>
+      <BlockedUsersModal
+        visible={isBlockedUsersOpen}
+        onClose={() => setIsBlockedUsersOpen(false)}
+      />
       {/* Top Header */}
       <View style={styles.topBar}>
         <TouchableOpacity
@@ -486,6 +492,32 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
           {/* Privacy Policy Button */}
           <SafetySettings />
+          <TouchableOpacity
+            style={styles.settingsItem}
+            onPress={() => setIsBlockedUsersOpen(true)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Manage blocked users"
+          >
+            <View style={styles.settingsItemLeft}>
+              <View
+                style={[
+                  styles.settingsIconWrap,
+                  { backgroundColor: "rgba(239, 68, 68, 0.12)" },
+                ]}
+              >
+                <Shield size={18} color="#F87171" />
+              </View>
+              <View>
+                <Text style={styles.settingsItemTitle}>Blocked Users</Text>
+                <Text style={styles.settingsItemSub}>
+                  Review blocks or allow someone to rejoin your crews
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={18} color={THEME.colors.textMuted} />
+          </TouchableOpacity>
+          <View style={styles.settingsDivider} />
           <TouchableOpacity
             style={styles.settingsItem}
             onPress={handleOpenPrivacyPolicy}

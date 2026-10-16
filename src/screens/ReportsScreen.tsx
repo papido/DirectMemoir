@@ -40,6 +40,11 @@ const actions: {
   destructive?: boolean;
 }[] = [
   {
+    action: "remove_reported_item",
+    label: "Remove reported item",
+    destructive: true,
+  },
+  {
     action: "suspend_user",
     label: "Permanently suspend & remove all media",
     destructive: true,
@@ -175,6 +180,28 @@ export function ReportsScreen() {
     setSaving(true);
     let suspensionSaved = false;
     try {
+      if (action === "remove_reported_item") {
+        const removal = await supabase.functions.invoke("remove-reported-item", {
+          body: { reportId: selected.id, notes: notes.trim() },
+        });
+        if (removal.error) {
+          const detail = await (removal.error as any)?.context
+            ?.json?.()
+            .catch(() => null);
+          throw new Error(detail?.error ?? "The reported item could not be removed. Retry from this report.");
+        }
+        if (removal.data?.success !== true) {
+          throw new Error("The reported item removal was not confirmed. Retry from this report.");
+        }
+        setSelected(null);
+        await load();
+        Alert.alert(
+          "Reported item removed",
+          "The reported media and its saved references were removed. Completed exports for that movie were removed too. The account remains active.",
+        );
+        return;
+      }
+
       const suspension = await supabase.rpc("review_content_report", {
         p_report_id: selected.id,
         p_action: action,
@@ -208,7 +235,11 @@ export function ReportsScreen() {
       );
     } catch (reviewError) {
       Alert.alert(
-        suspensionSaved ? "Account permanently suspended" : "Review not saved",
+        action === "remove_reported_item"
+          ? "Item removal incomplete"
+          : suspensionSaved
+            ? "Account permanently suspended"
+            : "Review not saved",
         reportErrorMessage(reviewError),
       );
     } finally {
@@ -224,8 +255,9 @@ export function ReportsScreen() {
       );
       return;
     }
-    const description =
-      "This permanently suspends the account and removes its attributable stored media, including profile photos, personal pictures, saved music, voice, authored scene media, and shared stitched films containing its scenes. Older unlinked room files and copies already downloaded by users may remain. The account cannot be restored. This cannot be undone.";
+    const description = action === "remove_reported_item"
+      ? "This permanently removes the reported media item from storage and removes its saved references. Completed exports for that movie will also be removed. The account will remain active. This cannot be undone."
+      : "This permanently suspends the account and removes its attributable stored media, including profile photos, personal pictures, saved music, voice, authored scene media, and shared stitched films containing its scenes. Older unlinked room files and copies already downloaded by users may remain. The account cannot be restored. This cannot be undone.";
     Alert.alert(
       actions.find((item) => item.action === action)?.label ?? "Save review",
       description,
@@ -321,6 +353,13 @@ export function ReportsScreen() {
       ? (selected.evidence.scene?.clip_video_url ??
         (typeof media === "string" ? media : null))
       : null;
+  const canRemoveReportedItem = Boolean(
+    selected &&
+      ((selected.target_type === "photo" && imageUrls.length > 0) ||
+        ((selected.target_type === "scene" || selected.target_type === "video") &&
+          (selected.target_type === "video" || selected.scene_index !== null) &&
+          videoUrl)),
+  );
   const savedSceneClips =
     selected && !selected.evidence.scene && selected.evidence.movie?.scene_clips
       ? Object.values(
@@ -570,9 +609,11 @@ export function ReportsScreen() {
               >
                 <Text style={styles.text}>Dismiss Report</Text>
               </TouchableOpacity>
-              {([
-                ...(selected.target_user_id ? [["suspend_user"]] : []),
-              ] as ReviewAction[][]).map((row) => (
+              {(selected.status === "new" || selected.status === "reviewing"
+                ? ([...(canRemoveReportedItem ? [["remove_reported_item"]] : []),
+                    ...(selected.target_user_id ? [["suspend_user"]] : []),
+                  ] as ReviewAction[][])
+                : []).map((row) => (
                 <View
                   key={row.join("_")}
                   style={row.length > 1 ? styles.actionRow : undefined}

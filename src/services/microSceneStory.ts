@@ -82,6 +82,16 @@ export async function recordMicroSceneInput(roomId: string, movieId: string, sce
   return invokeStory({ action: "scene", roomId, movieId, scene, prompt });
 }
 
+export async function moderateUserSubmittedText(text: string) {
+  const { data, error } = await supabase.functions.invoke("micro-scene-story", {
+    body: { action: "moderate_text", text },
+  });
+  if (error || data?.ok !== true) {
+    const serverMessage = getServerErrorMessage(data) || await readFunctionError(error?.context);
+    throw new Error(serverMessage || error?.message || "Could not check this text for safety");
+  }
+}
+
 export async function refreshSoloFriendScene(roomId: string, movieId: string, scene: number) {
   return (await invokeStory({ action: "refresh_solo_scene", roomId, movieId, scene })).story;
 }

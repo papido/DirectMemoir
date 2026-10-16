@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 
-export const LEGAL_VERSION = "2026-10-15.1";
+export const LEGAL_VERSION = "2026-10-16.1";
 const storageKey = (accountId: string) => `@directmemoir_legal_agreement:${accountId}`;
 
 interface LegalAgreementState {

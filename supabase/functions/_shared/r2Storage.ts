@@ -97,6 +97,60 @@ export function isR2PublicUrl(url: string): boolean {
   return Boolean(base && url.startsWith(`${base}/`));
 }
 
+/** Delete one reported object from its configured origin, failing on errors. */
+export async function deleteReportedItemObject(urlValue: string, supabase: any): Promise<void> {
+  let url: URL;
+  try {
+    url = new URL(urlValue);
+  } catch {
+    throw new Error("The reported media URL is invalid.");
+  }
+  if (url.protocol !== "https:") throw new Error("Only HTTPS reported media can be removed.");
+
+  const r2Bases = [Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL")]
+    .filter((base): base is string => Boolean(base))
+    .map((base) => {
+      try { return new URL(base); } catch { return null; }
+    })
+    .filter((base): base is URL => base !== null);
+  const r2Base = r2Bases.find((base) => url.host === base.host &&
+    url.pathname.startsWith(`${base.pathname.replace(/\/$/, "")}/`));
+  if (r2Base) {
+    const marker = `${r2Base.pathname.replace(/\/$/, "")}/`;
+    let key: string;
+    try { key = decodeURIComponent(url.pathname.slice(marker.length)); } catch {
+      throw new Error("The reported R2 media path is invalid.");
+    }
+    if (!key || key.includes("..") || key.includes("\\") || key.startsWith("/")) {
+      throw new Error("The reported R2 media path is invalid.");
+    }
+    const s3 = getR2Client();
+    if (!s3) throw new Error("R2 credentials are required to remove this reported media.");
+    await s3.send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: key }));
+    const { error } = await supabase.storage.from("story-media").remove([key]);
+    if (error) throw error;
+    return;
+  }
+
+  const serviceUrl = Deno.env.get("SUPABASE_URL");
+  if (!serviceUrl || new URL(serviceUrl).host !== url.host) {
+    throw new Error("The reported media is not stored in a managed media bucket.");
+  }
+  const match = url.pathname.match(/^\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/(.+)$/);
+  if (!match || !["story-media", "personal-scene-pictures"].includes(match[1])) {
+    throw new Error("The reported media is not stored in a managed media bucket.");
+  }
+  let path: string;
+  try { path = decodeURIComponent(match[2]); } catch {
+    throw new Error("The reported Storage media path is invalid.");
+  }
+  if (!path || path.includes("..") || path.includes("\\") || path.startsWith("/")) {
+    throw new Error("The reported Storage media path is invalid.");
+  }
+  const { error } = await supabase.storage.from(match[1]).remove([path]);
+  if (error) throw error;
+}
+
 /** Use the R2 S3 API for server-side reads instead of the throttled r2.dev URL. */
 export async function getStitchDownloadUrl(publicUrl: string): Promise<string> {
   const publicBases = [Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL")]

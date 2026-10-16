@@ -433,6 +433,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [previewSceneIndex, setPreviewSceneIndex] = useState<
     number | undefined
   >(undefined);
+  const [previewTargetUserId, setPreviewTargetUserId] = useState<string | null>(null);
   const [pendingHomeMovieHint, setPendingHomeMovieHint] = useState(false);
   const lastHomeStartRequestRef = useRef<number | null>(null);
   useEffect(() => {
@@ -3754,13 +3755,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>INTRO</Text>
                             </View>
-                            {selectedRoom && currentMovie.story.intro_image_url && (
+                            {selectedRoom && currentMovie.story.intro_image_url &&
+                              (currentMovie.story.created_by || selectedRoom.created_by) && (
                               <ReportButton
                                 label="Report"
                                 target={{
                                   roomId: selectedRoom.id,
                                   movieId: currentMovie.id,
                                   type: "photo",
+                                  userId: currentMovie.story.created_by || selectedRoom.created_by,
                                   photoSlot: "intro",
                                   label: `${currentMovie.title} — Intro picture`,
                                 }}
@@ -4120,6 +4123,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       const handlePreviewScene = () => {
                         if (!hasClipVideo) return;
                         setPreviewSceneIndex(sceneNum);
+                        const savedSceneClip = currentMovie.story?.scene_clips?.[String(sceneNum)];
+                        setPreviewTargetUserId(savedSceneClip
+                          ? savedSceneClip.user_id || null
+                          : currentMovie.id === selectedRoom.id
+                            ? turn?.user_id || null
+                            : null);
                         const audio =
                           turn?.audio_segment_url ||
                           turn?.shot_1_audio_url ||
@@ -4476,11 +4485,24 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         reservedUserId && reservedUserId !== currentUser?.id,
                       );
                       const isThisSceneReserved = Boolean(reservedUserId);
+                      const savedSceneClip =
+                        currentMovie.story?.scene_clips?.[String(sceneNum)];
                       const sceneOwnerId =
                         turn?.user_id ||
-                        currentMovie.story?.scene_clips?.[String(sceneNum)]
-                          ?.user_id ||
-                        reservedUserId;
+                        savedSceneClip?.user_id ||
+                        (currentMovie.id === selectedRoom?.id
+                          ? reservedUserId
+                          : null);
+                      const sceneReportUserId = savedSceneClip
+                        ? savedSceneClip.user_id || null
+                        : currentMovie.id === selectedRoom?.id
+                          ? turn?.user_id || null
+                          : null;
+                      const referencePhotoReportUserId = savedSceneClip
+                        ? savedSceneClip.user_id || selectedRoom?.created_by || null
+                        : currentMovie.id === selectedRoom?.id
+                          ? turn?.user_id || selectedRoom?.created_by || null
+                          : null;
                       if (
                         !reportedMembersReady ||
                         (sceneOwnerId && hiddenMemberIds.includes(sceneOwnerId))
@@ -4606,23 +4628,25 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </Text>
                               </View>
                             )}
-                            {selectedRoom && turn && (
+                            {selectedRoom && sceneReportUserId && (
                               <ReportButton
                                 target={{
                                   roomId: selectedRoom.id,
                                   movieId: currentMovie.id,
                                   type: "scene",
                                   sceneIndex: sceneNum,
+                                  userId: sceneReportUserId,
                                   label: sceneTitleDisplay,
                                 }}
                                 additionalTargets={
-                                  turn.reference_image_urls?.length
+                                  turn?.reference_image_urls?.length && referencePhotoReportUserId
                                     ? [
                                         {
                                           roomId: selectedRoom.id,
                                           movieId: currentMovie.id,
                                           type: "photo",
                                           sceneIndex: sceneNum,
+                                          userId: referencePhotoReportUserId,
                                           photoSlot: "reference",
                                           label: `${sceneTitleDisplay} — Reference picture`,
                                         },
@@ -4631,6 +4655,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 }
                               />
                             )}
+                            {selectedRoom && !sceneReportUserId &&
+                              turn?.reference_image_urls?.length &&
+                              referencePhotoReportUserId && (
+                                <ReportButton
+                                  target={{
+                                    roomId: selectedRoom.id,
+                                    movieId: currentMovie.id,
+                                    type: "photo",
+                                    sceneIndex: sceneNum,
+                                    userId: referencePhotoReportUserId,
+                                    photoSlot: "reference",
+                                    label: `${sceneTitleDisplay} — Reference picture`,
+                                  }}
+                                />
+                              )}
                           </View>
 
                           {/* Current Scene Title */}
@@ -4986,14 +5025,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>OUTRO</Text>
                             </View>
-                            {currentMovie.story?.outro_image_url &&
-                              selectedRoom && (
+                            {currentMovie.story?.outro_image_url && selectedRoom &&
+                              (currentMovie.story.created_by || selectedRoom.created_by) && (
                                 <ReportButton
                                   label="Report"
                                   target={{
                                     roomId: selectedRoom.id,
                                     movieId: currentMovie.id,
                                     type: "photo",
+                                    userId: currentMovie.story.created_by || selectedRoom.created_by,
                                     photoSlot: "outro",
                                     label: `${currentMovie.title} — Outro picture`,
                                   }}
@@ -5253,6 +5293,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           );
                           setPreviewWatermarked(Boolean(watermarkedVideo));
                           setPreviewIsMasterCut(true);
+                          setPreviewTargetUserId(null);
                         };
 
                         const handleSaveMasterCut = () => {
@@ -6009,14 +6050,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           movieId={currentMovie?.id}
           projectType={currentMovie?.project_type}
           reportTarget={
-            selectedRoom
+            selectedRoom && !previewIsMasterCut && previewSceneIndex && previewTargetUserId
               ? {
                   roomId: selectedRoom.id,
                   movieId: currentMovie?.id,
                   type: "video",
-                  sceneIndex: previewIsMasterCut
-                    ? undefined
-                    : previewSceneIndex,
+                  sceneIndex: previewSceneIndex,
+                  userId: previewTargetUserId,
                   label: previewTitle,
                 }
               : undefined
@@ -6030,6 +6070,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             setPreviewWatermarked(false);
             setPreviewIsMasterCut(false);
             setPreviewSceneIndex(undefined);
+            setPreviewTargetUserId(null);
           }}
         />
       )}
