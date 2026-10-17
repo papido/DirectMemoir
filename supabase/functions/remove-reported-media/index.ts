@@ -216,7 +216,7 @@ Deno.serve(async (req: Request) => {
     };
 
     stage = "reading reported-user media records";
-    const [profileResult, personalPictures, turns, memberships, ownedRooms, tracks] = await Promise.all([
+    const [profileResult, personalPictures, turns, memberships, ownedRooms, tracks, authoredStories] = await Promise.all([
       admin.from("profiles").select("avatar_url").eq("id", targetUserId).maybeSingle(),
       readAllRows<{ storage_path: string; room_id: string; movie_id: string }>(() =>
         admin.from("personal_scene_pictures").select("storage_path, room_id, movie_id")
@@ -232,6 +232,10 @@ Deno.serve(async (req: Request) => {
       readAllRows<Record<string, unknown>>(() =>
         admin.from("tracks").select("id, full_audio_path, vocals_path, instrumental_path")
           .eq("user_id", targetUserId)),
+      readAllRows<{ room_id: string; movie_id: string }>(() =>
+        admin.from("micro_scene_stories").select("room_id, movie_id")
+          .or(`created_by.eq.${targetUserId},intro_title_edited_by.eq.${targetUserId},epilogue_edited_by.eq.${targetUserId}`),
+        ["room_id", "movie_id"]),
     ]);
     if (profileResult.error) throw profileResult.error;
     const profile = profileResult.data as { avatar_url?: string | null } | null;
@@ -262,6 +266,7 @@ Deno.serve(async (req: Request) => {
       ...turnRoomIds,
       ...memberships.map((item) => item.room_id),
       ...ownedRooms.map((item) => item.id),
+      ...authoredStories.map((item) => item.room_id),
     ]));
     const rooms = await rowsIn<Record<string, unknown>>(
       admin,
@@ -274,7 +279,7 @@ Deno.serve(async (req: Request) => {
     const stories = await rowsIn<Record<string, unknown>>(
       admin,
       "micro_scene_stories",
-      "room_id, movie_id, created_by, scene_clips, intro_image_url, outro_image_url",
+      "room_id, movie_id, created_by, intro_title_edited_by, epilogue_edited_by, scene_clips, intro_image_url, outro_image_url",
       "room_id",
       roomIds,
       ["room_id", "movie_id"],
@@ -301,13 +306,15 @@ Deno.serve(async (req: Request) => {
       }
       const values: Record<string, unknown> = {};
       if (changed) values.scene_clips = cleanedSceneClips;
-      if (story.created_by === targetUserId) {
-        // The intro/outro can appear inside the saved final stitch even when
-        // this user authored no scene turns in the room. Remove those exports too.
+      for (const [field, editorField] of [
+        ["intro_image_url", "intro_title_edited_by"],
+        ["outro_image_url", "epilogue_edited_by"],
+      ]) {
+        if (story.created_by !== targetUserId && story[editorField] !== targetUserId) continue;
+        // Edited cards are contributions too, including inside saved exports.
         contributedRoomIds.add(roomId);
-        rememberFields(story, ["intro_image_url", "outro_image_url"]);
-        values.intro_image_url = null;
-        values.outro_image_url = null;
+        rememberFields(story, [field]);
+        values[field] = null;
       }
       if (Object.keys(values).length) {
         storyUpdates.push({ roomId, movieId: String(story.movie_id), values });

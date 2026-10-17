@@ -338,7 +338,7 @@ def stitch_master_film(
             if text:
                 text_path = os.path.join(tmp_dir, f"{label}.txt")
                 with open(text_path, "w", encoding="utf-8") as text_file:
-                    wrap_width = 26 if label == "intro" else 32
+                    wrap_width = 26
                     text_file.write(textwrap.fill(text.strip(), width=wrap_width))
             normalized_genre = (genre or "").lower()
             if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
@@ -357,8 +357,8 @@ def stitch_master_film(
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                 font_color = "white"
             if text:
-                font_size = 30 if label == "intro" else 27
-                background = ",box=1:boxcolor=black@0.28:boxborderw=14" if label == "intro" else ""
+                font_size = 36
+                background = ":box=1:boxcolor=black@0.28:boxborderw=14" if label == "intro" else ""
                 video_filter += (
                     f",drawtext=fontfile={font_file}:"
                     f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"

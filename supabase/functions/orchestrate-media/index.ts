@@ -447,7 +447,7 @@ async function generateMedia(req: Request): Promise<Response> {
       const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
       const { data: requestedExportStory, error: exportStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by")
+        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (exportStoryError) throw exportStoryError;
       let exportStory = requestedExportStory;
@@ -457,7 +457,7 @@ async function generateMedia(req: Request): Promise<Response> {
       if (body.exportClean === true && !exportStory) {
         const { data: roomMovies, error: roomMoviesError } = await supabase
           .from("micro_scene_stories")
-          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by")
+          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by")
           .eq("room_id", roomId)
           .limit(2);
         if (roomMoviesError) throw roomMoviesError;
@@ -617,9 +617,9 @@ async function generateMedia(req: Request): Promise<Response> {
           room_id: roomId, movie_id: movieId,
           project_type: room.project_type || "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
-          intro_image_url: !hiddenMemberIds.has(exportStory?.created_by || room.created_by || "") && exportStory?.intro_image_url
+          intro_image_url: !hiddenMemberIds.has(exportStory?.intro_title_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.intro_image_url
             ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
-          outro_image_url: !hiddenMemberIds.has(exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
+          outro_image_url: !hiddenMemberIds.has(exportStory?.epilogue_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
             ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
           title_text: exportStory?.movie_analysis?.intro_title || exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
           epilogue_text: exportStory?.movie_analysis?.outro_moral || exportStory?.epilogue || "",
@@ -724,7 +724,7 @@ async function generateMedia(req: Request): Promise<Response> {
       const movieId = targetMovieId || roomId;
       const { data: movieStory, error: movieStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, created_by")
+        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, created_by, intro_title_edited_by, epilogue_edited_by")
         .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
       if (movieStoryError) throw movieStoryError;
       const callerClient = createClient(
@@ -745,7 +745,10 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       const hiddenMemberIds = new Set<string>(hiddenIdsData);
       const storyCreatorId = movieStory?.created_by || room.created_by || "";
-      const includeStoryCards = !hiddenMemberIds.has(storyCreatorId);
+      // Story cards are rendered as a pair; omit the pair if either author is hidden.
+      const includeStoryCards =
+        !hiddenMemberIds.has(movieStory?.intro_title_edited_by || storyCreatorId) &&
+        !hiddenMemberIds.has(movieStory?.epilogue_edited_by || storyCreatorId);
       if (includeStoryCards && movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
         return Response.json({ error: "The intro and epilogue must be ready before stitching." },
           { status: 409, headers: corsHeaders });

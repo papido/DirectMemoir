@@ -108,6 +108,14 @@ export async function updateMicroSceneIntroTitle(
   return invokeStory({ action: "update_title", roomId, movieId, title });
 }
 
+export async function updateMicroSceneEpilogue(
+  roomId: string,
+  movieId: string,
+  epilogue: string,
+) {
+  return invokeStory({ action: "update_epilogue", roomId, movieId, epilogue });
+}
+
 export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
   return invokeStory({ action: "retry_outro", roomId, movieId });
 }

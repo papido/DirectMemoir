@@ -103,6 +103,16 @@ processing or database writes; generated and refreshed scene text is checked
 before it is saved. Media generation still performs its own prompt checks.
 Automatic checks are not perfect and not every category supports image inputs.
 
+Intro titles and outro epilogues show `Edited by` after a text change. Each card's
+report targets its latest authenticated text editor, falling back to the movie
+creator for an unedited card. The report RPC resolves this from saved attribution,
+ignoring a client-supplied user ID. Historical reports retain their original targets
+and evidence. Editor tracking starts with new edits after deployment; past editors
+cannot be recovered from existing story records.
+Apply `20261017034252_attribute_story_card_text_editors.sql` with `supabase db push`,
+then deploy `micro-scene-story`, `orchestrate-media`, and `remove-reported-media`
+and rebuild the app to activate editor attribution and visibility rules.
+
 Profile includes the published support email `fauzankamadev@gmail.com`, community
 rules, reporting instructions and a 24-hour review target. This target requires
 you to check the Reports tab and email regularly; it is not automated review.
@@ -156,9 +166,9 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
 
 1. **Collaborative Turn-Based Writers Room**:
    - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
-     24-second movie. The backend reserves each scene for a crew member when
+     25-second movie. The backend reserves each scene for a crew member when
      the movie is created. Later scenes unlock after the previous scene is
-     generated. Each scene starts with one empty prompt field and optional **Fill Hints**. AI
+     generated. Each scene starts with one empty prompt field and optional **Fill Hint**. AI
      adds filming direction while retaining the submitted prompt and dialogue
      verbatim, with every character anchored to the same generated intro photo.
    - **Your Picture on iOS:** Render Scene extracts the selected person on the
@@ -403,12 +413,13 @@ approval.
 Micro-Scene clips are generated and stitched at 480p in a 16:9 frame.
 
 New movies use Friend-Scene only. The New Movie modal accepts a plot, and one
-`gpt-5.6-luna` call returns an original title, four scene ideas, and a short
-outro lesson. The `micro_scene_stories.movie_analysis` JSON stores this response
+`gpt-5.6-luna` call returns an original title and four scene ideas. A second
+call derives a short outro lesson from those scenes during movie creation. The `micro_scene_stories.movie_analysis` JSON stores this response
 per movie. Existing Micro-Scene records remain readable.
 
 Fal.ai's `fal-ai/flux/schnell` generates a 16:9 scenery-only intro image and
-an outro image from the saved lesson after Scene 4. Each scene editor starts
+an outro image from the saved lesson together during movie creation. If either
+image fails, it can be retried immediately; saving Scene 4 preserves an existing outro. Each scene editor starts
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
 MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.

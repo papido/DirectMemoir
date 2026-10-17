@@ -49,7 +49,10 @@ test('strict movie analysis validates all acts and the ten-word lesson', () => {
 function storyService() {
   let saved = null;
   let actor = owner;
+  let successfulStitches = 0;
+  let moderationPassed = true;
   const calls = { openai: [], fal: [], uploads: [] };
+  let failOutro = false;
   const admin = {
     auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
     rpc: async (name) => ({ data: ['get_moderation_access_for_user', 'get_image_publication_access'].includes(name) ? true : null, error: null }),
@@ -59,6 +62,9 @@ function storyService() {
       const run = async () => {
         if (table === 'story_rooms') return { data: { id: room, created_by: owner, project_type: 'micro_scene' } };
         if (table === 'room_members') return { data: actor === member ? { room_id: room } : null };
+        if (table === 'user_blocks') return { data: null };
+        if (table === 'profiles') return { data: { username: actor === owner ? 'Creator' : 'Editor' } };
+        if (table === 'movie_stitch_usage') return { data: { successful_stitches: successfulStitches } };
         if (operation === 'insert') saved = { scene_inputs: {}, ...payload };
         if (operation === 'update') saved = { ...saved, ...payload };
         return { data: saved };
@@ -75,6 +81,7 @@ function storyService() {
   let handler;
   loadTs('supabase/functions/micro-scene-story/index.ts', {
     require: (path) => path.includes('movieAnalysis') ? shared
+      : path.includes('textModeration') ? { moderateText: async () => ({ passed: moderationPassed, reason: 'Text rejected' }) }
       : path.includes('r2Storage') ? { uploadToR2: async (input) => {
         calls.uploads.push(input); return `https://media.example/${input.key}`;
       } } : { createClient: () => admin },
@@ -83,17 +90,27 @@ function storyService() {
     fetch: async (url, init) => {
       if (url.includes('api.openai.com')) {
         calls.openai.push(JSON.parse(init.body));
-        return Response.json({ choices: [{ message: { content: JSON.stringify(movie) } }] });
+        const request = JSON.parse(init.body);
+        const content = request.response_format?.json_schema?.name === 'movie_lesson'
+          ? { lesson: movie.outro_moral } : movie;
+        if (request.response_format?.json_schema?.name !== 'movie_lesson') {
+          const { outro_moral, ...plan } = movie;
+          return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+        }
+        return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
       }
       if (url.includes('fal.run')) {
         calls.fal.push(JSON.parse(init.body));
+        if (failOutro && JSON.parse(init.body).prompt.includes('epilogue')) return new Response('', { status: 503 });
         return Response.json({ images: [{ url: 'https://images.example/card.png' }] });
       }
       return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } });
     },
   });
   return {
-    calls, saved: () => saved, actor: (value) => { actor = value; },
+    calls, failOutro: (value) => { failOutro = value; }, saved: () => saved, actor: (value) => { actor = value; },
+    stitched: (value) => { successfulStitches = value; },
+    moderation: (value) => { moderationPassed = value; },
     send: async (body, auth = true) => {
       const response = await handler(new Request('https://service.example', {
         method: 'POST', headers: auth ? { Authorization: 'Bearer test-session' } : {},
@@ -104,30 +121,36 @@ function storyService() {
   };
 }
 
-test('one Friend-Scene analysis supplies four scenes; the outro is generated after Scene 4', async () => {
+test('one Friend-Scene analysis supplies four scenes; the intro, outro and lesson are generated at creation', async () => {
   const service = storyService();
   const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn together.' };
   assert.equal((await service.send(create)).status, 200);
-  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.openai.length, 2);
   const request = service.calls.openai[0];
   assert.equal(request.model, 'gpt-5.6-luna');
   assert.equal(request.response_format.json_schema.strict, true);
   assert.match(request.messages[1].content, /Four friends explore Saturn/);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
   assert.equal(service.saved().created_by, owner);
+  assert.ok(service.saved().intro_image_url);
+  assert.ok(service.saved().outro_image_url);
+  assert.equal(service.saved().epilogue, movie.outro_moral);
+  assert.equal(service.calls.fal.length, 2);
+  await service.send({ action: 'retry_outro' });
+  assert.equal(service.calls.fal.length, 2);
   for (const key of ['blueprint', 'initial_state', 'story_state', 'scene_deltas']) {
     assert.equal(service.saved()[key], undefined);
   }
   assert.equal(service.calls.fal[0].image_size, 'landscape_16_9');
   assert.match(service.calls.fal[0].prompt, /environment-only/);
   assert.equal((await service.send(create)).status, 200);
-  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.openai.length, 2);
   assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'Wave' })).status, 200);
   for (let scene = 1; scene <= 3; scene++) {
     assert.equal((await service.send({ action: 'scene', scene, prompt: movie[shared.MOVIE_SCENE_KEYS[scene - 1]].video_prompt })).status, 200);
   }
-  assert.equal(service.calls.openai.length, 1);
-  assert.equal(service.calls.fal.length, 1);
+  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.fal.length, 2);
   assert.equal((await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt })).status, 200);
   assert.equal(service.calls.fal.length, 2);
   assert.equal(service.calls.fal[1].image_size, 'landscape_16_9');
@@ -137,9 +160,58 @@ test('one Friend-Scene analysis supplies four scenes; the outro is generated aft
   await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt });
   assert.equal(service.calls.fal.length, 2);
   await service.send({ action: 'scene', scene: 4, prompt: 'New ending direction' });
-  assert.equal(service.calls.fal.length, 3);
-  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.fal.length, 2);
+  assert.equal(service.calls.openai.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
+});
+
+test('a failed initial outro preserves the intro and lesson and can be retried before any scene', async () => {
+  const service = storyService();
+  service.failOutro(true);
+  const created = await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn.' });
+  assert.equal(created.status, 200);
+  assert.ok(service.saved().intro_image_url);
+  assert.equal(service.saved().outro_image_url, null);
+  assert.equal(service.saved().epilogue, movie.outro_moral);
+  assert.deepEqual(Object.keys(service.saved().scene_inputs), []);
+  service.failOutro(false);
+  assert.equal((await service.send({ action: 'retry_outro' })).status, 200);
+  assert.ok(service.saved().outro_image_url);
+  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.fal.length, 3);
+});
+
+
+test('card edits record the authenticated editor independently and cannot forge or reclaim attribution', async () => {
+  const service = storyService();
+  assert.equal((await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn.' })).status, 200);
+  assert.equal(service.saved().intro_title_edited_by, undefined);
+  assert.equal(service.saved().epilogue_edited_by, undefined);
+  service.actor(member);
+  assert.equal((await service.send({ action: 'update_title', title: 'Journey Together', intro_title_edited_by: outsider })).status, 200);
+  assert.equal(service.saved().intro_title_edited_by, member);
+  assert.equal(service.saved().intro_title_editor_username, 'Editor');
+  assert.equal(service.saved().created_by, owner);
+  assert.equal((await service.send({ action: 'update_epilogue', epilogue: 'Friendship lights the way home.', epilogue_edited_by: outsider })).status, 200);
+  assert.equal(service.saved().epilogue_edited_by, member);
+  assert.equal(service.saved().epilogue_editor_username, 'Editor');
+  service.actor(owner);
+  assert.equal((await service.send({ action: 'update_title', title: 'Journey Together' })).status, 200);
+  assert.equal(service.saved().intro_title_edited_by, member, 'saving unchanged text does not claim authorship');
+  assert.equal((await service.send({ action: 'update_epilogue', epilogue: 'Kindness brings us home.' })).status, 200);
+  assert.equal(service.saved().epilogue_edited_by, owner);
+  assert.equal(service.saved().intro_title_edited_by, member);
+  assert.equal(service.saved().movie_analysis.outro_moral, service.saved().epilogue);
+  service.moderation(false);
+  assert.equal((await service.send({ action: 'update_title', title: 'Rejected title' })).status, 400);
+  assert.equal(service.saved().intro_title_edited_by, member);
+  service.moderation(true);
+  service.actor(outsider);
+  assert.equal((await service.send({ action: 'update_epilogue', epilogue: 'Unauthorized edit' })).status, 403);
+  service.actor(member);
+  service.stitched(1);
+  assert.equal((await service.send({ action: 'update_epilogue', epilogue: 'Too late' })).status, 409);
+  assert.equal(service.saved().epilogue_edited_by, owner);
 });
 
 test('micro-scene count preserves legacy movies and enables four scenes for new movies', () => {
@@ -256,7 +328,7 @@ test('Friend-Scene saves any scene first and preserves simple input', async () =
   assert.ok(service.saved().outro_image_url);
   assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'The friends laugh.' })).status, 200);
   assert.equal(service.saved().scene_inputs['1'], undefined);
-  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.openai.length, 2);
   assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
 });
 

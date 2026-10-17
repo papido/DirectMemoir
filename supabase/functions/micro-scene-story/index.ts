@@ -283,7 +283,7 @@ Deno.serve(async (req) => {
     if (moderationError) throw moderationError;
     if (moderationAllowed !== true) return reply({ error: "This account or crew has been restricted by moderation." }, 403);
     const { data: room, error: roomError } = await admin.from("story_rooms")
-      .select("id, created_by, project_type")
+      .select("id, created_by, project_type, final_video_url, master_video_url, final_stitch_at")
       .eq("id", roomId).single();
     if (roomError || !room || !["micro_scene", "friend_scene"].includes(room.project_type)) return reply({ error: "Movie crew room not found" }, 404);
     const { data: member } = await admin.from("room_members").select("room_id")
@@ -300,6 +300,30 @@ Deno.serve(async (req) => {
         return reply({ error: result.reason }, result.unavailable ? 503 : 400);
       }
       return null;
+    };
+    const editorUsername = async () => {
+      const { data: profile, error } = await admin.from("profiles")
+        .select("username").eq("id", auth.user.id).maybeSingle();
+      if (error) throw error;
+      return profile?.username || null;
+    };
+    const isMovieStitched = async () => {
+      const { data: stitchUsage, error: stitchUsageError } = await admin.from("movie_stitch_usage")
+        .select("successful_stitches, reserved_request_id, reserved_at")
+        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+      if (stitchUsageError) throw stitchUsageError;
+      const reservationTime = stitchUsage?.reserved_at
+        ? Date.parse(stitchUsage.reserved_at)
+        : NaN;
+      const activeStitch = Boolean(stitchUsage?.reserved_request_id) &&
+        Number.isFinite(reservationTime) && reservationTime > Date.now() - 20 * 60 * 1000;
+      const hasStitchedMovie = Number(stitchUsage?.successful_stitches || 0) > 0;
+      const hasStitchedRoom = movieId === roomId && (
+        Boolean(room.final_stitch_at) ||
+        (typeof room.master_video_url === "string" && room.master_video_url.startsWith("https://")) ||
+        (typeof room.final_video_url === "string" && room.final_video_url.startsWith("https://"))
+      );
+      return { complete: hasStitchedMovie || hasStitchedRoom, active: activeStitch };
     };
     if (existing?.created_by && existing.created_by !== auth.user.id) {
       const [blockedByActor, actorBlocked] = await Promise.all([
@@ -389,28 +413,59 @@ Deno.serve(async (req) => {
       if (!title) return reply({ error: "Enter a title for the intro picture" }, 400);
       const moderationResponse = await checkText(title);
       if (moderationResponse) return moderationResponse;
-      const sceneOne = object(existing.scene_clips) ? existing.scene_clips["1"] : null;
-      if (object(sceneOne) && (sceneOne.clip_video_url || sceneOne.video_url)) {
-        return reply({ error: "The intro title can only be changed before Scene 1 is generated." }, 409);
+      const stitchState = await isMovieStitched();
+      if (stitchState.complete || stitchState.active) {
+        return reply({ error: stitchState.active
+          ? "The intro title cannot be changed while the final stitch is in progress."
+          : "The intro title cannot be changed after the final stitch is generated." }, 409);
       }
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
-      const { data: story, error } = await admin.from("micro_scene_stories").update({
+      const previousTitle = analysis.intro_title || analysis.movie_title || existing.blueprint?.title || "";
+      if (title === previousTitle.trim()) return reply({ story: existing });
+      let save = admin.from("micro_scene_stories").update({
         movie_analysis: { ...analysis, intro_title: title },
+        intro_title_edited_by: auth.user.id,
+        intro_title_editor_username: await editorUsername(),
         updated_at: new Date().toISOString(),
-      }).eq("room_id", roomId).eq("movie_id", movieId).select().single();
+      }).eq("room_id", roomId).eq("movie_id", movieId);
+      if (existing.updated_at) save = save.eq("updated_at", existing.updated_at);
+      const { data: story, error } = await save.select().maybeSingle();
       if (error) throw error;
+      if (!story) return reply({ error: "This movie changed while you were editing. Reload the crew and try again." }, 409);
+      return reply({ story });
+    }
+
+    if (body.action === "update_epilogue") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      const epilogue = typeof body.epilogue === "string" ? body.epilogue.trim().slice(0, 240) : "";
+      if (!epilogue) return reply({ error: "Enter an epilogue for the outro card" }, 400);
+      const moderationResponse = await checkText(epilogue);
+      if (moderationResponse) return moderationResponse;
+      const stitchState = await isMovieStitched();
+      if (stitchState.complete || stitchState.active) {
+        return reply({ error: stitchState.active
+          ? "The epilogue cannot be changed while the final stitch is in progress."
+          : "The epilogue cannot be changed after the final stitch is generated." }, 409);
+      }
+      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
+      if (epilogue === String(analysis.outro_moral || existing.epilogue || "").trim()) return reply({ story: existing });
+      let save = admin.from("micro_scene_stories").update({
+        movie_analysis: { ...analysis, outro_moral: epilogue },
+        epilogue,
+        epilogue_edited_by: auth.user.id,
+        epilogue_editor_username: await editorUsername(),
+        updated_at: new Date().toISOString(),
+      }).eq("room_id", roomId).eq("movie_id", movieId);
+      if (existing.updated_at) save = save.eq("updated_at", existing.updated_at);
+      const { data: story, error } = await save.select().maybeSingle();
+      if (error) throw error;
+      if (!story) return reply({ error: "This movie changed while you were editing. Reload the crew and try again." }, 409);
       return reply({ story });
     }
 
     if (body.action === "retry_outro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       if (existing.outro_image_url) return reply({ story: existing });
-      const inputs = object(existing.scene_inputs) ? existing.scene_inputs : {};
-      const endingScene = storySceneCount(existing);
-      const prompt = typeof inputs[String(endingScene)] === "string" ? inputs[String(endingScene)] : "";
-      if (!prompt) return reply({ error: `Save the Scene ${endingScene} prompt before generating its epilogue image` }, 409);
-      const moderationResponse = await checkText(prompt);
-      if (moderationResponse) return moderationResponse;
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
       const moralModerationResponse = await checkText(moral);
@@ -468,19 +523,25 @@ Deno.serve(async (req) => {
       analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
       const lessonModerationResponse = await checkText(analysis.outro_moral);
       if (lessonModerationResponse) return lessonModerationResponse;
-      let introUrl: string | null = null;
-      try {
-        introUrl = await generateCard(falKey, roomId, movieId, "intro",
-          introImagePrompt(analysis.intro_hook, storySeed));
-      } catch (imageError) {
-        // Persist the movie plan even if intro art fails so the crew can retry it.
-        console.error("Initial intro image generation failed:", imageError);
+      const cards = await Promise.allSettled([
+        generateCard(falKey, roomId, movieId, "intro",
+          introImagePrompt(analysis.intro_hook, storySeed)),
+        generateCard(falKey, roomId, movieId, "outro",
+          outroImagePrompt(analysis.outro_moral)),
+      ]);
+      for (const [index, card] of cards.entries()) {
+        if (card.status === "rejected") {
+          // Save the plan and successful artwork so either card can be retried.
+          console.error(`Initial ${index === 0 ? "intro" : "outro"} image generation failed:`, card.reason);
+        }
       }
+      const introUrl = cards[0].status === "fulfilled" ? cards[0].value : null;
+      const outroUrl = cards[1].status === "fulfilled" ? cards[1].value : null;
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,
         movie_analysis: analysis, epilogue: analysis.outro_moral,
-        intro_image_url: introUrl,
+        intro_image_url: introUrl, outro_image_url: outroUrl,
       }).select().single();
       if (error) throw error;
       return reply({ story });
@@ -505,7 +566,7 @@ Deno.serve(async (req) => {
       const legacy = object(existing.blueprint) ? existing.blueprint : {};
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
       let outroUrl = existing.outro_image_url || null;
-      if (scene === totalScenes) {
+      if (scene === totalScenes && !outroUrl) {
         const moralModerationResponse = await checkText(moral);
         if (moralModerationResponse) return moralModerationResponse;
         try {

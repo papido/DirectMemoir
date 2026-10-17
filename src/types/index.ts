@@ -30,6 +30,10 @@ export interface MovieAnalysis {
 
 export interface MicroSceneStory {
   created_by?: string;
+  intro_title_edited_by?: string | null;
+  intro_title_editor_username?: string | null;
+  epilogue_edited_by?: string | null;
+  epilogue_editor_username?: string | null;
   project_type?: 'micro_scene' | 'friend_scene';
   scene_clips?: Record<string, StoryTurn>;
   room_id: string;

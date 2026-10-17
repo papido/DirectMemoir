@@ -69,6 +69,8 @@ import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
 import { movieSceneCount } from "../utils/movieScenes";
+import { buildSceneChecklist } from "../utils/sceneChecklist";
+import { useSceneChecklist } from "../hooks/useSceneChecklist";
 import { movieAnalysisScene } from "../utils/movieAnalysis";
 import {
   createMicroSceneStory,
@@ -180,10 +182,18 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   onBack,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const currentAccountId = useAuthStore((s) => s.session?.user?.id as string | undefined);
+  const currentAccountId = useAuthStore(
+    (s) => s.session?.user?.id as string | undefined,
+  );
   const updateProfile = useAuthStore((s) => s.updateProfile);
-  const { turns, submitTurn, updateRoom, isLoading, subscribeToRoom } =
-    useRoomStore();
+  const {
+    turns,
+    members: crewMembers,
+    submitTurn,
+    updateRoom,
+    isLoading,
+    subscribeToRoom,
+  } = useRoomStore();
   const [sceneText, setSceneText] = useState("");
   const [movieSceneDescription, setMovieSceneDescription] = useState("");
   const [isRefreshingSoloPrompt, setIsRefreshingSoloPrompt] = useState(false);
@@ -278,31 +288,81 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [isLoadingMovieStory, setIsLoadingMovieStory] = useState(false);
   const [movieStoryError, setMovieStoryError] = useState<string | null>(null);
   const [movieStoryRetry, setMovieStoryRetry] = useState(0);
+  const { snapshot: checklistSnapshot, loading: isLoadingSceneChecklist } =
+    useSceneChecklist(room.id, activeMovieId, currentAccountId);
+  const sceneChecklist = buildSceneChecklist({
+    roomId: room.id,
+    movieId: activeMovieId,
+    sceneCount: maxTurns,
+    room: checklistSnapshot ? checklistSnapshot.room : room,
+    story: checklistSnapshot ? checklistSnapshot.story : loadedMovieStory,
+    turns: checklistSnapshot?.turns || (room.id.startsWith("room_") ? turns : []),
+    members: crewMembers,
+    currentUser,
+  });
   const generatedIntroImage = loadedMovieStory?.intro_image_url || null;
   const [personalPicture, setPersonalPicture] = useState<{
-    ownerId: string; movieId: string; picture: PersonalScenePicture | null;
+    ownerId: string;
+    movieId: string;
+    picture: PersonalScenePicture | null;
   } | null>(null);
-  const ownPicture = personalPicture?.ownerId === currentAccountId &&
-    personalPicture?.movieId === `${room.id}:${activeMovieId}` ? personalPicture.picture : null;
+  const ownPicture =
+    personalPicture?.ownerId === currentAccountId &&
+    personalPicture?.movieId === `${room.id}:${activeMovieId}`
+      ? personalPicture.picture
+      : null;
   const customIntroImage = ownPicture?.imageUrl || null;
-  const [isLoadingPersonalPicture, setIsLoadingPersonalPicture] = useState(false);
+  const [isLoadingPersonalPicture, setIsLoadingPersonalPicture] =
+    useState(!isFriendsHighlights && Boolean(currentAccountId));
   useEffect(() => {
     let cancelled = false;
     setPersonalPicture(null);
-    setIsLoadingPersonalPicture(false);
-    if (!currentAccountId || isFriendsHighlights || !loadedMovieStory) return;
+    if (!currentAccountId || isFriendsHighlights) {
+      setIsLoadingPersonalPicture(false);
+      return;
+    }
+    if (!loadedMovieStory) {
+      // Keep the picture action busy until the story is available and its
+      // private picture lookup can run, or the story load reports an error.
+      setIsLoadingPersonalPicture(!movieStoryError);
+      return;
+    }
     const ownerId = currentAccountId;
     setIsLoadingPersonalPicture(true);
-    void loadPersonalScenePicture(room.id, activeMovieId).then((picture) => {
-      if (!cancelled) setPersonalPicture({ ownerId, movieId: `${room.id}:${activeMovieId}`, picture });
-    }).catch(() => {
-      // Render reloads the private picture and reports errors before generation.
-    }).finally(() => { if (!cancelled) setIsLoadingPersonalPicture(false); });
-    return () => { cancelled = true; };
-  }, [currentAccountId, room.id, activeMovieId, isFriendsHighlights, Boolean(loadedMovieStory)]);
+    void loadPersonalScenePicture(room.id, activeMovieId)
+      .then((picture) => {
+        if (!cancelled)
+          setPersonalPicture({
+            ownerId,
+            movieId: `${room.id}:${activeMovieId}`,
+            picture,
+          });
+      })
+      .catch(() => {
+        // Render reloads the private picture and reports errors before generation.
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingPersonalPicture(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentAccountId,
+    room.id,
+    activeMovieId,
+    isFriendsHighlights,
+    Boolean(loadedMovieStory),
+    movieStoryError,
+  ]);
   const loadedIntroImage = generatedIntroImage;
   const referenceCacheScope = `${currentAccountId}:${room.id}:${activeMovieId}`;
-  useEffect(() => () => { void invalidateSceneReferenceCache(referenceCacheScope); }, [referenceCacheScope]);
+  useEffect(
+    () => () => {
+      void invalidateSceneReferenceCache(referenceCacheScope);
+    },
+    [referenceCacheScope],
+  );
   const previousReferenceSourcesRef = React.useRef({
     scope: referenceCacheScope,
     intro: generatedIntroImage,
@@ -1192,13 +1252,16 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     if (isFriendScene && !sceneText.trim()) {
       Alert.alert(
         "Scene Prompt Needed",
-        "Write a scene prompt or tap Fill Hints.",
+        "Write a scene prompt or tap Fill Hint.",
       );
       return;
     }
     // 1. Credit Check: Render/retake requires 1 credit
     if (isLoadingPersonalPicture) {
-      Alert.alert("Picture Loading", "Please wait for your picture to finish loading.");
+      Alert.alert(
+        "Picture Loading",
+        "Please wait for your picture to finish loading.",
+      );
       return;
     }
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
@@ -1294,9 +1357,16 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     try {
       const pictureOwnerId = currentAccountId;
       const renderPicture = isMicroSceneFirst
-        ? await loadPersonalScenePicture(room.id, activeMovieId) : null;
-      if (useAuthStore.getState().session?.user?.id !== pictureOwnerId || controller.signal.aborted) {
-        throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
+        ? await loadPersonalScenePicture(room.id, activeMovieId)
+        : null;
+      if (
+        useAuthStore.getState().session?.user?.id !== pictureOwnerId ||
+        controller.signal.aborted
+      ) {
+        throw new SceneReferenceError(
+          "CANCELLED",
+          "Picture preparation cancelled.",
+        );
       }
       let photoForScene = isMicroSceneFirst
         ? introSceneReference
@@ -1360,7 +1430,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
       // Only the generated intro is saved in shared movie/turn caches. The server
       // resolves the private composite from its owner-bound storage path.
-      if (shotData?.reference_composition?.reference_path && generatedIntroImage) {
+      if (
+        shotData?.reference_composition?.reference_path &&
+        generatedIntroImage
+      ) {
         photoForScene = generatedIntroImage;
       }
       let finalCharA = photoForScene;
@@ -1377,7 +1450,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           console.warn("Failed to upload lead character photo on submit:", err);
           Alert.alert(
             "Photo Upload Failed",
-            err instanceof Error ? err.message : "Please choose the photo again and retry.",
+            err instanceof Error
+              ? err.message
+              : "Please choose the photo again and retry.",
           );
           return;
         }
@@ -1406,7 +1481,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           setCharB(finalCharB);
         } catch (err) {
           console.warn("Failed to upload character B photo on submit:", err);
-          Alert.alert("Photo Upload Failed", err instanceof Error ? err.message : "Please choose another photo and retry.");
+          Alert.alert(
+            "Photo Upload Failed",
+            err instanceof Error
+              ? err.message
+              : "Please choose another photo and retry.",
+          );
           return;
         }
       }
@@ -1942,11 +2022,23 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       if (!imageUri) return;
 
       const ownerId = currentAccountId;
-      const uploaded = await uploadPrivateSceneReference(supabase, room.id, imageUri);
+      const uploaded = await uploadPrivateSceneReference(
+        supabase,
+        room.id,
+        imageUri,
+      );
       if (useAuthStore.getState().session?.user?.id !== ownerId) return;
-      const picture = await savePersonalScenePicture(room.id, activeMovieId, uploaded.referenceId);
+      const picture = await savePersonalScenePicture(
+        room.id,
+        activeMovieId,
+        uploaded.referenceId,
+      );
       if (useAuthStore.getState().session?.user?.id === ownerId && ownerId) {
-        setPersonalPicture({ ownerId, movieId: `${room.id}:${activeMovieId}`, picture });
+        setPersonalPicture({
+          ownerId,
+          movieId: `${room.id}:${activeMovieId}`,
+          picture,
+        });
       }
     } catch (error) {
       Alert.alert(
@@ -1961,7 +2053,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleAddCustomIntroImage = () => {
-    if (isSavingCustomIntroImage || isLoadingPersonalPicture || renderSubmissionRef.current) return;
+    if (
+      isSavingCustomIntroImage ||
+      isLoadingPersonalPicture ||
+      renderSubmissionRef.current
+    )
+      return;
     Alert.alert("Add Your Picture", "Choose how to add your picture.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -1986,7 +2083,8 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     try {
       const ownerId = currentAccountId;
       await savePersonalScenePicture(room.id, activeMovieId, null);
-      if (useAuthStore.getState().session?.user?.id === ownerId) setPersonalPicture(null);
+      if (useAuthStore.getState().session?.user?.id === ownerId)
+        setPersonalPicture(null);
     } catch (error) {
       Alert.alert(
         "Picture Removal Failed",
@@ -2029,10 +2127,25 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
   // All hooks above remain active, but revoked room content is no longer rendered.
   const crewAvailable = useCrewAvailability(room.id);
-  if (!crewAvailable) return <View style={[styles.container, { justifyContent: "center", padding: 24 }]}>
-    <Text style={{ color: THEME.colors.text, textAlign: "center", marginBottom: 20 }}>This crew is no longer available to your account.</Text>
-    <TouchableOpacity onPress={onBack} style={styles.submitBtn}><Text style={styles.submitBtnText}>Go back</Text></TouchableOpacity>
-  </View>;
+  if (!crewAvailable)
+    return (
+      <View
+        style={[styles.container, { justifyContent: "center", padding: 24 }]}
+      >
+        <Text
+          style={{
+            color: THEME.colors.text,
+            textAlign: "center",
+            marginBottom: 20,
+          }}
+        >
+          This crew is no longer available to your account.
+        </Text>
+        <TouchableOpacity onPress={onBack} style={styles.submitBtn}>
+          <Text style={styles.submitBtnText}>Go back</Text>
+        </TouchableOpacity>
+      </View>
+    );
 
   return (
     <View style={styles.container}>
@@ -2066,26 +2179,22 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       >
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
-          {Array.from({ length: Math.min(12, maxTurns) }).map((_, idx) => {
-            const step = idx + 1;
-            const isFinished =
-              step < currentTurnIndex ||
-              turns.some(
-                (t) =>
-                  t.turn_index === step &&
-                  Boolean(t.clip_video_url || t.scene_text),
-              ) ||
-              turns.length >= step;
+          {sceneChecklist.map(({ sceneIndex: step, isFinished, reservedUsername }) => {
             const isCurrent = currentTurnIndex === step;
             const isMilestone = step % 3 === 0;
 
             return (
-              <View key={step} style={styles.trackerStep}>
+              <View
+                key={step}
+                style={styles.trackerStep}
+                accessible
+                accessibilityLabel={`Scene ${step}, ${reservedUsername}, ${isFinished ? "video generated" : isLoadingSceneChecklist ? "checking video" : "video not generated"}`}
+              >
                 <View
                   style={[
                     styles.trackerDot,
                     isFinished && styles.trackerDotFinished,
-                    isCurrent && styles.trackerDotCurrent,
+                    isCurrent && !isFinished && styles.trackerDotCurrent,
                     isMilestone &&
                       !isFinished &&
                       !isCurrent && {
@@ -2096,22 +2205,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 >
                   {isFinished ? (
                     <CheckCircle size={14} color="#FFF" />
+                  ) : isLoadingSceneChecklist ? (
+                    <ActivityIndicator size="small" color={THEME.colors.textMuted} />
                   ) : (
                     <Text style={styles.trackerStepNumber}>{step}</Text>
                   )}
                 </View>
-                <Text style={styles.trackerStepLabel}>
-                  {isFriendsHighlights
-                    ? `Scene ${step}`
-                    : maxTurns > 3
-                      ? step === 12
-                        ? "Final (2m)"
-                        : `S${step} (${sceneSeconds}s)`
-                      : step === 1
-                        ? "Scene 1"
-                        : step === 2
-                          ? "Scene 2"
-                          : "Final Cut"}
+                <Text style={styles.trackerStepLabel} numberOfLines={2} ellipsizeMode="tail">
+                  {reservedUsername}
                 </Text>
               </View>
             );
@@ -2430,12 +2531,17 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         Your Picture
                       </Text>
                       <Text style={styles.modalSelectedSubText}>
-                        Only you can see this picture. It will be used in your scene.
+                        Only you can see this picture. It will be used in your
+                        scene.
                       </Text>
                     </View>
                     <TouchableOpacity
                       onPress={handleRemoveCustomIntroImage}
-                      disabled={isSavingCustomIntroImage || isSubmittingRender || isLoadingPersonalPicture}
+                      disabled={
+                        isSavingCustomIntroImage ||
+                        isSubmittingRender ||
+                        isLoadingPersonalPicture
+                      }
                       activeOpacity={0.8}
                       accessibilityRole="button"
                       accessibilityLabel="Remove your picture"
@@ -2485,15 +2591,29 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       alignItems: "center",
                       justifyContent: "center",
                       gap: 8,
-                      opacity: isSavingCustomIntroImage ? 0.65 : 1,
+                      opacity:
+                        isSavingCustomIntroImage || isLoadingPersonalPicture
+                          ? 0.65
+                          : 1,
                     }}
                     onPress={handleAddCustomIntroImage}
-                    disabled={isSavingCustomIntroImage || isSubmittingRender || isLoadingPersonalPicture}
+                    disabled={
+                      isSavingCustomIntroImage ||
+                      isSubmittingRender ||
+                      isLoadingPersonalPicture
+                    }
                     activeOpacity={0.8}
                     accessibilityRole="button"
                     accessibilityLabel="Add your own picture using gallery or camera"
+                    accessibilityState={{
+                      disabled:
+                        isSavingCustomIntroImage ||
+                        isSubmittingRender ||
+                        isLoadingPersonalPicture,
+                      busy: isLoadingPersonalPicture || isSavingCustomIntroImage,
+                    }}
                   >
-                    {isSavingCustomIntroImage ? (
+                    {isSavingCustomIntroImage || isLoadingPersonalPicture ? (
                       <ActivityIndicator
                         size="small"
                         color={THEME.colors.primaryLight}
@@ -2510,33 +2630,37 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     >
                       {isSavingCustomIntroImage
                         ? "Uploading picture..."
-                        : "Add Your Picture"}
+                        : isLoadingPersonalPicture
+                          ? "Checking picture..."
+                          : "Add Your Picture"}
                     </Text>
                   </TouchableOpacity>
                 )}
-                {composedReferencePreview && previousReferenceSourcesRef.current.scope === referenceCacheScope && (
-                  <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
-                    <Text
-                      style={[
-                        styles.modalSelectedBadgeText,
-                        { marginBottom: 6 },
-                      ]}
-                    >
-                      Combined Scene Reference
-                    </Text>
-                    <Image
-                      source={{ uri: composedReferencePreview }}
-                      resizeMode="contain"
-                      style={{
-                        width: "100%",
-                        height: 180,
-                        borderRadius: THEME.radius.md,
-                        backgroundColor: THEME.colors.surfaceSubtle,
-                      }}
-                      accessibilityLabel="Your extracted person in the generated intro image"
-                    />
-                  </View>
-                )}
+                {composedReferencePreview &&
+                  previousReferenceSourcesRef.current.scope ===
+                    referenceCacheScope && (
+                    <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
+                      <Text
+                        style={[
+                          styles.modalSelectedBadgeText,
+                          { marginBottom: 6 },
+                        ]}
+                      >
+                        Combined Scene Reference
+                      </Text>
+                      <Image
+                        source={{ uri: composedReferencePreview }}
+                        resizeMode="contain"
+                        style={{
+                          width: "100%",
+                          height: 180,
+                          borderRadius: THEME.radius.md,
+                          backgroundColor: THEME.colors.surfaceSubtle,
+                        }}
+                        accessibilityLabel="Your extracted person in the generated intro image"
+                      />
+                    </View>
+                  )}
               </View>
             ) : (
               <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
@@ -2682,7 +2806,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                   <Sparkles size={11} color="#FACC15" />
                 )}
                 <Text style={styles.fillHintBtnText}>
-                  {isRefreshingSoloPrompt ? "Refreshing" : "Fill Hints"}
+                  {isRefreshingSoloPrompt ? "Refreshing" : "Fill Hint"}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -3181,6 +3305,8 @@ const styles = StyleSheet.create({
   },
   trackerStep: {
     flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 3,
     alignItems: "center",
   },
   trackerDot: {
@@ -3209,8 +3335,9 @@ const styles = StyleSheet.create({
   },
   trackerStepLabel: {
     color: THEME.colors.textDim,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: "600",
+    textAlign: "center",
   },
   characterContinuityCard: {
     width: "100%",
