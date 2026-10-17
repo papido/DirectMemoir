@@ -343,6 +343,24 @@ async function generateMedia(req: Request): Promise<Response> {
     );
     if (actorError || !actor?.user) throw new Error("Session expired");
     const body = await req.json().catch(() => ({}));
+    const storyCardImages = body?.storyCardImages;
+    const isValidCardJpeg = (value: unknown) =>
+      typeof value === "string" &&
+      value.length > 0 &&
+      value.length <= 2_000_000 &&
+      value.startsWith("/9j/") &&
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+    if (
+      storyCardImages !== undefined &&
+      (!storyCardImages ||
+        !isValidCardJpeg(storyCardImages.introJpegBase64) ||
+        !isValidCardJpeg(storyCardImages.outroJpegBase64))
+    ) {
+      return Response.json(
+        { error: "The intro and outro card screenshots are invalid or too large." },
+        { status: 400, headers: corsHeaders },
+      );
+    }
     const {
       roomId,
       movieId: bodyMovieId,
@@ -815,6 +833,12 @@ async function generateMedia(req: Request): Promise<Response> {
               video_clip_urls: workerClipUrls,
               intro_image_url: introImageUrl,
               outro_image_url: outroImageUrl,
+              intro_card_jpeg_base64: includeStoryCards
+                ? storyCardImages?.introJpegBase64 || null
+                : null,
+              outro_card_jpeg_base64: includeStoryCards
+                ? storyCardImages?.outroJpegBase64 || null
+                : null,
               title_text: movieStory?.movie_analysis?.intro_title || movieStory?.movie_analysis?.movie_title || movieStory?.blueprint?.title || room.title,
               epilogue_text: movieStory?.movie_analysis?.outro_moral || movieStory?.epilogue || "",
               genre: movieStory?.blueprint?.genre || room.genre || "Cinematic",

@@ -10,8 +10,10 @@ import type { SceneReferenceComposition } from "../types";
 export type SceneReferenceStage = "Downloading pictures…" | "Extracting person…" |
   "Choose a person" | "Combining pictures…" | "Uploading scene reference…";
 
+const PICTURE_DOWNLOAD_TIMEOUT_MS = 15_000;
+
 export class SceneReferenceError extends Error {
-  constructor(public readonly code: "UNSUPPORTED" | "CANCELLED" | "NO_PERSON", message: string) {
+  constructor(public readonly code: "UNSUPPORTED" | "CANCELLED" | "NO_PERSON" | "DOWNLOAD_FAILED", message: string) {
     super(message);
     this.name = "SceneReferenceError";
   }
@@ -98,17 +100,58 @@ export async function prepareSceneReference(options: {
       const uri = `${directory}${nonce}-${name}`;
       temporaryFiles.push(uri);
       const downloadTask = FileSystem.createDownloadResumable(url, uri);
-      const pauseDownload = () => { void downloadTask.pauseAsync().catch(() => {}); };
-      signal.addEventListener("abort", pauseDownload, { once: true });
+      let cancelPromise: Promise<void> | null = null;
+      const cancelDownload = () => {
+        cancelPromise ??= downloadTask.cancelAsync().catch(() => {});
+        return cancelPromise;
+      };
+      signal.addEventListener("abort", cancelDownload, { once: true });
+      let downloadTimedOut = false;
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const downloadPromise = downloadTask.downloadAsync();
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          downloadTimedOut = true;
+          void cancelDownload();
+          reject(new Error("Picture download timed out."));
+        }, PICTURE_DOWNLOAD_TIMEOUT_MS);
+      });
       let result: FileSystem.FileSystemDownloadResult | undefined;
       try {
         checkCancelled();
-        result = await downloadTask.downloadAsync();
+        result = await Promise.race([downloadPromise, timeoutPromise]);
+      } catch (error) {
+        if (downloadTimedOut) {
+          // Wait for native cancellation before the finally block removes its file.
+          await cancelDownload();
+          await downloadPromise.catch(() => undefined);
+          throw new SceneReferenceError(
+            "DOWNLOAD_FAILED",
+            "Picture download timed out. Check your connection and try again.",
+          );
+        }
+        if (signal.aborted) {
+          await cancelDownload();
+          await downloadPromise.catch(() => undefined);
+          throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
+        }
+        throw new SceneReferenceError(
+          "DOWNLOAD_FAILED",
+          error instanceof Error
+            ? `Could not download a picture: ${error.message}. Check your connection and try again.`
+            : "Could not download a picture. Check your connection and try again.",
+        );
       } finally {
-        signal.removeEventListener("abort", pauseDownload);
+        if (timeoutId) clearTimeout(timeoutId);
+        signal.removeEventListener("abort", cancelDownload);
       }
       checkCancelled();
-      if (!result || result.status !== 200) throw new Error("Could not download a picture. Check your connection and try again.");
+      if (!result || result.status !== 200) {
+        throw new SceneReferenceError(
+          "DOWNLOAD_FAILED",
+          "Could not download a picture. Check your connection and try again.",
+        );
+      }
       return result.uri;
     };
     options.onStage("Downloading pictures…");

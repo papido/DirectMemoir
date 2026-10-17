@@ -7,6 +7,7 @@
 import os
 import io
 import json
+import base64
 import time
 import shutil
 import re
@@ -247,6 +248,8 @@ def stitch_master_film(
     title_text: str = "",
     epilogue_text: str = "",
     genre: str = "Cinematic",
+    intro_card_jpeg_base64: str = None,
+    outro_card_jpeg_base64: str = None,
 ) -> str:
     """
     Downloads all scene video clips and master MP3, stitches them sequentially,
@@ -324,22 +327,39 @@ def stitch_master_film(
                 normalized_video_paths.append(clip_path)
 
         # Still cards are rendered as two-second clips with their title or lesson text.
-        def render_story_card(image_url: str, label: str, text: str) -> str:
-            if not image_url or (label != "intro" and not text):
+        def render_story_card(
+            image_url: str,
+            label: str,
+            text: str,
+            card_jpeg_base64: str = None,
+        ) -> str:
+            if not card_jpeg_base64 and (not image_url or (label != "intro" and not text)):
                 raise RuntimeError(f"Missing {label} image or text")
-            image_path = os.path.join(tmp_dir, f"{label}.png")
-            with requests.get(image_url, stream=True, timeout=(8, 30)) as response:
-                response.raise_for_status()
+            image_path = os.path.join(tmp_dir, f"{label}.jpg" if card_jpeg_base64 else f"{label}.png")
+            if card_jpeg_base64:
+                if len(card_jpeg_base64) > 2_000_000 or not re.fullmatch(
+                    r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?",
+                    card_jpeg_base64,
+                ):
+                    raise RuntimeError(f"Invalid {label} card screenshot")
+                image_bytes = base64.b64decode(card_jpeg_base64, validate=True)
+                if not image_bytes.startswith(b"\xff\xd8\xff"):
+                    raise RuntimeError(f"Invalid {label} card screenshot")
                 with open(image_path, "wb") as image_file:
-                    for chunk in response.iter_content(chunk_size=8192):
-                        image_file.write(chunk)
+                    image_file.write(image_bytes)
+            else:
+                with requests.get(image_url, stream=True, timeout=(8, 30)) as response:
+                    response.raise_for_status()
+                    with open(image_path, "wb") as image_file:
+                        for chunk in response.iter_content(chunk_size=8192):
+                            image_file.write(chunk)
             card_path = os.path.join(tmp_dir, f"{label}.mp4")
             video_filter = "scale=854:480:force_original_aspect_ratio=increase,crop=854:480,setsar=1,fps=25"
-            if text:
+            if text and not card_jpeg_base64:
                 text_path = os.path.join(tmp_dir, f"{label}.txt")
                 with open(text_path, "w", encoding="utf-8") as text_file:
-                    wrap_width = 26
-                    text_file.write(textwrap.fill(text.strip(), width=wrap_width))
+                    wrapped_text = textwrap.fill(text.strip(), width=20)
+                    text_file.write(wrapped_text)
             normalized_genre = (genre or "").lower()
             if re.search(r"sci.?fi|science fiction|cyberpunk|synthwave|space opera", normalized_genre):
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
@@ -357,13 +377,32 @@ def stitch_master_film(
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                 font_color = "white"
             if text:
-                font_size = 36
+                # Match the card typography's relative size at the 854px video
+                # width (the carousel image is 274px wide on screen).
+                font_size = 62 if label == "intro" else 56
+                line_count = max(1, len(wrapped_text.splitlines()))
+                max_text_height = 400 if label == "intro" else 350
+                font_size = min(font_size, int(max_text_height / (line_count * 1.2)))
                 background = ":box=1:boxcolor=black@0.28:boxborderw=14" if label == "intro" else ""
+                text_y = "(h-text_h)/2"
+                if label == "outro":
+                    header_size = 37
+                    header_height = int(header_size * 1.2)
+                    gap = 37
+                    body_height = int(line_count * font_size * 1.2)
+                    header_y = int((480 - header_height - gap - body_height) / 2)
+                    text_y = str(header_y + header_height + gap)
+                    video_filter += (
+                        f",drawtext=fontfile={font_file}:text='EPILOGUE':"
+                        f"expansion=none:fontcolor={font_color}:fontsize={header_size}:"
+                        "shadowcolor=black@0.8:shadowx=2:shadowy=2:"
+                        f"x=(w-text_w)/2:y={header_y}"
+                    )
                 video_filter += (
                     f",drawtext=fontfile={font_file}:"
                     f"textfile={text_path}:expansion=none:fontcolor={font_color}:fontsize={font_size}:"
                     f"shadowcolor=black@0.8:shadowx=2:shadowy=2{background}:"
-                    "x=(w-text_w)/2:y=(h-text_h)/2"
+                    f"x=(w-text_w)/2:y={text_y}"
                 )
             if is_watermarked:
                 video_filter += "," + watermark_filter()
@@ -378,8 +417,12 @@ def stitch_master_film(
             return card_path
 
         if project_type in ("micro_scene", "friend_scene") and intro_image_url and outro_image_url:
-            normalized_video_paths.insert(0, render_story_card(intro_image_url, "intro", title_text))
-            normalized_video_paths.append(render_story_card(outro_image_url, "outro", epilogue_text))
+            normalized_video_paths.insert(0, render_story_card(
+                intro_image_url, "intro", title_text, intro_card_jpeg_base64,
+            ))
+            normalized_video_paths.append(render_story_card(
+                outro_image_url, "outro", epilogue_text, outro_card_jpeg_base64,
+            ))
 
         with open(concat_list_file, "w") as list_f:
             for p in normalized_video_paths:
@@ -532,8 +575,8 @@ if app is not None:
         timeout=900,
         secrets=[r2_secret, stitch_auth_secret],
     )
-    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene", intro_image_url: str = None, outro_image_url: str = None, title_text: str = "", epilogue_text: str = "", genre: str = "Cinematic"):
-        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type, intro_image_url=intro_image_url, outro_image_url=outro_image_url, title_text=title_text, epilogue_text=epilogue_text, genre=genre)
+    def stitch_film_task(video_clip_urls: list, master_audio_url: str, room_id: str, supabase_url: str, service_role_key: str, movie_id: str = None, is_watermarked: bool = False, project_type: str = "micro_scene", intro_image_url: str = None, outro_image_url: str = None, title_text: str = "", epilogue_text: str = "", genre: str = "Cinematic", intro_card_jpeg_base64: str = None, outro_card_jpeg_base64: str = None):
+        return stitch_master_film(video_clip_urls, master_audio_url, room_id, supabase_url, service_role_key, movie_id=movie_id, is_watermarked=is_watermarked, project_type=project_type, intro_image_url=intro_image_url, outro_image_url=outro_image_url, title_text=title_text, epilogue_text=epilogue_text, genre=genre, intro_card_jpeg_base64=intro_card_jpeg_base64, outro_card_jpeg_base64=outro_card_jpeg_base64)
 
     @app.function(cpu=2.0, memory=4096, timeout=900, secrets=[r2_secret, stitch_auth_secret])
     @modal.fastapi_endpoint(method="POST")
@@ -559,6 +602,8 @@ if app is not None:
             project_type = data.get("project_type") or "micro_scene"
             intro_image_url = data.get("intro_image_url")
             outro_image_url = data.get("outro_image_url")
+            intro_card_jpeg_base64 = data.get("intro_card_jpeg_base64")
+            outro_card_jpeg_base64 = data.get("outro_card_jpeg_base64")
             title_text = data.get("title_text", "")
             epilogue_text = data.get("epilogue_text", "")
             genre = data.get("genre", "Cinematic")
@@ -591,6 +636,8 @@ if app is not None:
                 title_text=title_text,
                 epilogue_text=epilogue_text,
                 genre=genre,
+                intro_card_jpeg_base64=intro_card_jpeg_base64,
+                outro_card_jpeg_base64=outro_card_jpeg_base64,
             )
             return {"success": True, "room_id": room_id, "movie_id": movie_id, "master_video_url": master_url, "is_watermarked": is_watermarked}
         except Exception as e:

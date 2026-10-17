@@ -76,7 +76,6 @@ import {
   createMicroSceneStory,
   refreshSoloFriendScene,
   savePersonalScenePicture,
-  loadPersonalScenePicture,
   type PersonalScenePicture,
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -312,49 +311,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
       ? personalPicture.picture
       : null;
   const customIntroImage = ownPicture?.imageUrl || null;
-  const [isLoadingPersonalPicture, setIsLoadingPersonalPicture] =
-    useState(!isFriendsHighlights && Boolean(currentAccountId));
-  useEffect(() => {
-    let cancelled = false;
-    setPersonalPicture(null);
-    if (!currentAccountId || isFriendsHighlights) {
-      setIsLoadingPersonalPicture(false);
-      return;
-    }
-    if (!loadedMovieStory) {
-      // Keep the picture action busy until the story is available and its
-      // private picture lookup can run, or the story load reports an error.
-      setIsLoadingPersonalPicture(!movieStoryError);
-      return;
-    }
-    const ownerId = currentAccountId;
-    setIsLoadingPersonalPicture(true);
-    void loadPersonalScenePicture(room.id, activeMovieId)
-      .then((picture) => {
-        if (!cancelled)
-          setPersonalPicture({
-            ownerId,
-            movieId: `${room.id}:${activeMovieId}`,
-            picture,
-          });
-      })
-      .catch(() => {
-        // Render reloads the private picture and reports errors before generation.
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingPersonalPicture(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    currentAccountId,
-    room.id,
-    activeMovieId,
-    isFriendsHighlights,
-    Boolean(loadedMovieStory),
-    movieStoryError,
-  ]);
   const loadedIntroImage = generatedIntroImage;
   const referenceCacheScope = `${currentAccountId}:${room.id}:${activeMovieId}`;
   useEffect(
@@ -1257,13 +1213,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       return;
     }
     // 1. Credit Check: Render/retake requires 1 credit
-    if (isLoadingPersonalPicture) {
-      Alert.alert(
-        "Picture Loading",
-        "Please wait for your picture to finish loading.",
-      );
-      return;
-    }
     const currentCredits = useAuthStore.getState().user?.credits_balance ?? 0;
     if (currentCredits < 1) {
       Alert.alert(
@@ -1356,9 +1305,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     preparationControllerRef.current = controller;
     try {
       const pictureOwnerId = currentAccountId;
-      const renderPicture = isMicroSceneFirst
-        ? await loadPersonalScenePicture(room.id, activeMovieId)
-        : null;
+      const renderPicture = isMicroSceneFirst ? ownPicture : null;
       if (
         useAuthStore.getState().session?.user?.id !== pictureOwnerId ||
         controller.signal.aborted
@@ -1637,6 +1584,17 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         error.code === "UNSUPPORTED"
       ) {
         setReferenceUnavailableReason(error.message);
+      } else if (
+        error instanceof SceneReferenceError &&
+        error.code === "DOWNLOAD_FAILED"
+      ) {
+        Alert.alert("Picture Download Failed", error.message, [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Try Again",
+            onPress: () => void handleSubmit(useGeneratedIntroOnly),
+          },
+        ]);
       } else {
         Alert.alert(
           "Scene Could Not Start",
@@ -2055,7 +2013,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   const handleAddCustomIntroImage = () => {
     if (
       isSavingCustomIntroImage ||
-      isLoadingPersonalPicture ||
       renderSubmissionRef.current
     )
       return;
@@ -2536,11 +2493,40 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       </Text>
                     </View>
                     <TouchableOpacity
+                      onPress={handleAddCustomIntroImage}
+                      disabled={isSavingCustomIntroImage || isSubmittingRender}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose a different picture"
+                      style={{
+                        minHeight: 32,
+                        paddingHorizontal: 8,
+                        borderRadius: THEME.radius.sm,
+                        borderWidth: 1,
+                        borderColor: "rgba(139, 92, 246, 0.45)",
+                        backgroundColor: "rgba(139, 92, 246, 0.08)",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        opacity: isSavingCustomIntroImage ? 0.6 : 1,
+                      }}
+                    >
+                      <ImagePlus size={13} color={THEME.colors.primaryLight} />
+                      <Text
+                        style={{
+                          color: THEME.colors.primaryLight,
+                          fontSize: 11,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Change
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
                       onPress={handleRemoveCustomIntroImage}
                       disabled={
                         isSavingCustomIntroImage ||
-                        isSubmittingRender ||
-                        isLoadingPersonalPicture
+                        isSubmittingRender
                       }
                       activeOpacity={0.8}
                       accessibilityRole="button"
@@ -2591,29 +2577,21 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       alignItems: "center",
                       justifyContent: "center",
                       gap: 8,
-                      opacity:
-                        isSavingCustomIntroImage || isLoadingPersonalPicture
-                          ? 0.65
-                          : 1,
+                      opacity: isSavingCustomIntroImage ? 0.65 : 1,
                     }}
                     onPress={handleAddCustomIntroImage}
                     disabled={
-                      isSavingCustomIntroImage ||
-                      isSubmittingRender ||
-                      isLoadingPersonalPicture
+                      isSavingCustomIntroImage || isSubmittingRender
                     }
                     activeOpacity={0.8}
                     accessibilityRole="button"
                     accessibilityLabel="Add your own picture using gallery or camera"
                     accessibilityState={{
-                      disabled:
-                        isSavingCustomIntroImage ||
-                        isSubmittingRender ||
-                        isLoadingPersonalPicture,
-                      busy: isLoadingPersonalPicture || isSavingCustomIntroImage,
+                      disabled: isSavingCustomIntroImage || isSubmittingRender,
+                      busy: isSavingCustomIntroImage,
                     }}
                   >
-                    {isSavingCustomIntroImage || isLoadingPersonalPicture ? (
+                    {isSavingCustomIntroImage ? (
                       <ActivityIndicator
                         size="small"
                         color={THEME.colors.primaryLight}
@@ -2630,9 +2608,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                     >
                       {isSavingCustomIntroImage
                         ? "Uploading picture..."
-                        : isLoadingPersonalPicture
-                          ? "Checking picture..."
-                          : "Add Your Picture"}
+                        : "Add Your Picture"}
                     </Text>
                   </TouchableOpacity>
                 )}

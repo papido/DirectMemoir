@@ -19,6 +19,8 @@ import {
   Platform,
   useWindowDimensions,
 } from "react-native";
+import * as FileSystem from "expo-file-system/legacy";
+import { captureRef, releaseCapture } from "react-native-view-shot";
 import {
   Users,
   Check,
@@ -455,6 +457,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   }, [route?.params?.createRequestId]);
   const [previewWatermarked, setPreviewWatermarked] = useState(false);
   const [previewIsMasterCut, setPreviewIsMasterCut] = useState(false);
+  const introStitchCardRef = useRef<View | null>(null);
+  const outroStitchCardRef = useRef<View | null>(null);
   const [downloadingClipMap, setDownloadingClipMap] = useState<
     Record<string, boolean>
   >({});
@@ -2736,6 +2740,64 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     try {
       setIsStitching(true);
 
+      let storyCardImages:
+        | { introJpegBase64: string; outroJpegBase64: string }
+        | undefined;
+      const shouldCaptureStoryCards = Boolean(
+        !isFriendsHighlights &&
+          currentMovie.story?.intro_image_url &&
+          currentMovie.story?.outro_image_url &&
+          !hiddenIds.has(introAuthorId || "") &&
+          !hiddenIds.has(epilogueAuthorId || ""),
+      );
+      if (shouldCaptureStoryCards) {
+        const introCard = introStitchCardRef.current;
+        const outroCard = outroStitchCardRef.current;
+        if (!introCard || !outroCard) {
+          throw new Error(
+            "Could not prepare the intro and outro cards. Please reopen the movie and try again.",
+          );
+        }
+
+        let introCaptureUri: string | undefined;
+        let outroCaptureUri: string | undefined;
+        try {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+          introCaptureUri = await captureRef(introCard, {
+            format: "jpg",
+            quality: 0.92,
+            result: "tmpfile",
+          });
+          outroCaptureUri = await captureRef(outroCard, {
+            format: "jpg",
+            quality: 0.92,
+            result: "tmpfile",
+          });
+          const [introJpegBase64, outroJpegBase64] = await Promise.all([
+            FileSystem.readAsStringAsync(introCaptureUri, {
+              encoding: "base64",
+            }),
+            FileSystem.readAsStringAsync(outroCaptureUri, {
+              encoding: "base64",
+            }),
+          ]);
+          if (
+            introJpegBase64.length > 2_000_000 ||
+            outroJpegBase64.length > 2_000_000
+          ) {
+            throw new Error(
+              "The intro or outro card screenshot is too large. Please try stitching again.",
+            );
+          }
+          storyCardImages = { introJpegBase64, outroJpegBase64 };
+        } finally {
+          if (introCaptureUri) releaseCapture(introCaptureUri);
+          if (outroCaptureUri) releaseCapture(outroCaptureUri);
+        }
+      }
+
       const targetMovieId = currentMovie.id;
       const isPrimaryMovie = targetMovieId === selectedRoom.id;
 
@@ -2758,6 +2820,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         activeTurns,
         true,
         targetMovieId,
+        storyCardImages,
       );
 
       const stitchedUrl = edgeData?.masterVideoUrl;
@@ -3845,6 +3908,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   <ScrollView
                     ref={scenesCarouselScrollRef}
                     horizontal
+                    removeClippedSubviews={false}
                     showsHorizontalScrollIndicator={false}
                     nestedScrollEnabled={true}
                     contentContainerStyle={styles.carouselContainer}
@@ -4039,6 +4103,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           >
                             {currentMovie.story.intro_image_url ? (
                               <TouchableOpacity
+                                ref={introStitchCardRef}
                                 style={{
                                   width: "100%",
                                   aspectRatio: 16 / 9,
@@ -5385,6 +5450,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           >
                             {currentMovie.story?.outro_image_url ? (
                               <TouchableOpacity
+                                ref={outroStitchCardRef}
                                 style={{
                                   width: "100%",
                                   aspectRatio: 16 / 9,

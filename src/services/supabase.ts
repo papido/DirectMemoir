@@ -140,6 +140,10 @@ export async function invokeOrchestrateMedia(
   turns?: any[],
   isFinal = false,
   movieId?: string,
+  storyCardImages?: {
+    introJpegBase64: string;
+    outroJpegBase64: string;
+  },
 ) {
   const requestId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(
     /[xy]/g,
@@ -182,6 +186,7 @@ export async function invokeOrchestrateMedia(
     isFinal,
     is_watermarked:
       room?.is_watermarked !== undefined ? room.is_watermarked : true,
+    ...(storyCardImages ? { storyCardImages } : {}),
   };
 
   try {
@@ -201,7 +206,9 @@ export async function invokeOrchestrateMedia(
         pending.body.roomId === roomId &&
         pending.body.movieId === targetMovieId
       ) {
-        requestBody = pending.body;
+        requestBody = storyCardImages && !pending.body.storyCardImages
+          ? { ...pending.body, storyCardImages }
+          : pending.body;
         startedAt = pending.startedAt;
       } else if (pending) {
         await AsyncStorage.removeItem(pendingKey);
