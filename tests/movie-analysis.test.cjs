@@ -165,6 +165,20 @@ test('one Friend-Scene analysis supplies four scenes; the intro, outro and lesso
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
 });
 
+test('background movie setup persists the plan before requesting artwork', async () => {
+  const service = storyService();
+  const response = await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn.', deferImages: true });
+  assert.equal(response.status, 200);
+  assert.ok(service.saved().movie_analysis);
+  assert.ok(service.saved().epilogue);
+  assert.equal(service.saved().intro_image_url, null);
+  assert.equal(service.saved().outro_image_url, null);
+  assert.equal(service.calls.fal.length, 0);
+  await service.send({ action: 'retry_outro' });
+  assert.ok(service.saved().outro_image_url);
+  assert.equal(service.saved().intro_image_url, null);
+});
+
 test('a failed initial outro preserves the intro and lesson and can be retried before any scene', async () => {
   const service = storyService();
   service.failOutro(true);

@@ -95,9 +95,16 @@ export async function prepareSceneReference(options: {
     const directory = `${FileSystem.cacheDirectory}scene-reference-inputs/`;
     await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const download = async (url: string, name: string) => {
+    const downloadDeadline = Date.now() + PICTURE_DOWNLOAD_TIMEOUT_MS;
+    const downloadOnce = async (url: string, name: string, attempt: number, timeoutMs: number) => {
       if (!url.startsWith("https://")) throw new Error("A source picture is unavailable. Choose another picture.");
-      const uri = `${directory}${nonce}-${name}`;
+      if (timeoutMs <= 0) {
+        throw new SceneReferenceError(
+          "DOWNLOAD_FAILED",
+          `${name === "person" ? "Your" : "Intro"} picture download timed out. Check your connection and try again.`,
+        );
+      }
+      const uri = `${directory}${nonce}-${name}-${attempt}`;
       temporaryFiles.push(uri);
       const downloadTask = FileSystem.createDownloadResumable(url, uri);
       let cancelPromise: Promise<void> | null = null;
@@ -114,32 +121,37 @@ export async function prepareSceneReference(options: {
           downloadTimedOut = true;
           void cancelDownload();
           reject(new Error("Picture download timed out."));
-        }, PICTURE_DOWNLOAD_TIMEOUT_MS);
+        }, timeoutMs);
       });
+      const deferCleanupUntilStopped = () => {
+        void cancelDownload();
+        const temporaryFileIndex = temporaryFiles.indexOf(uri);
+        if (temporaryFileIndex >= 0) temporaryFiles.splice(temporaryFileIndex, 1);
+        void downloadPromise.then(() => removeFile(uri), () => removeFile(uri));
+      };
       let result: FileSystem.FileSystemDownloadResult | undefined;
       try {
         checkCancelled();
         result = await Promise.race([downloadPromise, timeoutPromise]);
       } catch (error) {
         if (downloadTimedOut) {
-          // Wait for native cancellation before the finally block removes its file.
-          await cancelDownload();
-          await downloadPromise.catch(() => undefined);
+          // Do not wait indefinitely for native cancellation. Keep the temporary
+          // file out of the outer cleanup until the native download has stopped.
+          deferCleanupUntilStopped();
           throw new SceneReferenceError(
             "DOWNLOAD_FAILED",
-            "Picture download timed out. Check your connection and try again.",
+            `${name === "person" ? "Your" : "Intro"} picture download timed out. Check your connection and try again.`,
           );
         }
         if (signal.aborted) {
-          await cancelDownload();
-          await downloadPromise.catch(() => undefined);
+          deferCleanupUntilStopped();
           throw new SceneReferenceError("CANCELLED", "Picture preparation cancelled.");
         }
         throw new SceneReferenceError(
           "DOWNLOAD_FAILED",
           error instanceof Error
-            ? `Could not download a picture: ${error.message}. Check your connection and try again.`
-            : "Could not download a picture. Check your connection and try again.",
+            ? `Could not download ${name === "person" ? "your" : "the intro"} picture: ${error.message}. Check your connection and try again.`
+            : `Could not download ${name === "person" ? "your" : "the intro"} picture. Check your connection and try again.`,
         );
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
@@ -149,10 +161,34 @@ export async function prepareSceneReference(options: {
       if (!result || result.status !== 200) {
         throw new SceneReferenceError(
           "DOWNLOAD_FAILED",
-          "Could not download a picture. Check your connection and try again.",
+          `${name === "person" ? "Your" : "Intro"} picture download returned HTTP ${result?.status ?? "no response"}. Check your connection and try again.`,
         );
       }
       return result.uri;
+    };
+    const download = async (url: string, name: string) => {
+      try {
+        return await downloadOnce(url, name, 1, downloadDeadline - Date.now());
+      } catch (firstError) {
+        if (
+          signal.aborted ||
+          (firstError instanceof SceneReferenceError &&
+            (firstError.code === "CANCELLED" ||
+              firstError.message.includes("timed out") ||
+              /HTTP 4\d\d/.test(firstError.message)))
+        ) {
+          throw firstError;
+        }
+        const remainingMs = downloadDeadline - Date.now();
+        if (remainingMs <= 0) throw firstError;
+        console.warn(
+          `[scene-reference] ${name} picture download failed on first attempt; retrying once:`,
+          firstError instanceof Error ? firstError.message : firstError,
+        );
+        await new Promise((resolve) => setTimeout(resolve, Math.min(500, remainingMs)));
+        checkCancelled();
+        return downloadOnce(url, name, 2, downloadDeadline - Date.now());
+      }
     };
     options.onStage("Downloading pictures…");
     // Download sequentially so finally cannot clean up a still-running sibling.

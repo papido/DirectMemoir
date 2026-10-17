@@ -29,6 +29,16 @@ export interface MovieAnalysis {
 }
 
 export interface MicroSceneStory {
+  final_cut?: {
+    master_video_url: string;
+    final_video_url: string;
+    master_watermarked_url: string | null;
+    final_stitch_at: string;
+    final_stitch_scene_indices: number[];
+    final_stitch_includes_story_cards: boolean;
+    restitches_used: number;
+    is_watermarked: boolean;
+  } | null;
   created_by?: string;
   intro_title_edited_by?: string | null;
   intro_title_editor_username?: string | null;

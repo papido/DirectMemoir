@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { MicroSceneStory } from "../types";
+import { enqueueBackgroundJob, waitForBackgroundJob } from "./backgroundJobs";
 
 function getServerErrorMessage(payload: unknown): string | undefined {
   if (typeof payload === "string") {
@@ -68,14 +69,14 @@ export async function createMicroSceneStory(
   movieTitle: string,
   projectType: "micro_scene" | "friend_scene" = "friend_scene",
 ) {
-  return (await invokeStory({
-    action: "create",
+  const jobId = await enqueueBackgroundJob("story", {
     roomId,
     movieId,
     movieTitle: projectType === "micro_scene" ? movieTitle : undefined,
     storyPlot: projectType === "friend_scene" ? movieTitle : undefined,
     projectType,
-  })).story;
+  });
+  return (await waitForBackgroundJob(jobId)).story as MicroSceneStory;
 }
 
 export async function recordMicroSceneInput(roomId: string, movieId: string, scene: number, prompt: string) {
@@ -97,7 +98,7 @@ export async function refreshSoloFriendScene(roomId: string, movieId: string, sc
 }
 
 export async function retryMicroSceneIntroImage(roomId: string, movieId: string) {
-  return invokeStory({ action: "retry_intro", roomId, movieId });
+  return waitForBackgroundJob(await enqueueBackgroundJob("intro", { roomId, movieId })) as Promise<{ story: MicroSceneStory }>;
 }
 
 export async function updateMicroSceneIntroTitle(
@@ -117,7 +118,7 @@ export async function updateMicroSceneEpilogue(
 }
 
 export async function retryMicroSceneOutroImage(roomId: string, movieId: string) {
-  return invokeStory({ action: "retry_outro", roomId, movieId });
+  return waitForBackgroundJob(await enqueueBackgroundJob("outro", { roomId, movieId })) as Promise<{ story: MicroSceneStory }>;
 }
 
 

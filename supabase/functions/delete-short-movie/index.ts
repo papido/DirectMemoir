@@ -94,6 +94,10 @@ Deno.serve(async (req: Request) => {
     }
 
     stage = "loading movie references";
+    const { data: pendingJobs, error: pendingError } = await supabase.from("background_jobs")
+      .select("id").eq("room_id", roomId).eq("movie_id", movieId).in("status", ["queued", "running"]).limit(1);
+    if (pendingError) throw pendingError;
+    if (pendingJobs?.length) return response(409, { error: "Wait for this movie's background processing to finish before deleting it." });
     const { data: turns, error: turnsError } = await supabase
       .from("story_turns")
       .select("id, clip_video_url, shot_1_video_url, shot_2_video_url, watermarked_clip_url")
@@ -204,6 +208,9 @@ Deno.serve(async (req: Request) => {
     const { error: storyError } = await supabase.from("micro_scene_stories")
       .delete().eq("room_id", roomId).eq("movie_id", movieId);
     if (storyError) throw storyError;
+    const { error: jobDeleteError } = await supabase.from("background_jobs").delete()
+      .eq("room_id", roomId).eq("movie_id", movieId);
+    if (jobDeleteError) throw jobDeleteError;
 
     return response(200, {
       success: true,

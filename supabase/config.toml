@@ -23,6 +23,9 @@ verify_jwt = false
 [functions.micro-scene-story]
 verify_jwt = true
 
+[functions.background-jobs]
+verify_jwt = false
+
 
 [functions.revenuecat-webhook]
 verify_jwt = false

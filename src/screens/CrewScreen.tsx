@@ -17,6 +17,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  AppState,
   useWindowDimensions,
 } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
@@ -61,12 +62,13 @@ import {
   supabase,
 } from "../services/supabase";
 import {
-  createMicroSceneStory,
   retryMicroSceneIntroImage,
   retryMicroSceneOutroImage,
   updateMicroSceneEpilogue,
   updateMicroSceneIntroTitle,
 } from "../services/microSceneStory";
+import { enqueueBackgroundJob } from "../services/backgroundJobs";
+import { useBackgroundJobs } from "../hooks/useBackgroundJobs";
 import {
   movieAnalysisScene,
   movieAnalysisTitle,
@@ -457,6 +459,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   }, [route?.params?.createRequestId]);
   const [previewWatermarked, setPreviewWatermarked] = useState(false);
   const [previewIsMasterCut, setPreviewIsMasterCut] = useState(false);
+  const [isCapturingStoryCards, setIsCapturingStoryCards] = useState(false);
   const introStitchCardRef = useRef<View | null>(null);
   const outroStitchCardRef = useRef<View | null>(null);
   const [downloadingClipMap, setDownloadingClipMap] = useState<
@@ -489,7 +492,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [plotHintIndex, setPlotHintIndex] = useState(0);
   const [isDirectingScene, setIsDirectingScene] = useState(false);
   const [directingProgress, setDirectingProgress] = useState("");
-  const [isStitching, setIsStitching] = useState(false);
+  const [isStitchingLocal, setIsStitching] = useState(false);
   const [isSkippingFinalStitch, setIsSkippingFinalStitch] = useState(false);
   const [deletingMovieId, setDeletingMovieId] = useState<string | null>(null);
   const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
@@ -627,13 +630,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   // Short Movies state
   const [shortMovies, setShortMovies] = useState<ShortMovieItem[]>([]);
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
+  const creatingMovieSelectionRef = useRef<string | null>(null);
   const deletedShortMovieIdsRef = useRef(new Map<string, Set<string>>());
   const [isShortMoviesDropdownOpen, setIsShortMoviesDropdownOpen] =
     useState(false);
-  const [generatingOutroMovieId, setGeneratingOutroMovieId] = useState<
+  const [generatingOutroMovieIdLocal, setGeneratingOutroMovieId] = useState<
     string | null
   >(null);
-  const [generatingIntroMovieId, setGeneratingIntroMovieId] = useState<
+  const [generatingIntroMovieIdLocal, setGeneratingIntroMovieId] = useState<
     string | null
   >(null);
   const [editingIntroTitleMovieId, setEditingIntroTitleMovieId] = useState<
@@ -648,6 +652,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [isSavingEpilogue, setIsSavingEpilogue] = useState(false);
   const resumedRequestIdRef = useRef<string | null>(null);
   const [expirationNow, setExpirationNow] = useState(() => Date.now());
+  const backgroundJobs = useBackgroundJobs(selectedRoom?.id, currentUser?.id);
+  const activeBackgroundJobs = backgroundJobs.filter((job) => ["queued", "running"].includes(job.status));
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const selectedBackgroundMovieId = selectedMovieId || shortMovies[0]?.id || selectedRoom?.id;
+  const isStitching = isStitchingLocal || activeBackgroundJobs.some((job) => job.kind === "stitch" && job.movie_id === selectedBackgroundMovieId);
+  const generatingIntroMovieId = generatingIntroMovieIdLocal || activeBackgroundJobs.find((job) => ["intro", "story"].includes(job.kind))?.movie_id || null;
+  const generatingOutroMovieId = generatingOutroMovieIdLocal || activeBackgroundJobs.find((job) => ["outro", "story"].includes(job.kind))?.movie_id || null;
 
   // Keep carousel retention labels in sync as the remaining duration changes.
   useEffect(() => {
@@ -1142,7 +1153,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             parsedTime(story.created_at) || 0,
             ...savedDates,
           );
-          if (lastActivity + EMPTY_SHORT_MOVIE_LIFETIME_MS <= now) continue;
+          const storedMasterExpiresAt = masterVideoExpirationTime(story.final_cut?.final_stitch_at);
+          const hasStoredMaster = hasVideoUrl(story.final_cut?.master_video_url) && storedMasterExpiresAt !== null && storedMasterExpiresAt > now;
+          if (!hasStoredMaster && lastActivity + EMPTY_SHORT_MOVIE_LIFETIME_MS <= now) continue;
           const sceneInputs = story.scene_inputs || {};
           const savedPrompts = Object.entries(sceneInputs)
             .map(([scene, prompt]) => ({
@@ -1203,6 +1216,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           return {
             ...movie,
             story,
+            ...(story.final_cut != null ? {
+              ...story.final_cut,
+              master_video_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.master_video_url || null : null,
+              final_video_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.final_video_url || null : null,
+              master_watermarked_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.master_watermarked_url || null : null,
+              final_stitch_at: story.final_cut.final_stitch_at || null,
+              final_stitch_skipped: false,
+            } : {}),
             ...(story.project_type === "friend_scene"
               ? { project_type: "friend_scene" as const, scene_count: 4 }
               : {}),
@@ -1241,6 +1262,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         list = list.filter((movie) => !deletedIdsBeforeSave.has(movie.id));
       }
       // Persist the sanitized list
+      list.sort((left, right) => (parsedTime(right.created_at) || 0) - (parsedTime(left.created_at) || 0));
       await AsyncStorage.setItem(storageKey, JSON.stringify(list));
 
       if (expiredMovieIds.length > 0) {
@@ -1268,6 +1290,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         return list;
       });
       setSelectedMovieId((prev) => {
+        const pendingMovieId = creatingMovieSelectionRef.current;
+        if (pendingMovieId && list.some((movie) => movie.id === pendingMovieId)) creatingMovieSelectionRef.current = null;
+        if (prev && prev === pendingMovieId) return prev;
         if (prev && list.some((m) => m.id === prev)) return prev;
         return list[0]?.id || null;
       });
@@ -1297,6 +1322,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   useEffect(() => {
     loadShortMoviesForRoom();
   }, [loadShortMoviesForRoom]);
+
+  // Results are authoritative in Postgres, including after the app was killed.
+  useEffect(() => {
+    void loadShortMoviesForRoom();
+  }, [backgroundJobs, loadShortMoviesForRoom]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void fetchUserRooms();
+        void loadShortMoviesForRoom();
+      }
+    });
+    return () => subscription.remove();
+  }, [loadShortMoviesForRoom, fetchUserRooms]);
 
   useEffect(() => {
     const now = Date.now();
@@ -2111,6 +2150,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   );
 
   const canCreateNewMovie =
+    !activeBackgroundJobs.some((job) => job.kind === "story") &&
     !isGenerating &&
     !isStitching &&
     (shortMovies.length === 0 ||
@@ -2761,6 +2801,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
         let introCaptureUri: string | undefined;
         let outroCaptureUri: string | undefined;
+        setIsCapturingStoryCards(true);
         try {
           await new Promise<void>((resolve) =>
             requestAnimationFrame(() => resolve()),
@@ -2793,6 +2834,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           }
           storyCardImages = { introJpegBase64, outroJpegBase64 };
         } finally {
+          setIsCapturingStoryCards(false);
           if (introCaptureUri) releaseCapture(introCaptureUri);
           if (outroCaptureUri) releaseCapture(outroCaptureUri);
         }
@@ -3086,154 +3128,32 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     setIsSceneTitleModalOpen(false);
   };
 
-  // Confirm movie title, generate its story and intro image, then leave scene selection to the user.
+  // Submit once; the persisted server job owns all subsequent generation.
   const handleConfirmDirectFirstScene = async () => {
-    if (!selectedRoom || isDirectingScene) return;
-
-    if (!canCreateNewMovie) {
-      Alert.alert(
-        "Finish Current Movie",
-        isFriendsHighlights
-          ? "Complete all Friends scenes before creating a new movie or delete it."
-          : "Generate the current short movie's final stitch or delete it.",
-        [{ text: "OK" }],
-      );
-      setIsSceneTitleModalOpen(false);
+    if (!selectedRoom || isDirectingScene || !canCreateNewMovie) return;
+    const storyPlot = sceneTitleInput.trim();
+    if (!storyPlot) {
+      Alert.alert("Plot Needed", "Describe the story you want your friends to bring to life.");
       return;
     }
-
-    const sceneTitle = sceneTitleInput.trim();
-    if (!sceneTitle) {
-      Alert.alert(
-        "Plot Needed",
-        "Describe the story you want your friends to bring to life.",
-      );
-      return;
-    }
-
     setIsDirectingScene(true);
-    setDirectingProgress("Creating your movie...");
-
-    let updatedMovies: ShortMovieItem[];
-    let activeMovieId: string;
-
-    // User is adding a new short movie to the crew room alongside existing ones!
-    activeMovieId =
-      shortMovies.length === 0 ? selectedRoom.id : "movie_" + Date.now();
-    let story;
-    setDirectingProgress("Building an original story from your plot...");
+    setDirectingProgress("Starting your movie…");
+    const movieId = shortMovies.length === 0 ? selectedRoom.id : "movie_" + Date.now();
     try {
-      story = await createMicroSceneStory(
-        selectedRoom.id,
-        activeMovieId,
-        sceneTitle,
-        "friend_scene",
-      );
-    } catch (storyError: any) {
-      setIsDirectingScene(false);
-      setDirectingProgress("");
-      Alert.alert(
-        "Story Setup Failed",
-        storyError?.message || "Please try again.",
-      );
-      return;
-    }
-    deletedShortMovieIdsRef.current.get(selectedRoom.id)?.delete(activeMovieId);
-    const newMovie: ShortMovieItem = {
-      id: activeMovieId,
-      title: movieAnalysisTitle(story) || sceneTitle,
-      seed_text: story.seed_text,
-      story,
-      project_type: "friend_scene",
-      scene_count: 4,
-      duration_mode: "30s",
-      genre: selectedRoom.genre || "Cinematic",
-      created_at: new Date().toISOString(),
-      final_video_url: null,
-      master_video_url: null,
-      character_a_url: null,
-      character_b_url: null,
-      character_a_desc: "",
-      character_b_desc: "",
-      reference_images: [],
-      turns: [],
-    };
-    updatedMovies = [newMovie, ...shortMovies];
-
-    setShortMovies(updatedMovies);
-    setSelectedMovieId(activeMovieId);
-    setIsShortMoviesDropdownOpen(false);
-    scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
-
-    try {
-      await AsyncStorage.setItem(
-        `@cinerelay_short_movies_${selectedRoom.id}`,
-        JSON.stringify(updatedMovies),
-      );
-    } catch (e) {
-      console.warn("Failed to save short movies:", e);
-    }
-
-    const movieToLaunch =
-      updatedMovies.find((m) => m.id === activeMovieId) || updatedMovies[0];
-
-    const updatedRoom: StoryRoom = {
-      ...selectedRoom,
-      story: movieToLaunch.story || null,
-      movie_id: activeMovieId,
-      target_scene_index: 1,
-      current_scene_title: newMovie.title,
-      project_type: "friend_scene",
-      scene_count: newMovie.scene_count,
-      duration_mode: "30s",
-      genre: selectedRoom.genre || "Cinematic",
-      status: "lobby",
-      active_claim_scene_index: null,
-      active_claim_user_id: null,
-      active_claim_username: null,
-      active_claim_expires_at: null,
-      original_character_a_url: movieToLaunch.original_character_a_url ?? null,
-      character_a_url: movieToLaunch.character_a_url ?? null,
-      character_b_url: movieToLaunch.character_b_url ?? null,
-      character_a_desc: movieToLaunch.character_a_desc ?? "",
-      character_b_desc: movieToLaunch.character_b_desc ?? "",
-      reference_images: movieToLaunch.reference_images ?? [],
-      block_video_urls: [],
-    };
-
-    try {
-      const isOnlyMovie = shortMovies.length === 0;
-      await updateRoom(selectedRoom.id, {
-        project_type: "friend_scene",
-        duration_mode: "30s",
-        genre: updatedRoom.genre,
-        status: "lobby",
-        current_scene_title: newMovie.title,
-        ...(isOnlyMovie
-          ? {
-              scene_count: newMovie.scene_count,
-              original_character_a_url: null,
-              character_a_url: null,
-              character_b_url: null,
-              character_a_desc: "",
-              character_b_desc: "",
-              reference_images: [],
-              block_video_urls: [],
-            }
-          : {}),
+      await enqueueBackgroundJob("story", {
+        roomId: selectedRoom.id, movieId, storyPlot, projectType: "friend_scene",
       });
-    } catch (err) {
-      console.warn("Failed to update room mode after creating the movie:", err);
+      deletedShortMovieIdsRef.current.get(selectedRoom.id)?.delete(movieId);
+      creatingMovieSelectionRef.current = movieId;
+      setSelectedMovieId(movieId);
+      setIsSceneTitleModalOpen(false);
+      setSceneTitleInput("");
+      scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
+    } catch (error) {
+      Alert.alert("Could Not Start Movie", error instanceof Error ? error.message : "Please try again.");
     } finally {
       setIsDirectingScene(false);
       setDirectingProgress("");
-      setIsSceneTitleModalOpen(false);
-      // Reset roomStore turns and activeRoom to this movie so previous movie's scenes don't leak
-      useRoomStore.setState({
-        activeRoom: updatedRoom,
-        turns: Array.isArray(movieToLaunch.turns) ? movieToLaunch.turns : [],
-      });
-      scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
     }
   };
 
@@ -3413,6 +3333,32 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         keyboardShouldPersistTaps="handled"
       >
         {/* Selected Room Content Area (Below Horizontal Crew Rooms Bar) */}
+        {selectedRoom && [...activeBackgroundJobs, ...backgroundJobs.filter((job) =>
+          !["queued", "running"].includes(job.status) &&
+          !activeBackgroundJobs.some((active) => active.movie_id === job.movie_id)).slice(0, 1)].map((job) => (
+          <View key={job.id} style={{ backgroundColor: THEME.colors.surface, padding: 14, marginBottom: 10, borderRadius: 12 }}>
+            <TouchableOpacity onPress={() => setSelectedMovieId(job.movie_id)}>
+              <Text style={{ color: THEME.colors.text, fontWeight: "700" }}>
+                {job.kind === "story" ? "Movie setup" : job.kind === "stitch" ? "Final stitch" : job.kind === "scene" ? `Scene ${job.scene_index}` : job.kind === "intro" ? "Intro picture" : "Epilogue picture"}
+                {job.status === "succeeded" ? " · Ready" : job.status === "failed" ? " · Could not finish" : " · Processing"}
+              </Text>
+              <Text style={{ color: THEME.colors.textDim, marginTop: 4 }}>{job.message}</Text>
+              {["queued", "running"].includes(job.status) && <Text style={{ color: THEME.colors.textDim, marginTop: 4 }}>You can leave the app. Come back to see the result.</Text>}
+            </TouchableOpacity>
+            {job.status === "failed" && ["story", "intro", "outro"].includes(job.kind) && (
+              <TouchableOpacity disabled={retryingJobId === job.id} style={{ marginTop: 10 }} onPress={async () => {
+                setRetryingJobId(job.id);
+                try {
+                  await enqueueBackgroundJob(job.kind, { roomId: job.room_id, movieId: job.movie_id }, job.id);
+                } catch (error) {
+                  Alert.alert("Could Not Retry", error instanceof Error ? error.message : "Please try again.");
+                } finally { setRetryingJobId(null); }
+              }}>
+                <Text style={{ color: THEME.colors.primaryLight }}>{retryingJobId === job.id ? "Starting…" : "Try again"}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ))}
         {!selectedRoom ? (
           <View style={styles.emptyStateCard}>
             <Users
@@ -4107,8 +4053,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 style={{
                                   width: "100%",
                                   aspectRatio: 16 / 9,
-                                  borderRadius: THEME.radius.md,
-                                  borderWidth: 1,
+                                  borderRadius: isCapturingStoryCards
+                                    ? 0
+                                    : THEME.radius.md,
+                                  borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
                                   overflow: "hidden",
                                 }}
@@ -5454,8 +5402,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 style={{
                                   width: "100%",
                                   aspectRatio: 16 / 9,
-                                  borderRadius: THEME.radius.md,
-                                  borderWidth: 1,
+                                  borderRadius: isCapturingStoryCards
+                                    ? 0
+                                    : THEME.radius.md,
+                                  borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
                                   overflow: "hidden",
                                 }}

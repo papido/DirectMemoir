@@ -376,7 +376,7 @@ def stitch_master_film(
             else:
                 font_file = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                 font_color = "white"
-            if text:
+            if text and not card_jpeg_base64:
                 # Match the card typography's relative size at the 854px video
                 # width (the carousel image is 274px wide on screen).
                 font_size = 62 if label == "intro" else 56
@@ -560,10 +560,161 @@ def watermark_standalone_video(
         return watermarked_url
 
 
+class BackgroundJobFailure(RuntimeError):
+    def __init__(self, message, result=None):
+        super().__init__(message)
+        self.result = result or {"error": message}
+
+
+def execute_background_job(job, invoke, read_generation, save_progress, read_story, sleep=time.sleep):
+    """Provider orchestration with persisted checkpoints, independent of the phone."""
+    payload = job["payload"]
+    kind = job["kind"]
+    if kind in ("story", "intro", "outro"):
+        from concurrent.futures import ThreadPoolExecutor
+        base = {"roomId": job["room_id"], "movieId": job["movie_id"]}
+        if kind == "story":
+            save_progress("Writing your story…")
+            invoke("micro-scene-story", {**payload, **base, "action": "create", "deferImages": True})
+            # The plan is now saved. Each image is a separate, retryable request.
+            save_progress("Generating intro and epilogue pictures…")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(invoke, "micro-scene-story", {**base, "action": action})
+                           for action in ("retry_intro", "retry_outro")]
+                failures = []
+                for future in futures:
+                    try:
+                        future.result()
+                    except Exception as error:
+                        failures.append(str(error))
+            if failures:
+                raise BackgroundJobFailure("Your story is saved, but a picture could not finish. " + failures[0])
+        else:
+            save_progress("Generating intro picture…" if kind == "intro" else "Generating epilogue picture…")
+            invoke("micro-scene-story", {**base, "action": "retry_intro" if kind == "intro" else "retry_outro"})
+        return {"story": read_story(), "success": True}
+
+    save_progress("Stitching your final movie…" if kind == "stitch" else f"Rendering Scene {job['scene_index']}…")
+    deadline = time.monotonic() + 12 * 60
+    last_submission = 0
+    while time.monotonic() < deadline:
+        record = read_generation()
+        if record and record["status"] == "succeeded":
+            return record["response"]
+        if record and record["status"] == "refunded":
+            result = record.get("response") or {}
+            raise BackgroundJobFailure(result.get("error", "Generation failed. Please retry."), result)
+        # Repeating the same metered ID polls/reconciles the existing generation;
+        # it never starts a second charged render. It also refunds an expired job.
+        if not record and time.monotonic() - last_submission >= 30:
+            try:
+                response = invoke("orchestrate-media", {**payload, "requestId": job["id"]})
+                if response.get("success") is True:
+                    return response
+            except BackgroundJobFailure:
+                raise
+            except Exception:
+                # Ambiguous transport failure: query the same reservation again.
+                pass
+            last_submission = time.monotonic()
+        sleep(3)
+    raise BackgroundJobFailure("Generation could not finish in time. Reopen the movie to check its saved media and retry.")
+
+
+def run_persisted_background_job(data: dict):
+    import requests
+    from datetime import datetime, timezone
+    from supabase import create_client
+    db = create_client(data["supabase_url"], data["service_role_key"])
+    claimed = db.rpc("claim_background_job", {
+        "p_id": data["job_id"], "p_runner_id": data["runner_id"],
+    }).execute().data
+    if not claimed:
+        return {"success": True, "duplicate": True}
+    job = claimed[0]
+    now = lambda: datetime.now(timezone.utc).isoformat()
+
+    def update(values):
+        db.table("background_jobs").update({**values, "updated_at": now()}).eq("id", job["id"]).eq(
+            "runner_id", data["runner_id"]).eq("status", "running").execute()
+
+    def invoke(name, payload):
+        try:
+            response = requests.post(f"{data['supabase_url']}/functions/v1/{name}",
+                headers={"Authorization": f"Bearer {data['access_token']}",
+                         "apikey": data["service_role_key"]}, json=payload, timeout=(15, 145))
+        except requests.RequestException:
+            if name == "micro-scene-story":
+                raise BackgroundJobFailure("The story service connection timed out. Check the saved movie and retry missing pictures.") from None
+            raise
+        try:
+            result = response.json()
+        except ValueError:
+            result = {"error": f"Generation service returned HTTP {response.status_code}"}
+        if not response.ok:
+            # Only media admission can be retried safely through its metered ID.
+            if name == "orchestrate-media" and response.status_code >= 500:
+                raise RuntimeError("Generation service temporarily unavailable")
+            raise BackgroundJobFailure(result.get("error", "Generation failed"), result)
+        return result
+
+    def read_generation():
+        rows = db.table("generation_jobs").select("status,response,created_at").eq("id", job["id"]).execute().data
+        if rows and rows[0]["status"] == "reserved":
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(rows[0]["created_at"].replace("Z", "+00:00"))
+            if age.total_seconds() > 610:
+                db.rpc("reserve_generation", {"p_request_id": job["id"], "p_user_id": job["user_id"],
+                    "p_room_id": job["room_id"], "p_cost": 0 if job["kind"] == "stitch" else 1}).execute()
+        return rows[0] if rows else None
+
+    def read_story():
+        rows = db.table("micro_scene_stories").select("*").eq("room_id", job["room_id"]).eq(
+            "movie_id", job["movie_id"]).execute().data
+        if not rows:
+            raise BackgroundJobFailure("The movie is no longer available")
+        return rows[0]
+
+    try:
+        # A previously admitted media reservation can finish after its original
+        # access token expires. Its immutable job owner and metered ID identify
+        # the saved result; recovering it does not start any new provider work.
+        if job["kind"] not in ("scene", "stitch") or not read_generation():
+            try:
+                actor = db.auth.get_user(data["access_token"]).user
+            except Exception:
+                raise BackgroundJobFailure("Could not confirm your session. Sign in again and retry.") from None
+            if not actor or actor.id != job["user_id"]:
+                raise BackgroundJobFailure("Sign in again to retry this job")
+        result = execute_background_job(job, invoke, read_generation,
+            lambda message: update({"message": message}), read_story)
+        update({"status": "succeeded", "message": "Ready to view", "result": result,
+                "payload": {}, "completed_at": now()})
+        return {"success": True}
+    except BackgroundJobFailure as error:
+        update({"status": "failed", "message": str(error), "result": error.result,
+                "completed_at": now()})
+        return {"success": False}
+    # Unexpected infrastructure errors propagate so Modal retries the same
+    # runner and resumes the saved stage/reservation instead of charging again.
+
+
 # Modal Cloud Webhook & Entrypoint
 if app is not None:
     r2_secret = modal.Secret.from_name("directmemoir-r2")
     stitch_auth_secret = modal.Secret.from_name("directmemoir-stitch-auth")
+
+    @app.function(cpu=0.25, memory=512, timeout=1200, retries=2)
+    def background_job_task(data: dict):
+        return run_persisted_background_job(data)
+
+    @app.function(cpu=0.25, memory=256, timeout=60, secrets=[r2_secret, stitch_auth_secret])
+    @modal.fastapi_endpoint(method="POST")
+    def webhook_background_job(data: dict):
+        require_internal_stitch_key(data.get("internal_stitch_key", ""))
+        # .spawn persists the work on Modal and returns before generation starts.
+        call = background_job_task.spawn({key: data[key] for key in (
+            "job_id", "runner_id", "supabase_url", "service_role_key", "access_token")})
+        return {"success": True, "call_id": call.object_id}
 
     @app.function(cpu=2.0, memory=2048, timeout=600, secrets=[r2_secret])
     def process_song_task(input_audio_url: str, track_id: str, supabase_url: str, service_role_key: str):

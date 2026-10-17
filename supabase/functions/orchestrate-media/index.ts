@@ -899,6 +899,20 @@ async function generateMedia(req: Request): Promise<Response> {
       });
       if (settleError || typeof stitchCount !== "number") throw settleError || new Error("Could not record the stitch");
 
+      // Persist every movie's master before acknowledging completion. A user's
+      // device may be suspended or gone by the time Modal finishes stitching.
+      const { error: finalCutError } = await supabase.from("micro_scene_stories").update({
+        final_cut: {
+          master_video_url: masterVideoUrl, final_video_url: masterVideoUrl,
+          master_watermarked_url: isWatermarked ? masterVideoUrl : null,
+          is_watermarked: isWatermarked, final_stitch_at: new Date().toISOString(),
+          final_stitch_scene_indices: includedSceneIndices,
+          final_stitch_includes_story_cards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
+          restitches_used: Math.max(0, stitchCount - 1),
+        },
+      }).eq("room_id", roomId).eq("movie_id", movieId);
+      if (finalCutError) throw finalCutError;
+
       // The source clip expiry remains separate from the master's 90-day expiry.
       const isPrimaryRoomMovie = movieId === roomId;
       if (isUuid && isPrimaryRoomMovie) {
@@ -937,6 +951,7 @@ async function generateMedia(req: Request): Promise<Response> {
         JSON.stringify({
           success: true,
           isFinal: true,
+          movieId,
           masterVideoUrl,
           masterWatermarkedUrl: isWatermarked ? masterVideoUrl : null,
           is_watermarked: isWatermarked,

@@ -222,7 +222,9 @@ async function generateCard(falKey: string, roomId: string, movieId: string, kin
       image_size: "landscape_16_9",
       num_inference_steps: 4,
       num_images: 1,
-      output_format: "png",
+      // JPEG keeps generated story cards much smaller, which speeds up their
+      // download when users blend a personal picture into a scene.
+      output_format: "jpeg",
       enable_safety_checker: true,
     }),
   });
@@ -523,7 +525,7 @@ Deno.serve(async (req) => {
       analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
       const lessonModerationResponse = await checkText(analysis.outro_moral);
       if (lessonModerationResponse) return lessonModerationResponse;
-      const cards = await Promise.allSettled([
+      const cards = body.deferImages === true ? [] : await Promise.allSettled([
         generateCard(falKey, roomId, movieId, "intro",
           introImagePrompt(analysis.intro_hook, storySeed)),
         generateCard(falKey, roomId, movieId, "outro",
@@ -535,8 +537,8 @@ Deno.serve(async (req) => {
           console.error(`Initial ${index === 0 ? "intro" : "outro"} image generation failed:`, card.reason);
         }
       }
-      const introUrl = cards[0].status === "fulfilled" ? cards[0].value : null;
-      const outroUrl = cards[1].status === "fulfilled" ? cards[1].value : null;
+      const introUrl = cards[0]?.status === "fulfilled" ? cards[0].value : null;
+      const outroUrl = cards[1]?.status === "fulfilled" ? cards[1].value : null;
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,

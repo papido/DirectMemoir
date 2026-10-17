@@ -146,7 +146,7 @@ Deno.serve(async (req: Request) => {
 
     const storyResult = report.target_type === "room" ? { data: null, error: null } : await admin
       .from("micro_scene_stories")
-      .select("room_id, movie_id, scene_clips, intro_image_url, outro_image_url")
+      .select("room_id, movie_id, scene_clips, intro_image_url, outro_image_url, final_cut")
       .eq("room_id", report.room_id).eq("movie_id", movieId).maybeSingle();
     if (storyResult.error) throw storyResult.error;
     const story = storyResult.data as Record<string, any> | null;
@@ -180,6 +180,7 @@ Deno.serve(async (req: Request) => {
     // A stored movie export can contain the reported scene or story-card image.
     // Remove that derived copy as well as the selected source item.
     const exportUrls = new Set<string>();
+    addFields(story?.final_cut || null, ["final_video_url", "master_video_url", "master_watermarked_url"], exportUrls);
     const jobsResult = await admin.from("generation_jobs")
       .select("id, response").eq("room_id", report.room_id).eq("status", "succeeded");
     if (jobsResult.error) throw jobsResult.error;
@@ -200,6 +201,11 @@ Deno.serve(async (req: Request) => {
     await purgeReportedItemMediaCache(Array.from(allUrls));
 
     stage = "clearing reported media references";
+    if (story) {
+      const { error } = await admin.from("micro_scene_stories").update({ final_cut: {} })
+        .eq("room_id", report.room_id).eq("movie_id", movieId);
+      if (error) throw error;
+    }
     if (report.target_type === "photo" && (report.photo_slot === "intro" || report.photo_slot === "outro")) {
       const field = report.photo_slot === "intro" ? "intro_image_url" : "outro_image_url";
       const { error } = await admin.from("micro_scene_stories").update({ [field]: null })

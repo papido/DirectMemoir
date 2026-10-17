@@ -410,6 +410,36 @@ photos from blocking credit deductions or scene reservations with a false
 “Photo safety check required” alert. Newly published images still require safety
 approval.
 
+Movie setup, intro/outro image retries, scene renders, and final stitching use
+persistent `background_jobs` records and a Modal worker. Once the crew page shows
+Processing, users can switch apps or close DirectMemoir. Modal monitors the work
+and saves the results without the phone. Returning to the app refreshes the
+story, artwork, scene clips, and final cut from Supabase. Movie setup saves its
+story plan first, then generates the intro/outro JPEGs in parallel. Failures
+remain visible in the crew page, with retries for story setup and pictures.
+
+Apply `20261017092303_persistent_background_jobs.sql` before deploying this release:
+
+```bash
+supabase db push --linked
+npm run deploy:media
+```
+
+The deploy script includes the new `background-jobs` Edge Function and the Modal
+`webhook_background_job` endpoint. They use the existing shared stitch secret
+(`MODAL_STITCH_SHARED_SECRET`, with the existing R2 key fallback). The default
+worker endpoint uses the current `papido` Modal workspace. If deploying to another
+workspace, set `MODAL_BACKGROUND_JOB_URL` in Supabase to the HTTPS URL Modal prints
+for `webhook_background_job`. Release the updated app JavaScript after the backend.
+The job inputs are readable only by the server; the app can read only its own
+job status/results while it still has crew access. User access tokens are passed
+to the worker during submission and are not saved in the database. Final-cut
+metadata is stored per movie, so completion survives reinstalling the app.
+Where Supabase Cron is enabled, jobs lost for over an hour are marked failed and
+finished job records are removed after seven days. Saved movie media has its
+existing retention period. Supabase stages still have runtime limits; provider
+errors/timeouts are shown as failures rather than successful completion.
+
 Micro-Scene clips are generated and stitched at 480p in a 16:9 frame.
 
 New movies use Friend-Scene only. The New Movie modal accepts a plot, and one

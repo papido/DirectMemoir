@@ -279,7 +279,7 @@ Deno.serve(async (req: Request) => {
     const stories = await rowsIn<Record<string, unknown>>(
       admin,
       "micro_scene_stories",
-      "room_id, movie_id, created_by, intro_title_edited_by, epilogue_edited_by, scene_clips, intro_image_url, outro_image_url",
+      "room_id, movie_id, created_by, intro_title_edited_by, epilogue_edited_by, scene_clips, intro_image_url, outro_image_url, final_cut",
       "room_id",
       roomIds,
       ["room_id", "movie_id"],
@@ -317,6 +317,10 @@ Deno.serve(async (req: Request) => {
         values[field] = null;
       }
       if (Object.keys(values).length) {
+        if (story.final_cut && typeof story.final_cut === "object") {
+          rememberFields(story.final_cut as Record<string, unknown>, ["final_video_url", "master_video_url", "master_watermarked_url"]);
+        }
+        values.final_cut = {};
         storyUpdates.push({ roomId, movieId: String(story.movie_id), values });
       }
     }

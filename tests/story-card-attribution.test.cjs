@@ -141,7 +141,7 @@ test('reported-user cleanup finds a departed text editor and removes their card 
   assert.ok(deleted.objectKeys.includes(introKey));
   assert.ok(deleted.objectKeys.includes(masterKey));
   assert.ok(!deleted.objectKeys.includes(outroKey));
-  assert.deepEqual(JSON.parse(JSON.stringify(updates.find((item) => item.table === 'micro_scene_stories').payload)), { intro_image_url: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(updates.find((item) => item.table === 'micro_scene_stories').payload)), { intro_image_url: null, final_cut: {} });
   assert.equal(updates.find((item) => item.table === 'story_rooms').payload.master_video_url, null);
 });
 
@@ -153,13 +153,16 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
   const story = { created_by: creator, intro_title_edited_by: editor, project_type: 'friend_scene',
     intro_image_url: 'https://media.example/intro.png', outro_image_url: 'https://media.example/outro.png',
     movie_analysis: { intro_title: 'Edited title', outro_moral: 'Shared lesson.' }, scene_clips: {} };
-  let handler, workerPayload;
+  let handler, workerPayload, savedFinalCut;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: creator } } }) },
     rpc: async (name) => ({ data: name === 'get_hidden_crew_members' ? hidden
       : name === 'reserve_movie_stitch' ? { accepted: true } : 1, error: null }),
     from(table) {
+      let update;
       const query = { select: () => query, eq: () => query,
+        update: (values) => { update = values; return query; },
+        then: (resolve) => { if (table === 'micro_scene_stories' && update) savedFinalCut = update.final_cut; return Promise.resolve({ error: null }).then(resolve); },
         maybeSingle: async () => ({ data: table === 'story_rooms'
           ? { id: room, created_by: creator, project_type: 'friend_scene' } : story, error: null }) };
       return query;
@@ -193,6 +196,8 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
     return body;
   };
   assert.equal((await send()).finalStitchIncludesStoryCards, false);
+  assert.equal(savedFinalCut.master_video_url, 'https://media.example/master_film.mp4');
+  assert.equal(savedFinalCut.final_stitch_includes_story_cards, false);
   assert.equal(workerPayload.intro_image_url, null);
   assert.equal(workerPayload.outro_image_url, null);
   hidden = [];

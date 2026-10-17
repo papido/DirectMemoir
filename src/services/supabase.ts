@@ -105,9 +105,10 @@ const invokeGenerationAttempt = async (body: Record<string, unknown>, token: str
   });
   try {
     const outcome = await Promise.race([
-      supabase.functions.invoke("orchestrate-media", {
+      supabase.functions.invoke("background-jobs", {
         headers: { Authorization: `Bearer ${token}` },
-        body,
+        body: body.backgroundJobId ? { jobId: body.backgroundJobId }
+          : { requestId: body.requestId, kind: body.isFinal ? "stitch" : "scene", payload: body },
       }).then((result) => ({ kind: "response" as const, result })),
       resumed,
       timedOut,
@@ -264,6 +265,14 @@ export async function invokeOrchestrateMedia(
       }
 
       if (!error && data?.status === "in_progress") {
+        // An already-running job for this movie may have been submitted from
+        // another screen. Poll its canonical ID after it leaves the active set.
+        if (data.jobId && data.jobId !== requestBody.backgroundJobId) {
+          requestBody = { ...requestBody, requestId: data.jobId, backgroundJobId: data.jobId };
+          await AsyncStorage.setItem(pendingKey, JSON.stringify({
+            startedAt, userId: currentUserId, sceneIndex, body: requestBody,
+          }));
+        }
         await delay(GENERATION_POLL_INTERVAL_MS);
         continue;
       }
