@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import Purchases, {
   CustomerInfo,
@@ -39,6 +39,15 @@ function hasValidPurchaseKey(): boolean {
 }
 
 let isConfigured = false;
+let configuredUserId: string | null = null;
+let deferredUserId: string | null = null;
+let identitySubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+
+function clearDeferredIdentity() {
+  deferredUserId = null;
+  identitySubscription?.remove();
+  identitySubscription = null;
+}
 
 const CREDIT_PRODUCT_IDS: Record<number, { appStore: string; other: string }> =
   {
@@ -115,6 +124,7 @@ export async function setupRevenueCat(appUserID?: string): Promise<void> {
     });
 
     isConfigured = true;
+    configuredUserId = appUserID || null;
     console.log(
       "[RevenueCat] Initialized successfully with entitlement:",
       ENTITLEMENT_ID,
@@ -126,7 +136,24 @@ export async function setupRevenueCat(appUserID?: string): Promise<void> {
 
 // Aliases for compatibility
 export const initRevenueCat = setupRevenueCat;
-export const identifyUser = logInRevenueCat;
+
+/** Profile refreshes must not repeatedly log in or start purchase networking in the background. */
+export async function identifyUser(userId: string): Promise<void> {
+  if (Platform.OS === "web" || isExpoGo) return;
+  clearDeferredIdentity();
+  if (isConfigured && configuredUserId === userId) return;
+  if (AppState.currentState !== "active") {
+    deferredUserId = userId;
+    identitySubscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const nextUserId = deferredUserId;
+      clearDeferredIdentity();
+      if (nextUserId) void identifyUser(nextUserId);
+    });
+    return;
+  }
+  await logInRevenueCat(userId);
+}
 
 /**
  * Log in a user with a specific user identifier (e.g. Supabase Auth UID)
@@ -134,6 +161,7 @@ export const identifyUser = logInRevenueCat;
 export async function logInRevenueCat(
   userId: string,
 ): Promise<CustomerInfo | null> {
+  clearDeferredIdentity();
   if (Platform.OS === "web" || isExpoGo) return null;
 
   if (!isConfigured) {
@@ -142,7 +170,9 @@ export async function logInRevenueCat(
   }
 
   try {
+    if (configuredUserId === userId) return await getCustomerInfo();
     const { customerInfo } = await Purchases.logIn(userId);
+    configuredUserId = userId;
     return customerInfo;
   } catch (error) {
     console.error("[RevenueCat] Error logging in user:", error);
@@ -154,10 +184,13 @@ export async function logInRevenueCat(
  * Log out the current user (resets to anonymous app user ID)
  */
 export async function logOutRevenueCat(): Promise<CustomerInfo | null> {
+  clearDeferredIdentity();
   if (!isConfigured || Platform.OS === "web") return null;
 
   try {
-    return await Purchases.logOut();
+    const info = await Purchases.logOut();
+    configuredUserId = null;
+    return info;
   } catch (error) {
     console.error("[RevenueCat] Error logging out user:", error);
     return null;

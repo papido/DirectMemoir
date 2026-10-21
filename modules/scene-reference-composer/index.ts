@@ -20,6 +20,8 @@ export interface ComposedImage {
 }
 
 interface SceneReferenceComposerNative {
+  beginBackgroundExecution?: () => Promise<void>;
+  endBackgroundExecution?: () => Promise<void>;
   getCapabilities(): Promise<ComposerCapabilities>;
   extractPeople(personUri: string): Promise<ExtractedPerson[]>;
   compose(cutoutUri: string, backgroundUri: string): Promise<ComposedImage>;

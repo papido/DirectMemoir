@@ -12,17 +12,22 @@ function evaluate(path, context) {
   return exports;
 }
 
-test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5-second prompt', async () => {
+for (const mode of ['ready', 'timeout']) test(mode === 'ready'
+  ? 'rendering Scene 4 detects a ready clip promptly with the saved friend format and photo'
+  : 'faster completion checks retain the full provider timeout without resubmitting', async () => {
   const roomId = '30000000-0000-4000-8000-000000000003';
   const actorId = '10000000-0000-4000-8000-000000000001';
   const intro = 'https://media.example/intro.png';
   const original = 'The friend on the left says "Jom, kita pergi!"';
   const story = { project_type: 'friend_scene', scene_clips: {}, intro_image_url: intro };
   let falRequest;
+  let clock = 0;
+  let submissions = 0;
   let handler;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
     rpc: async (name, args) => {
+      if (name === 'get_hidden_crew_members') return { data: [], error: null };
       if (name === 'save_generated_movie_scene') story.scene_clips[String(args.p_scene_index)] = args.p_scene;
       return { data: ['get_moderation_access_for_user', 'get_image_publication_access'].includes(name) ? true : null, error: null };
     },
@@ -55,17 +60,23 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
       return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     }
     if (url.startsWith('https://queue.fal.run/')) {
+      submissions++;
       falRequest = JSON.parse(init.body);
       return Response.json({ status_url: 'https://render.example/status', response_url: 'https://render.example/result' });
     }
-    if (url.endsWith('/status')) return Response.json({ status: 'COMPLETED', response_url: 'https://render.example/result' });
+    if (url.endsWith('/status')) return Response.json({
+      status: mode === 'timeout' || clock < 1200 ? 'IN_PROGRESS' : 'COMPLETED',
+      response_url: 'https://render.example/result',
+    });
     if (url.endsWith('/result')) return Response.json({ video: { url: 'https://render.example/video.mp4' } });
     if (url.endsWith('/video.mp4')) return new Response(new Uint8Array([1, 2, 3]));
     throw new Error(`Unexpected provider call ${url}`);
   };
   const expansion = evaluate('supabase/functions/_shared/friendScenePrompt.ts', { fetch: fakeFetch });
   evaluate('supabase/functions/orchestrate-media/index.ts', {
-    Request, Response, fetch: fakeFetch, setTimeout: (callback) => { callback(); },
+    Request, Response, fetch: fakeFetch,
+    Date: class extends Date { static now() { return clock; } },
+    setTimeout: (callback, delay) => { clock += delay; callback(); },
     console: { log() {}, warn() {}, error() {} },
     Deno: { env: { get: () => 'test-config' }, serve: (fn) => { handler = fn; } },
     require: (path) => {
@@ -87,6 +98,15 @@ test('rendering Scene 4 first uses the saved friend format, intro photo, and a 5
     }),
   }));
   const body = await response.json();
+  assert.equal(submissions, 1, 'status checks must never submit another charged render');
+  if (mode === 'timeout') {
+    assert.equal(response.status, 500);
+    assert.match(body.error, /produced no video URL/);
+    assert.equal(clock, 125000, 'polling more often must not cut the provider processing window short');
+    assert.equal(story.scene_clips['4'], undefined);
+    return;
+  }
+  assert.ok(clock <= 2000, 'a clip ready at 1.2 seconds should be detected by 2 seconds');
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.totalScenes, 4);
   assert.equal(falRequest.duration, 5);

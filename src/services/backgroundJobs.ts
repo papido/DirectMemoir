@@ -46,11 +46,27 @@ export async function enqueueBackgroundJob(kind: BackgroundJobKind, payload: Rec
 }
 
 export async function listBackgroundJobs(roomId: string): Promise<BackgroundJob[]> {
-  const { data, error } = await supabase.from("background_jobs")
-    .select("id,room_id,movie_id,kind,scene_index,status,message,created_at,updated_at")
-    .eq("room_id", roomId).order("created_at", { ascending: false }).limit(30);
-  if (error) throw error;
-  return data || [];
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Job status check timed out"));
+      }, 15_000);
+    });
+    const { data, error } = await Promise.race([
+      Promise.resolve(supabase.from("background_jobs")
+        .select("id,room_id,movie_id,kind,scene_index,status,message,result,created_at,updated_at")
+        .eq("room_id", roomId).order("created_at", { ascending: false }).limit(30)
+        .abortSignal(controller.signal)),
+      timeout,
+    ]);
+    if (error) throw error;
+    return data || [];
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function waitForBackgroundJob(jobId: string): Promise<any> {

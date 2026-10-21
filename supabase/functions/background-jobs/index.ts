@@ -79,6 +79,30 @@ export async function handleBackgroundJob(req: Request): Promise<Response> {
       job = Array.isArray(saved) ? saved[0] : saved;
     }
     if (!job) throw new Error("Could not save background job");
+    // The render can finish even if its worker stops before updating this
+    // checkpoint. Recover only this owner's exact metered request, after all
+    // membership/moderation checks; never submit another provider request.
+    if (["queued", "running"].includes(job.status) && ["scene", "stitch"].includes(kind)) {
+      const { data: generation, error: generationError } = await db.from("generation_jobs")
+        .select("status,response").eq("id", job.id).eq("user_id", auth.user.id)
+        .eq("room_id", room.id).maybeSingle();
+      if (generationError) throw generationError;
+      if (generation?.response && ["succeeded", "refunded"].includes(generation.status)) {
+        const succeeded = generation.status === "succeeded";
+        const now = new Date().toISOString();
+        const { data: recovered, error: recoveryError } = await db.from("background_jobs")
+          .update({ status: succeeded ? "succeeded" : "failed", result: generation.response,
+            message: succeeded ? "Ready to view" : generation.response.error || "Generation failed",
+            ...(succeeded ? { payload: {} } : {}), completed_at: now, updated_at: now })
+          .eq("id", job.id).eq("user_id", auth.user.id).in("status", ["queued", "running"])
+          .select("*").maybeSingle();
+        if (recoveryError) throw recoveryError;
+        // A concurrent deletion or moderation action takes precedence over a
+        // saved result. Do not replay media from an outdated job snapshot.
+        if (!recovered) return reply({ status: "in_progress", jobId: job.id }, 202);
+        job = recovered;
+      }
+    }
     if (job.status === "succeeded") return reply({ ...job.result, jobId: job.id });
     if (job.status === "failed") return reply({ error: job.message, jobId: job.id,
       ...(job.result?.code ? { code: job.result.code } : {}) }, 409);

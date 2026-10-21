@@ -67,8 +67,8 @@ approval.
 ## Provider review findings
 
 The current source uses `fal-ai/flux/schnell` for card images and
-`fal-ai/minimax-h3-turbo/max-turbo/{image-to-video,text-to-video}` for scene video.
-Confirm the deployed function revisions and exact aliases with fal.
+`minimax/h3-max-turbo/{image-to-video,text-to-video}` for scene video.
+Confirm the deployed function revisions with fal.
 
 | Source checked | Finding and required follow-up |
 | --- | --- |

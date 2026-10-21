@@ -234,15 +234,21 @@ support for it; other stages use Apple's default device selection. Processing
 runs off the UI thread. The visible cutout is centered near the bottom of the
 intro background, with its original pose and proportions preserved.
 
-Your Picture is personal to each signed-in user and movie. Originals and combined
-references pass moderation and are stored in the private `personal-scene-pictures`
-Supabase bucket, with owner-only database and Storage access. Signed download
-URLs stay out of shared movie records and caches. Crew members still see generated
-scenes and the completed movie, including the person rendered into them.
+Your Picture is saved on this device, separately for each signed-in user and
+movie. Choosing or removing it requires no upload. Rendering reads the local
+original directly, downloads the generated intro background, and blends the
+selected person into it. Only the final combined reference passes moderation
+and uploads to the private `personal-scene-pictures` Supabase bucket for the
+video provider. Local file paths and signed download URLs stay out of shared
+movie records. Crew members still see generated scenes and the completed movie.
+
+Deploy `orchestrate-media` (`npm run deploy:media`) before reloading this client
+change; it supports the new local-source reference format and older clients.
+Pictures selected on one device are not synced to other devices.
 
 Deploy `20261011101119_private_personal_scene_pictures.sql` and the
 `micro-scene-story`, `r2-upload-url`, and `orchestrate-media` functions together
-with the updated client. Old shared pictures are cleared; users must upload their
+with the updated client. Old shared pictures are cleared; users must choose their
 own picture again because the previous record did not identify its owner.
 Previously public R2 files and already downloaded copies are not erased by this
 migration.
@@ -439,6 +445,26 @@ Where Supabase Cron is enabled, jobs lost for over an hour are marked failed and
 finished job records are removed after seven days. Saved movie media has its
 existing retention period. Supabase stages still have runtime limits; provider
 errors/timeouts are shown as failures rather than successful completion.
+
+On iOS, photo-upload requests, story requests (including Fill Hint prompt
+refreshes), and background-job submissions use file-backed
+native background transfers, so an already-started transfer can continue when
+JavaScript is suspended. The UI receives the result when the app resumes. Image
+preparation and other local work still require the app to run; switching away
+before a transfer starts can pause that preparation. This does not keep arbitrary
+screen loading active in the background or guarantee completion after force-quit.
+
+Scene picture preparation and render admission also request a finite iOS
+background execution window. It ends when the server accepts the render; the
+Modal worker then owns generation. This requires rebuilding the native iOS
+development app (`npx expo run:ios --device`); reloading Expo or running
+`npm run deploy:media` does not update native code. iOS still controls how much
+background execution time it grants, so local preparation may resume on return
+if that allowance expires before the server accepts the request.
+The transfer change uses the existing `expo-file-system` native module. Validate
+on a physical iPhone: switch apps during a photo upload or job submission, return,
+and confirm the saved photo/job appears once, including after a rejected photo
+or interrupted connection.
 
 Micro-Scene clips are generated and stitched at 480p in a 16:9 frame.
 

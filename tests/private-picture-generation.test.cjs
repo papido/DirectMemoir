@@ -12,12 +12,16 @@ function evaluate(path, context) {
   return exports;
 }
 
-for (const mode of ['private', 'forged', 'unapproved-public']) test({
+for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-forged', 'invalid-local']) test({
   private: 'rendering signs only the owner’s composite and saves no private URLs in shared scene data',
   forged: 'rendering rejects another account’s private reference',
   'unapproved-public': 'private references do not bypass moderation for unapproved public images',
+  local: 'a local original renders through its moderated private composite without a saved cloud original',
+  'local-forged': 'a local original cannot authorize another account’s uploaded composite',
+  'invalid-local': 'local reference metadata cannot contain a device file path',
 }[mode], async () => {
-  const forged = mode === 'forged';
+  const forged = mode === 'forged' || mode === 'local-forged';
+  const local = ['local', 'local-forged', 'invalid-local'].includes(mode);
   const unapprovedPublic = mode === 'unapproved-public';
   const publicationChecks = [];
   const roomId = '30000000-0000-4000-8000-000000000003';
@@ -34,6 +38,7 @@ for (const mode of ['private', 'forged', 'unapproved-public']) test({
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
     storage: { from: () => ({ createSignedUrl: async (path) => { assert.equal(path, privatePath); return {data: {signedUrl: signedComposite}}; } }) },
     rpc: async (name, args) => {
+      if (name === 'get_hidden_crew_members') return { data: [], error: null };
       if (name === 'save_generated_movie_scene') story.scene_clips[String(args.p_scene_index)] = args.p_scene;
       if (name === 'get_image_publication_access') {
         publicationChecks.push(args.p_url);
@@ -44,7 +49,10 @@ for (const mode of ['private', 'forged', 'unapproved-public']) test({
     from(table) {
       let update;
       const result = () => {
-        if (table === 'personal_scene_pictures') return {data: {storage_path: sourcePath}};
+        if (table === 'personal_scene_pictures') {
+          assert.equal(local, false, 'local-source renders must not require a cloud original');
+          return {data: {storage_path: sourcePath}};
+        }
         if (table === 'micro_scene_stories') {
           if (update) Object.assign(story, update);
           return { data: story };
@@ -102,10 +110,18 @@ for (const mode of ['private', 'forged', 'unapproved-public']) test({
         character_b_url: unapprovedPublic ? 'https://unapproved.example/photo.jpg' : null },
       turns: [{ id: 'turn_four', turn_index: 4, user_id: actorId, scene_text: original,
         reference_image_urls: [intro], reference_composition: {kind: 'person_composite', intro_image_url: intro,
-          person_image_url: sourcePath, reference_path: privatePath, pipeline_version: 1, instance_id: 1} }],
+          person_image_url: local ? (mode === 'invalid-local' ? 'file:///documents/private-photo.heic'
+            : 'local_picture:40000000-0000-4000-8000-000000000004') : sourcePath,
+          reference_path: privatePath, pipeline_version: local ? 2 : 1, instance_id: 1} }],
     }),
   }));
   const body = await response.json();
+  if (mode === 'invalid-local') {
+    assert.equal(response.status, 500);
+    assert.match(body.error, /combined reference is outdated/);
+    assert.equal(falRequest, undefined);
+    return;
+  }
   if (forged) { assert.equal(response.status, 500); assert.match(body.error, /own private picture/); assert.equal(falRequest, undefined); return; }
   if (unapprovedPublic) {
     assert.equal(response.status, 500);

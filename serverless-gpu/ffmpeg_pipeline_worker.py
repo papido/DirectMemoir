@@ -596,7 +596,7 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
 
     save_progress("Stitching your final movie…" if kind == "stitch" else f"Rendering Scene {job['scene_index']}…")
     deadline = time.monotonic() + 12 * 60
-    last_submission = 0
+    last_submission = None
     while time.monotonic() < deadline:
         record = read_generation()
         if record and record["status"] == "succeeded":
@@ -606,7 +606,9 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
             raise BackgroundJobFailure(result.get("error", "Generation failed. Please retry."), result)
         # Repeating the same metered ID polls/reconciles the existing generation;
         # it never starts a second charged render. It also refunds an expired job.
-        if not record and time.monotonic() - last_submission >= 30:
+        # A fresh sandbox's monotonic clock may start near zero. The first
+        # admission must never wait for the cooldown intended for retries.
+        if not record and (last_submission is None or time.monotonic() - last_submission >= 30):
             try:
                 response = invoke("orchestrate-media", {**payload, "requestId": job["id"]})
                 if response.get("success") is True:
@@ -617,8 +619,15 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
                 # Ambiguous transport failure: query the same reservation again.
                 pass
             last_submission = time.monotonic()
-        sleep(3)
+        sleep(1)
     raise BackgroundJobFailure("Generation could not finish in time. Reopen the movie to check its saved media and retry.")
+
+
+def parse_database_timestamp(value):
+    """Postgres emits 1–6 fractional digits; Python 3.10 fromisoformat rejects some lengths."""
+    from datetime import datetime
+    timestamp_format = "%Y-%m-%dT%H:%M:%S.%f%z" if "." in value else "%Y-%m-%dT%H:%M:%S%z"
+    return datetime.strptime(value.replace("Z", "+00:00"), timestamp_format)
 
 
 def run_persisted_background_job(data: dict):
@@ -661,7 +670,7 @@ def run_persisted_background_job(data: dict):
     def read_generation():
         rows = db.table("generation_jobs").select("status,response,created_at").eq("id", job["id"]).execute().data
         if rows and rows[0]["status"] == "reserved":
-            age = datetime.now(timezone.utc) - datetime.fromisoformat(rows[0]["created_at"].replace("Z", "+00:00"))
+            age = datetime.now(timezone.utc) - parse_database_timestamp(rows[0]["created_at"])
             if age.total_seconds() > 610:
                 db.rpc("reserve_generation", {"p_request_id": job["id"], "p_user_id": job["user_id"],
                     "p_room_id": job["room_id"], "p_cost": 0 if job["kind"] == "stitch" else 1}).execute()

@@ -13,19 +13,66 @@ function run(file, mocks, globals = {}) {
 }
 function client(key = 'appl_valid') {
   let configured = 0;
+  const listeners = new Set();
+  const appState = {
+    currentState: 'active',
+    addEventListener: (_event, listener) => {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    },
+  };
   const purchases = {
     configure: async () => { configured++; },
     getOfferings: async () => ({ current: { availablePackages: [{ product: { identifier: '4cred' } }] } }),
     purchasePackage: async () => ({ transaction: { transactionIdentifier: 'tx-1' } }),
   };
   const store = run('src/services/revenuecat.ts', {
-    'react-native': { Platform: { OS: 'ios', select: x => x.ios } },
+    'react-native': { AppState: appState, Platform: { OS: 'ios', select: x => x.ios } },
     'expo-constants': { __esModule: true, default: { executionEnvironment: 'standalone' }, ExecutionEnvironment: { StoreClient: 'expo' } },
     'react-native-purchases': { __esModule: true, default: purchases, PURCHASES_ERROR_CODE: { PURCHASE_CANCELLED_ERROR: 'cancelled' } },
     'react-native-purchases-ui': {},
   }, { __DEV__: false, process: { env: { EXPO_PUBLIC_REVENUECAT_APPLE_KEY: key } } });
-  return { store, purchases, configured: () => configured };
+  return { store, purchases, configured: () => configured,
+    changeState(state) { appState.currentState = state; [...listeners].forEach(listener => listener(state)); },
+    listeners };
 }
+
+test('render profile refreshes do not repeat purchase identity networking for the same account', async () => {
+  const f = client();
+  f.purchases.logIn = () => assert.fail('same-account profile refresh must not log in again');
+  f.purchases.getCustomerInfo = () => assert.fail('profile refresh does not need purchase information');
+  await f.store.identifyUser('actor');
+  assert.equal(f.configured(), 1);
+  await f.store.identifyUser('actor');
+  f.changeState('background');
+  await f.store.identifyUser('actor');
+  assert.equal(f.listeners.size, 0);
+});
+
+test('background purchase identity syncing waits for foreground and uses the latest account', async () => {
+  const f = client();
+  f.changeState('background');
+  await f.store.identifyUser('old-actor');
+  await f.store.identifyUser('actor');
+  assert.equal(f.configured(), 0);
+  assert.equal(f.listeners.size, 1);
+  let configuredUser;
+  f.purchases.configure = async ({ appUserID }) => { configuredUser = appUserID; };
+  f.changeState('active');
+  await new Promise(setImmediate);
+  assert.equal(configuredUser, 'actor');
+  assert.equal(f.listeners.size, 0);
+});
+
+test('logging out cancels deferred purchase identity syncing', async () => {
+  const f = client();
+  f.changeState('background');
+  await f.store.identifyUser('actor');
+  await f.store.logOutRevenueCat();
+  f.changeState('active');
+  assert.equal(f.configured(), 0);
+  assert.equal(f.listeners.size, 0);
+});
 const pack = { identifier: '4cred', credits: 4 };
 test('iOS credit packs prefer the App Store IDs used by current purchases', async () => {
   const f = client();

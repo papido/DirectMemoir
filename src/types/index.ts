@@ -103,7 +103,7 @@ export interface StoryRoom {
   project_type?: ProjectType;
   scene_count?: number; // Frozen scene count: 3 for legacy Micro-Scenes, 4 for new ones, up to 6 for Friends Highlights
   block_video_urls?: string[]; // Array of 30s milestone video URLs
-  current_block_index?: number; // 1 to 6 for Friends Highlights, 1 to 4 for Micro-Scene
+  current_block_index?: number; // Client-only scene index; not a story_rooms column.
   last_frame_url?: string | null;
   video_expires_at?: string | null;
   video_expired?: boolean;
@@ -167,7 +167,7 @@ export interface SceneReferenceComposition {
   kind: "person_composite";
   intro_image_url: string;
   person_image_url: string;
-  pipeline_version: 1;
+  pipeline_version: 1 | 2;
   instance_id: number;
   /** Private storage path; never persist its signed download URL in crew data. */
   reference_path?: string;

@@ -69,19 +69,24 @@ import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import * as ImagePicker from "expo-image-picker";
 import { checkPromptObscenityLocal } from "../services/contentModeration";
 import { movieSceneCount } from "../utils/movieScenes";
+import { runWhenForeground } from "../utils/runWhenForeground";
+import { acquireBackgroundExecution } from "../services/backgroundExecution";
 import { buildSceneChecklist } from "../utils/sceneChecklist";
 import { useSceneChecklist } from "../hooks/useSceneChecklist";
 import { movieAnalysisScene } from "../utils/movieAnalysis";
 import {
   createMicroSceneStory,
   refreshSoloFriendScene,
-  savePersonalScenePicture,
-  type PersonalScenePicture,
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
 import { PersonSelectionModal } from "../components/PersonSelectionModal";
-import { uploadPrivateSceneReference } from "../services/r2Upload";
+import {
+  loadLocalScenePicture,
+  saveLocalScenePicture,
+  removeLocalScenePicture,
+  type LocalScenePicture,
+} from "../services/localScenePicture";
 import type { ExtractedPerson } from "../../modules/scene-reference-composer";
 import {
   invalidateSceneReferenceCache,
@@ -174,11 +179,13 @@ export const FRIENDS_HIGHLIGHT_THEMES = [
 interface StoryRoomScreenProps {
   room: StoryRoom;
   onBack: () => void;
+  onSceneSubmitted: () => void;
 }
 
 export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   room,
   onBack,
+  onSceneSubmitted,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
   const currentAccountId = useAuthStore(
@@ -259,6 +266,12 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const renderSubmissionRef = React.useRef(false);
   const preparationControllerRef = React.useRef<AbortController | null>(null);
   const mountedRef = React.useRef(true);
+  // After character selection, the submission owns its work independently of
+  // this screen so returning to Film Crew cannot cancel preparation.
+  const submissionHandedOffRef = React.useRef(false);
+  const cancelSubmittedRedirectRef = React.useRef<(() => void) | null>(null);
+  const personPickerPresentedRef = React.useRef(false);
+  const crewRedirectPendingRef = React.useRef(false);
   const [referenceStage, setReferenceStage] =
     useState<SceneReferenceStage | null>(null);
   const [composedReferencePreview, setComposedReferencePreview] = useState<
@@ -303,14 +316,28 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const [personalPicture, setPersonalPicture] = useState<{
     ownerId: string;
     movieId: string;
-    picture: PersonalScenePicture | null;
+    picture: LocalScenePicture | null;
   } | null>(null);
+  const personalPictureRevisionRef = React.useRef(0);
   const ownPicture =
     personalPicture?.ownerId === currentAccountId &&
     personalPicture?.movieId === `${room.id}:${activeMovieId}`
       ? personalPicture.picture
       : null;
   const customIntroImage = ownPicture?.imageUrl || null;
+  useEffect(() => {
+    let cancelled = false;
+    const revision = ++personalPictureRevisionRef.current;
+    setPersonalPicture(null);
+    if (!currentAccountId) return;
+    void loadLocalScenePicture(currentAccountId, room.id, activeMovieId)
+      .then((picture) => {
+        if (!cancelled && revision === personalPictureRevisionRef.current)
+          setPersonalPicture({ ownerId: currentAccountId, movieId: `${room.id}:${activeMovieId}`, picture });
+      })
+      .catch((error) => console.warn("Could not load local scene picture:", error));
+    return () => { cancelled = true; };
+  }, [currentAccountId, room.id, activeMovieId]);
   const loadedIntroImage = generatedIntroImage;
   const referenceCacheScope = `${currentAccountId}:${room.id}:${activeMovieId}`;
   useEffect(
@@ -324,6 +351,16 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     intro: generatedIntroImage,
     person: ownPicture?.referenceId || null,
   });
+
+  const redirectToCrew = () => {
+    if (!mountedRef.current) return;
+    crewRedirectPendingRef.current = true;
+    // iOS must dismiss the native character picker before a stack transition.
+    if (personPickerPresentedRef.current) return;
+    crewRedirectPendingRef.current = false;
+    cancelSubmittedRedirectRef.current?.();
+    cancelSubmittedRedirectRef.current = runWhenForeground(onSceneSubmitted);
+  };
 
   const finishPersonSelection = (id: number | null) => {
     const resolve = personSelectionResolverRef.current;
@@ -341,7 +378,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      preparationControllerRef.current?.abort();
+      crewRedirectPendingRef.current = false;
+      cancelSubmittedRedirectRef.current?.();
+      if (!submissionHandedOffRef.current)
+        preparationControllerRef.current?.abort();
       personSelectionResolverRef.current?.(null);
       personSelectionResolverRef.current = null;
     };
@@ -350,9 +390,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   useEffect(() => {
     const previous = previousReferenceSourcesRef.current;
     if (
-      previous.scope !== referenceCacheScope ||
-      previous.intro !== generatedIntroImage ||
-      previous.person !== (ownPicture?.referenceId || null)
+      !submissionHandedOffRef.current &&
+      (previous.scope !== referenceCacheScope ||
+        previous.intro !== generatedIntroImage ||
+        previous.person !== (ownPicture?.referenceId || null))
     ) {
       preparationControllerRef.current?.abort();
       finishPersonSelection(null);
@@ -1303,6 +1344,13 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     if (useGeneratedIntroOnly) setComposedReferencePreview(null);
     const controller = new AbortController();
     preparationControllerRef.current = controller;
+    let submitted = false;
+    let preparedReferenceReady = false;
+    const submissionCancelled = () =>
+      controller.signal.aborted ||
+      (!mountedRef.current && !submissionHandedOffRef.current) ||
+      useAuthStore.getState().session?.user?.id !== currentAccountId;
+    const releasePreparationTime = await acquireBackgroundExecution();
     try {
       const pictureOwnerId = currentAccountId;
       const renderPicture = isMicroSceneFirst ? ownPicture : null;
@@ -1342,6 +1390,24 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           personImageUrl: renderPicture.imageUrl,
           personReferenceId: renderPicture.referenceId,
           signal: controller.signal,
+          onPersonSelected: () => {
+            if (submissionCancelled()) return;
+            submissionHandedOffRef.current = true;
+            useRoomStore.setState({
+              isGenerating: true,
+              generatingMovieId: activeMovieId,
+              generatingSceneIndex: currentTurnIndex,
+              generationStage: 1,
+              generationProgress: "Preparing your scene…",
+              activeRoom: {
+                ...room,
+                movie_id: activeMovieId,
+                target_scene_index: currentTurnIndex,
+                current_block_index: currentTurnIndex,
+              },
+            });
+            redirectToCrew();
+          },
           selectPerson: (people) =>
             new Promise<number | null>((resolve) => {
               if (controller.signal.aborted || !mountedRef.current) {
@@ -1349,6 +1415,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 return;
               }
               personSelectionResolverRef.current = resolve;
+              personPickerPresentedRef.current = Platform.OS === "ios";
               setPersonChoices(people);
             }),
           onStage: (stage) => {
@@ -1360,14 +1427,19 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               setComposedReferencePreview(uri);
           },
         });
+        if (!(prepared.width > 0 && prepared.height > 0) ||
+            !prepared.imageUrl.startsWith("https://") || !prepared.composition.reference_path) {
+          throw new Error("The prepared scene picture is unavailable. Please try again.");
+        }
+        preparedReferenceReady = true;
         photoForScene = prepared.localUri;
         shotData = {
           ...shotData,
           reference_composition: prepared.composition,
         };
       }
-      if (controller.signal.aborted || !mountedRef.current) return;
-      if (!(await hasReadableImage(photoForScene))) {
+      if (submissionCancelled()) return;
+      if (!preparedReferenceReady && !(await hasReadableImage(photoForScene))) {
         Alert.alert(
           "Invalid Photo",
           "The selected photo cannot be opened. Choose another photo before rendering.",
@@ -1392,7 +1464,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       ) {
         try {
           finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
-          setCharA(finalCharA);
+          if (mountedRef.current) setCharA(finalCharA);
         } catch (err) {
           console.warn("Failed to upload lead character photo on submit:", err);
           Alert.alert(
@@ -1407,7 +1479,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
       if (
         !finalCharA?.startsWith("https://") ||
-        !(await hasReadableImage(finalCharA))
+        (!preparedReferenceReady && !(await hasReadableImage(finalCharA)))
       ) {
         Alert.alert(
           "Invalid Photo",
@@ -1425,7 +1497,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       ) {
         try {
           finalCharB = await uploadReferenceImage(room.id, finalCharB, 11);
-          setCharB(finalCharB);
+          if (mountedRef.current) setCharB(finalCharB);
         } catch (err) {
           console.warn("Failed to upload character B photo on submit:", err);
           Alert.alert(
@@ -1557,15 +1629,19 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             : room.reference_images || [],
       };
 
-      if (controller.signal.aborted || !mountedRef.current) return;
-      setReferenceStage(null);
+      if (submissionCancelled()) return;
+      if (mountedRef.current) setReferenceStage(null);
       const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
-      if (!mountedRef.current) return;
+      submitted = ok;
+      if (submissionCancelled()) return;
       if (ok) {
-        // Always return back to Film Crew screen after submitting video prompt
-        onBack();
+        // Native navigation can be suspended while backgrounded. Preserve the
+        // successful submission redirect until the app can display Film Crew.
+        if (!submissionHandedOffRef.current) {
+          redirectToCrew();
+        }
       } else {
-        setIsSubmittingRender(false);
+        if (mountedRef.current) setIsSubmittingRender(false);
         Alert.alert(
           "Scene Could Not Start",
           useRoomStore.getState().error || "Please try again.",
@@ -1573,17 +1649,16 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
     } catch (error) {
       if (
-        !mountedRef.current ||
-        controller.signal.aborted ||
+        submissionCancelled() ||
         (error instanceof SceneReferenceError && error.code === "CANCELLED")
       )
         return;
-      setComposedReferencePreview(null);
+      if (mountedRef.current) setComposedReferencePreview(null);
       if (
         error instanceof SceneReferenceError &&
         error.code === "UNSUPPORTED"
       ) {
-        setReferenceUnavailableReason(error.message);
+        if (mountedRef.current) setReferenceUnavailableReason(error.message);
       } else if (
         error instanceof SceneReferenceError &&
         error.code === "DOWNLOAD_FAILED"
@@ -1602,6 +1677,23 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         );
       }
     } finally {
+      releasePreparationTime();
+      if (submissionHandedOffRef.current && !submitted) {
+        const state = useRoomStore.getState();
+        if (
+          state.generatingMovieId === activeMovieId &&
+          state.generatingSceneIndex === currentTurnIndex
+        ) {
+          useRoomStore.setState({
+            isGenerating: false,
+            generatingMovieId: null,
+            generatingSceneIndex: null,
+            generationStage: 0,
+            generationProgress: "",
+          });
+        }
+      }
+      submissionHandedOffRef.current = false;
       if (preparationControllerRef.current === controller)
         preparationControllerRef.current = null;
       renderSubmissionRef.current = false;
@@ -1980,17 +2072,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       if (!imageUri) return;
 
       const ownerId = currentAccountId;
-      const uploaded = await uploadPrivateSceneReference(
-        supabase,
-        room.id,
-        imageUri,
-      );
-      if (useAuthStore.getState().session?.user?.id !== ownerId) return;
-      const picture = await savePersonalScenePicture(
-        room.id,
-        activeMovieId,
-        uploaded.referenceId,
-      );
+      if (!ownerId || useAuthStore.getState().session?.user?.id !== ownerId) return;
+      personalPictureRevisionRef.current++;
+      const picture = await saveLocalScenePicture(ownerId, room.id, activeMovieId, imageUri);
       if (useAuthStore.getState().session?.user?.id === ownerId && ownerId) {
         setPersonalPicture({
           ownerId,
@@ -2000,10 +2084,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
     } catch (error) {
       Alert.alert(
-        "Picture Upload Failed",
+        "Could Not Save Picture",
         error instanceof Error
           ? error.message
-          : "Could not upload your picture. Please try again.",
+          : "Could not save your picture on this device. Please try again.",
       );
     } finally {
       setIsSavingCustomIntroImage(false);
@@ -2039,7 +2123,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     setIsSavingCustomIntroImage(true);
     try {
       const ownerId = currentAccountId;
-      await savePersonalScenePicture(room.id, activeMovieId, null);
+      if (!ownerId) return;
+      personalPictureRevisionRef.current++;
+      await removeLocalScenePicture(ownerId, room.id, activeMovieId);
       if (useAuthStore.getState().session?.user?.id === ownerId)
         setPersonalPicture(null);
     } catch (error) {
@@ -2481,15 +2567,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                         backgroundColor: THEME.colors.surfaceSubtle,
                       }}
                       resizeMode="cover"
-                      accessibilityLabel="Your uploaded intro picture"
+                      accessibilityLabel="Your saved picture"
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.modalSelectedBadgeText}>
                         Your Picture
                       </Text>
                       <Text style={styles.modalSelectedSubText}>
-                        Only you can see this picture. It will be used in your
-                        scene.
+                        Saved on this device for your scenes.
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -2607,7 +2692,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                       }}
                     >
                       {isSavingCustomIntroImage
-                        ? "Uploading picture..."
+                        ? "Saving picture..."
                         : "Add Your Picture"}
                     </Text>
                   </TouchableOpacity>
@@ -3033,6 +3118,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         people={personChoices}
         onSelect={finishPersonSelection}
         onCancel={cancelReferencePreparation}
+        onDismiss={() => {
+          personPickerPresentedRef.current = false;
+          if (crewRedirectPendingRef.current) redirectToCrew();
+        }}
       />
 
       <Modal

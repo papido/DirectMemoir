@@ -65,6 +65,7 @@ export async function prepareSceneReference(options: {
   personReferenceId: string;
   signal: AbortSignal;
   selectPerson: (people: ExtractedPerson[]) => Promise<number | null>;
+  onPersonSelected?: () => void;
   onStage: (stage: SceneReferenceStage) => void;
   onPreview: (uri: string) => void;
 }): Promise<PreparedReference> {
@@ -78,10 +79,13 @@ export async function prepareSceneReference(options: {
   if (!capabilities.supported || !NativeComposer) {
     throw new SceneReferenceError("UNSUPPORTED", capabilities.reason || "Picture blending is unavailable on this device.");
   }
-  const key = JSON.stringify([scope, introImageUrl, options.personReferenceId, 1]);
+  const localSource = /^local_picture:[0-9a-f-]{36}$/i.test(options.personReferenceId);
+  const pipelineVersion = localSource ? 2 : 1;
+  const key = JSON.stringify([scope, introImageUrl, options.personReferenceId, pipelineVersion]);
   const cached = cache.get(key);
   if (cached && (await FileSystem.getInfoAsync(cached.reference.localUri)).exists) {
     checkCancelled();
+    options.onPersonSelected?.();
     options.onPreview(cached.reference.localUri);
     return cached.reference;
   }
@@ -192,7 +196,15 @@ export async function prepareSceneReference(options: {
     };
     options.onStage("Downloading pictures…");
     // Download sequentially so finally cannot clean up a still-running sibling.
-    const personUri = await download(personImageUrl, "person");
+    let personUri: string;
+    if (localSource) {
+      if (!personImageUrl.startsWith("file://") || !(await FileSystem.getInfoAsync(personImageUrl)).exists) {
+        throw new Error("Your picture is no longer on this device. Choose it again.");
+      }
+      personUri = personImageUrl;
+    } else {
+      personUri = await download(personImageUrl, "person");
+    }
     const backgroundUri = await download(introImageUrl, "background");
     options.onStage("Extracting person…");
     const people = await NativeComposer.extractPeople(personUri);
@@ -211,6 +223,7 @@ export async function prepareSceneReference(options: {
     }
     const selected = people.find((person) => person.id === selectedId);
     if (!selected) throw new Error("The selected person is unavailable. Try again.");
+    options.onPersonSelected?.();
     options.onStage("Combining pictures…");
     const combined = await NativeComposer.compose(selected.uri, backgroundUri);
     outputUri = combined.uri;
@@ -227,7 +240,7 @@ export async function prepareSceneReference(options: {
       height: combined.height,
       composition: {
         kind: "person_composite", intro_image_url: introImageUrl,
-        person_image_url: options.personReferenceId, pipeline_version: 1, instance_id: selectedId,
+        person_image_url: options.personReferenceId, pipeline_version: pipelineVersion, instance_id: selectedId,
         reference_path: uploaded.referenceId,
       },
     };

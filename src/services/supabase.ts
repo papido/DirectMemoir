@@ -5,6 +5,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient } from "@supabase/supabase-js";
 import { AppState, Platform } from "react-native";
 import { uploadLocalMediaToR2 } from "./r2Upload";
+import { createBackgroundTransferFetch } from "./backgroundTransfer";
+import { subscribeToBackgroundJobResult, type BackgroundJobResult } from "./backgroundJobResults";
+import { acquireBackgroundExecution } from "./backgroundExecution";
 
 // Environment variables or fallback defaults for zero-friction setup
 const SUPABASE_URL =
@@ -13,6 +16,7 @@ const SUPABASE_URL =
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  global: { fetch: createBackgroundTransferFetch(SUPABASE_URL) },
   auth: {
     storage: AsyncStorage,
     autoRefreshToken: true,
@@ -44,7 +48,7 @@ if (Platform.OS !== "web") {
 }
 
 const GENERATION_RECOVERY_TIMEOUT_MS = 15 * 60 * 1000;
-const GENERATION_POLL_INTERVAL_MS = 3_000;
+const GENERATION_POLL_INTERVAL_MS = 1_000;
 const GENERATION_REQUEST_WAKE_MS = 60_000;
 export const GENERATION_PENDING_LIFETIME_MS = 2 * 60 * 60 * 1000;
 export const GENERATION_PENDING_PREFIX = "@cinerelay_pending_generation_";
@@ -84,7 +88,10 @@ export const isFunctionsFetchError = (error: unknown): boolean => {
 // A native request may never settle after the app has been suspended. On
 // foreground return (or a long foreground wait), retry with the same request
 // ID so the server returns the existing job instead of starting another one.
-const invokeGenerationAttempt = async (body: Record<string, unknown>, token: string) => {
+const invokeGenerationAttempt = async (
+  body: Record<string, unknown>,
+  savedResult: Promise<{ kind: "response"; result: BackgroundJobResult }>,
+) => {
   let wasBackgrounded = AppState.currentState !== "active";
   let resolveResumed: (value: { kind: "resumed" }) => void = () => {};
   const resumed = new Promise<{ kind: "resumed" }>((resolve) => {
@@ -105,11 +112,17 @@ const invokeGenerationAttempt = async (body: Record<string, unknown>, token: str
   });
   try {
     const outcome = await Promise.race([
-      supabase.functions.invoke("background-jobs", {
-        headers: { Authorization: `Bearer ${token}` },
-        body: body.backgroundJobId ? { jobId: body.backgroundJobId }
-          : { requestId: body.requestId, kind: body.isFinal ? "stitch" : "scene", payload: body },
-      }).then((result) => ({ kind: "response" as const, result })),
+      (async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) throw new Error("Sign in before generating.");
+        const result = await supabase.functions.invoke("background-jobs", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          body: body.backgroundJobId ? { jobId: body.backgroundJobId }
+            : { requestId: body.requestId, kind: body.isFinal ? "stitch" : "scene", payload: body },
+        });
+        return { kind: "response" as const, result };
+      })(),
+      savedResult,
       resumed,
       timedOut,
     ]);
@@ -146,6 +159,7 @@ export async function invokeOrchestrateMedia(
     outroJpegBase64: string;
   },
 ) {
+  const releaseAdmissionTime = await acquireBackgroundExecution();
   const requestId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(
     /[xy]/g,
     (c) => {
@@ -172,6 +186,7 @@ export async function invokeOrchestrateMedia(
   try {
     currentUserId = (await supabase.auth.getSession()).data.session?.user.id;
   } catch (error) {
+    releaseAdmissionTime();
     appStateSubscription?.remove();
     throw error;
   }
@@ -225,23 +240,33 @@ export async function invokeOrchestrateMedia(
     console.warn("Could not restore pending generation:", storageError);
   }
 
+  let unsubscribeFromResult: (() => void) | undefined;
+  let resolveSavedResult: (value: { kind: "response"; result: BackgroundJobResult }) => void = () => {};
+  const savedResult = new Promise<{ kind: "response"; result: BackgroundJobResult }>((resolve) => {
+    resolveSavedResult = resolve;
+  });
+  const watchResult = (jobId: string) => {
+    unsubscribeFromResult?.();
+    unsubscribeFromResult = subscribeToBackgroundJobResult(jobId, (result) => {
+      resolveSavedResult({ kind: "response", result });
+    });
+  };
+  watchResult(String(requestBody.backgroundJobId || requestBody.requestId));
+
+  let firstAttempt = true;
   try {
     while (true) {
-      await waitForForeground();
+      // Submit new work immediately, even if preparation finished after the
+      // app became inactive. Only subsequent UI polling waits for foreground.
+      if (!firstAttempt || requestBody.backgroundJobId) await waitForForeground();
+      firstAttempt = false;
       if (Date.now() >= recoveryDeadline) break;
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error("Sign in before generating.");
-      }
-
       let data: any;
       let error: any;
       try {
         const attempt = await invokeGenerationAttempt(
           requestBody,
-          session.access_token,
+          savedResult,
         );
         if (attempt.wasBackgrounded) {
           recoveryDeadline = Date.now() + GENERATION_RECOVERY_TIMEOUT_MS;
@@ -252,6 +277,9 @@ export async function invokeOrchestrateMedia(
         if (attempt.kind === "timed_out") continue;
         data = attempt.result.data;
         error = attempt.result.error;
+        if (!error && (data?.status === "in_progress" || data?.success === true)) {
+          releaseAdmissionTime();
+        }
       } catch (transportError) {
         if (
           isFunctionsFetchError(transportError) &&
@@ -269,6 +297,7 @@ export async function invokeOrchestrateMedia(
         // another screen. Poll its canonical ID after it leaves the active set.
         if (data.jobId && data.jobId !== requestBody.backgroundJobId) {
           requestBody = { ...requestBody, requestId: data.jobId, backgroundJobId: data.jobId };
+          watchResult(data.jobId);
           await AsyncStorage.setItem(pendingKey, JSON.stringify({
             startedAt, userId: currentUserId, sceneIndex, body: requestBody,
           }));
@@ -343,12 +372,11 @@ export async function invokeOrchestrateMedia(
         throw error;
       }
 
-      const { useAuthStore } = await import("../stores/authStore");
-      try {
-        await useAuthStore.getState().refreshProfile();
-      } catch (profileError) {
-        console.warn("Could not refresh credits after generation:", profileError);
-      }
+      // The completed video must not wait for profile networking or purchase
+      // identification, which may still be recovering after app suspension.
+      void import("../stores/authStore")
+        .then(({ useAuthStore }) => useAuthStore.getState().refreshProfile())
+        .catch((profileError) => console.warn("Could not refresh credits after generation:", profileError));
       await AsyncStorage.removeItem(pendingKey).catch((storageError) =>
         console.warn("Could not clear completed generation:", storageError)
       );
@@ -375,6 +403,8 @@ export async function invokeOrchestrateMedia(
     console.error("🔴 [orchestrate-media] Edge function invoke error:", err);
     throw err;
   } finally {
+    releaseAdmissionTime();
+    unsubscribeFromResult?.();
     appStateSubscription?.remove();
   }
 }

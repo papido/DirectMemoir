@@ -3,13 +3,14 @@ import { Image, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } fr
 import type { ExtractedPerson } from "../../modules/scene-reference-composer";
 import { THEME } from "../constants/theme";
 
-export function PersonSelectionModal({ people, onSelect, onCancel }: {
+export function PersonSelectionModal({ people, onSelect, onCancel, onDismiss }: {
   people: ExtractedPerson[];
   onSelect: (id: number) => void;
   onCancel: () => void;
+  onDismiss?: () => void;
 }) {
   return (
-    <Modal visible={people.length > 0} transparent animationType="none" onRequestClose={onCancel}>
+    <Modal visible={people.length > 0} transparent animationType="none" onRequestClose={onCancel} onDismiss={onDismiss}>
       <View style={styles.backdrop}>
         <View style={styles.card}>
           <Text style={styles.title}>Choose Your Person</Text>

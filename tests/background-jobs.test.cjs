@@ -81,15 +81,20 @@ test('background jobs enforce owner reads, private input, atomic admission and a
   } finally { await db.close(); }
 });
 
-function admissionFixture({ member = true, status = 'queued' } = {}) {
+function admissionFixture({ member = true, status = 'queued', generation = null, recoveryWins = true } = {}) {
   let handler;
   const dispatches = [];
   const jobs = [];
+  const recoveries = [];
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: user } }, error: null }) },
     from(table) {
-      const query = { select: () => query, eq: () => query,
-        maybeSingle: async () => ({ data: table === 'story_rooms' ? { id: room, created_by: other }
+      let updated;
+      const query = { select: () => query, eq: () => query, in: () => query,
+        update: (values) => { updated = values; recoveries.push(values); return query; },
+        maybeSingle: async () => ({ data: updated ? (recoveryWins ? { id, ...updated } : null)
+          : table === 'generation_jobs' ? generation
+          : table === 'story_rooms' ? { id: room, created_by: other }
           : table === 'background_jobs' ? { id, room_id: room, movie_id: 'movie_1', kind: 'stitch', scene_index: 0,
             status, message: 'Working', result: { success: true } }
           : member ? { user_id: user } : null, error: null }) };
@@ -109,7 +114,7 @@ function admissionFixture({ member = true, status = 'queued' } = {}) {
     fetch: async (url, options) => { dispatches.push(JSON.parse(options.body)); return Response.json({ success: true }); },
     Deno: { serve: (fn) => { handler = fn; }, env: { get: () => 'configured' } },
   });
-  return { jobs, dispatches, send: (poll = false) => handler(new Request('https://example.invalid', {
+  return { jobs, dispatches, recoveries, send: (poll = false) => handler(new Request('https://example.invalid', {
     method: 'POST', headers: { Authorization: 'Bearer actor-token' },
     body: JSON.stringify(poll ? { jobId: id } : { requestId: id, kind: 'stitch', payload: {
       roomId: room, movieId: 'movie_1', exportClean: true, isFinal: false,
@@ -139,7 +144,34 @@ test('job admission requires crew membership and only acknowledges a durable spa
   assert.equal(polling.dispatches.length, 0);
 });
 
-function clientFixture(initialState, read) {
+test('polling recovers a completed render after its background worker crashed without spawning work', async () => {
+  const fixture = admissionFixture({ status: 'running', generation: {
+    status: 'succeeded', response: { success: true, blockVideoUrl: 'saved-scene.mp4' },
+  } });
+  const response = await fixture.send(true);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).blockVideoUrl, 'saved-scene.mp4');
+  assert.equal(fixture.dispatches.length, 0);
+  assert.equal(fixture.jobs.length, 0);
+  assert.equal(fixture.recoveries[0].status, 'succeeded');
+});
+
+test('recovery preserves a refund and cannot replay media after a concurrent removal', async () => {
+  const refunded = admissionFixture({ status: 'running', generation: {
+    status: 'refunded', response: { error: 'Timed out', code: 'generation_timeout_refunded' },
+  } });
+  const response = await refunded.send(true);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, 'generation_timeout_refunded');
+  assert.equal(refunded.dispatches.length, 0);
+  const removed = admissionFixture({ status: 'running', recoveryWins: false, generation: {
+    status: 'succeeded', response: { success: true, blockVideoUrl: 'removed.mp4' },
+  } });
+  assert.equal((await (await removed.send(true)).json()).blockVideoUrl, undefined);
+  assert.equal(removed.dispatches.length, 0);
+});
+
+function clientFixture(initialState, read, timers = { setTimeout, clearTimeout }) {
   const listeners = new Set();
   const appState = { currentState: initialState, addEventListener: (_event, callback) => {
     listeners.add(callback);
@@ -151,20 +183,38 @@ function clientFixture(initialState, read) {
     auth: { getSession: async () => ({ data: { session: { expires_at: Math.floor(Date.now() / 1000) + 3600 } } }) },
     functions: { invoke: async (name, options) => { invocations.push([name, options.body]); return { data: { jobId: id } }; } },
     from: () => {
-      const query = { select: () => query, eq: () => query, maybeSingle: () => read(++reads) };
+      const query = { select: () => query, eq: () => query, maybeSingle: () => read(++reads),
+        order: () => query, limit: () => query, abortSignal: (signal) => read(++reads, signal) };
       return query;
     },
   };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/services/backgroundJobs.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports, console, setTimeout, clearTimeout,
+  }).outputText, { exports, console, ...timers, AbortController,
     require: (path) => path === 'react-native' ? { AppState: appState, Platform: { OS: 'ios' } } : { supabase: db } });
   return { service: exports, invocations, reads: () => reads, emit: (state) => {
     appState.currentState = state;
     [...listeners].forEach((callback) => callback(state));
   } };
 }
+
+test('a stalled status refresh times out and the next refresh can read the confirmed result', async () => {
+  let timeout;
+  let signal;
+  const fixture = clientFixture('active', (attempt, nextSignal) => {
+    signal = nextSignal;
+    return attempt === 1 ? new Promise(() => {})
+      : Promise.resolve({ data: [{ id, status: 'succeeded', result: { blockVideoUrl: 'scene.mp4' } }] });
+  }, { setTimeout: (callback) => { timeout = callback; return 1; }, clearTimeout: () => {} });
+  const pending = fixture.service.listBackgroundJobs(room);
+  timeout();
+  await assert.rejects(pending, /status check timed out/);
+  assert.equal(signal.aborted, true);
+  const jobs = await fixture.service.listBackgroundJobs(room);
+  assert.equal(jobs[0].result.blockVideoUrl, 'scene.mp4');
+  assert.equal(fixture.reads(), 2);
+});
 
 test('a suspended client reads the saved result when returning to the app', async () => {
   const fixture = clientFixture('background', () => Promise.resolve({ data: { status: 'succeeded', result: { story: 'saved story' } } }));

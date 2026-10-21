@@ -1247,7 +1247,6 @@ export const useRoomStore = create<RoomState>((set, get) => {
           try {
             const charUpdate: Record<string, any> = {
               status: nextStatus,
-              current_block_index: currentTurnNumber,
             };
             if (updatedRoom.character_a_url !== undefined)
               charUpdate.character_a_url = updatedRoom.character_a_url;
@@ -1259,10 +1258,15 @@ export const useRoomStore = create<RoomState>((set, get) => {
               charUpdate.character_b_desc = updatedRoom.character_b_desc;
             if (updatedRoom.reference_images !== undefined)
               charUpdate.reference_images = updatedRoom.reference_images;
-            await supabase
+            void supabase
               .from("story_rooms")
               .update(charUpdate)
-              .eq("id", activeRoom.id);
+              .eq("id", activeRoom.id)
+              .then(({ error }) => {
+                if (error) console.warn("Failed to sync character info to story_rooms:", error);
+              }, (charSyncErr) => {
+                console.warn("Failed to sync character info to story_rooms:", charSyncErr);
+              });
           } catch (charSyncErr) {
             console.warn(
               "Failed to sync character info to story_rooms:",
@@ -1402,7 +1406,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         if (!edgeData?.blockVideoUrl) {
           throw new Error(
             edgeData?.error ||
-              "fal-ai/minimax-h3-turbo/max-turbo did not return a video clip. Generation canceled.",
+              "minimax/h3-max-turbo did not return a video clip. Generation canceled.",
           );
         }
 
@@ -1508,48 +1512,51 @@ export const useRoomStore = create<RoomState>((set, get) => {
           return t;
         });
 
-        // Persist to story_rooms and story_turns in Supabase if valid UUID room
-        if (targetRoomId && !targetRoomId.startsWith("room_")) {
-          try {
-            if (isPrimaryRoomMovie) {
-              await supabase
-                .from("story_rooms")
-                .update({
-                  final_video_url: isFinal
-                    ? edgeData?.masterVideoUrl || currentClipVideo
-                    : targetRoom?.final_video_url || null,
-                  master_video_url: isFinal
-                    ? edgeData?.masterVideoUrl || currentClipVideo
-                    : targetRoom?.master_video_url || null,
+        // The server already saved the generated scene. These compatibility
+        // updates must not hold the ready video behind resumed networking.
+        void (async () => {
+          if (targetRoomId && !targetRoomId.startsWith("room_")) {
+            try {
+              if (isPrimaryRoomMovie) {
+                await supabase
+                  .from("story_rooms")
+                  .update({
+                    final_video_url: isFinal
+                      ? edgeData?.masterVideoUrl || currentClipVideo
+                      : targetRoom?.final_video_url || null,
+                    master_video_url: isFinal
+                      ? edgeData?.masterVideoUrl || currentClipVideo
+                      : targetRoom?.master_video_url || null,
+                    ...(extractedLastFrame
+                      ? { last_frame_url: extractedLastFrame }
+                      : {}),
+                  })
+                  .eq("id", targetRoomId);
+              }
+
+              // story_turns belongs to the original room movie. Later short
+              // movies keep their turns in their own cached movie entry.
+              if (isPrimaryRoomMovie) {
+                const updatePayload: Record<string, any> = {
+                  clip_video_url: currentClipVideo,
+                  shot_1_video_url: shot1Video,
+                  shot_2_video_url: shot2Video,
+                  generated_at: generatedAt,
                   ...(extractedLastFrame
                     ? { last_frame_url: extractedLastFrame }
                     : {}),
-                })
-                .eq("id", targetRoomId);
+                };
+                await supabase
+                  .from("story_turns")
+                  .update(updatePayload)
+                  .eq("room_id", targetRoomId)
+                  .eq("turn_index", sceneNum);
+              }
+            } catch (syncErr) {
+              console.warn("Supabase turn clip sync warning:", syncErr);
             }
-
-            // story_turns belongs to the original room movie. Later short
-            // movies keep their turns in their own cached movie entry.
-            if (isPrimaryRoomMovie) {
-              const updatePayload: Record<string, any> = {
-                clip_video_url: currentClipVideo,
-                shot_1_video_url: shot1Video,
-                shot_2_video_url: shot2Video,
-                generated_at: generatedAt,
-                ...(extractedLastFrame
-                  ? { last_frame_url: extractedLastFrame }
-                  : {}),
-              };
-              await supabase
-                .from("story_turns")
-                .update(updatePayload)
-                .eq("room_id", targetRoomId)
-                .eq("turn_index", sceneNum);
-            }
-          } catch (syncErr) {
-            console.warn("Supabase turn clip sync warning:", syncErr);
           }
-        }
+        })();
 
         const isMovieComplete = isFinal && Boolean(edgeData?.masterVideoUrl);
 

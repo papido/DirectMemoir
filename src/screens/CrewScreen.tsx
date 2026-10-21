@@ -634,6 +634,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const deletedShortMovieIdsRef = useRef(new Map<string, Set<string>>());
   const [isShortMoviesDropdownOpen, setIsShortMoviesDropdownOpen] =
     useState(false);
+  useEffect(() => {
+    if (shortMovies.length === 0) setIsShortMoviesDropdownOpen(false);
+  }, [shortMovies.length]);
   const [generatingOutroMovieIdLocal, setGeneratingOutroMovieId] = useState<
     string | null
   >(null);
@@ -653,12 +656,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const resumedRequestIdRef = useRef<string | null>(null);
   const [expirationNow, setExpirationNow] = useState(() => Date.now());
   const backgroundJobs = useBackgroundJobs(selectedRoom?.id, currentUser?.id);
-  const activeBackgroundJobs = backgroundJobs.filter((job) => ["queued", "running"].includes(job.status));
-  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const activeBackgroundJobs = React.useMemo(
+    () => backgroundJobs.filter((job) => ["queued", "running"].includes(job.status)),
+    [backgroundJobs],
+  );
+  const activeSetupJob = activeBackgroundJobs.find((job) => job.kind === "story");
+  const pendingMovieSetupJob = activeSetupJob &&
+    !shortMovies.some((movie) => movie.id === activeSetupJob.movie_id && movie.story)
+    ? activeSetupJob
+    : null;
   const selectedBackgroundMovieId = selectedMovieId || shortMovies[0]?.id || selectedRoom?.id;
   const isStitching = isStitchingLocal || activeBackgroundJobs.some((job) => job.kind === "stitch" && job.movie_id === selectedBackgroundMovieId);
-  const generatingIntroMovieId = generatingIntroMovieIdLocal || activeBackgroundJobs.find((job) => ["intro", "story"].includes(job.kind))?.movie_id || null;
-  const generatingOutroMovieId = generatingOutroMovieIdLocal || activeBackgroundJobs.find((job) => ["outro", "story"].includes(job.kind))?.movie_id || null;
+  const generatingIntroMovieId = generatingIntroMovieIdLocal || activeBackgroundJobs.find((job) =>
+    job.movie_id === selectedBackgroundMovieId && ["intro", "story"].includes(job.kind))?.movie_id || null;
+  const generatingOutroMovieId = generatingOutroMovieIdLocal || activeBackgroundJobs.find((job) =>
+    job.movie_id === selectedBackgroundMovieId && ["outro", "story"].includes(job.kind))?.movie_id || null;
 
   // Keep carousel retention labels in sync as the remaining duration changes.
   useEffect(() => {
@@ -1461,6 +1473,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
+  const isIntroImageGenerating = generatingIntroMovieIdLocal === currentMovie.id ||
+    activeBackgroundJobs.some((job) => job.movie_id === currentMovie.id &&
+      (job.kind === "intro" || (job.kind === "story" && !currentMovie.story?.intro_image_url)));
+  const isOutroImageGenerating = generatingOutroMovieIdLocal === currentMovie.id ||
+    activeBackgroundJobs.some((job) => job.movie_id === currentMovie.id &&
+      (job.kind === "outro" || (job.kind === "story" && !currentMovie.story?.outro_image_url)));
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -2150,7 +2168,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   );
 
   const canCreateNewMovie =
-    !activeBackgroundJobs.some((job) => job.kind === "story") &&
+    !activeSetupJob &&
     !isGenerating &&
     !isStitching &&
     (shortMovies.length === 0 ||
@@ -2543,10 +2561,49 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       (!storeState.generatingMovieId ||
         storeState.generatingMovieId === movie.id);
     const movieIsStitching = isStitching && currentMovie.id === movie.id;
-    if (movieIsGenerating || movieIsStitching || deletingMovieId) {
+    const movieHasActiveJob = activeBackgroundJobs.some(
+      (job) => job.movie_id === movie.id,
+    );
+    if (
+      movieIsGenerating ||
+      movieIsStitching ||
+      movieHasActiveJob ||
+      deletingMovieId
+    ) {
       Alert.alert(
         "Movie Busy",
         "Wait for this movie's render or stitch to finish before deleting it.",
+      );
+      return;
+    }
+
+    const sceneFourTurns = [
+      ...(movie.turns || []),
+      ...Object.values(movie.story?.scene_clips || {}),
+      ...(currentMovie.id === movie.id ? activeTurns : []),
+    ];
+    const sceneFourFinished = Boolean(
+      sceneFourTurns.some(
+        (turn) =>
+          turn.turn_index === 4 &&
+          movieClipUrlForScene(
+            turn.clip_video_url,
+            selectedRoom.id,
+            movie.id,
+            4,
+          ),
+      ) ||
+        movieSceneBlockUrl(
+          movie.block_video_urls || [],
+          selectedRoom.id,
+          movie.id,
+          4,
+        ),
+    );
+    if (!sceneFourFinished) {
+      Alert.alert(
+        "Finish Scene 4 First",
+        "You can delete this movie after Scene 4 has finished rendering.",
       );
       return;
     }
@@ -2582,6 +2639,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
               deletedIds.add(movie.id);
               deletedShortMovieIdsRef.current.set(selectedRoom.id, deletedIds);
               setShortMovies(updated);
+              if (updated.length === 0) setIsShortMoviesDropdownOpen(false);
               // Persist removal before room/store updates trigger a reload from cache.
               try {
                 await AsyncStorage.setItem(
@@ -3104,14 +3162,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     if (!selectedRoom) return;
     if (!canCreateNewMovie) {
       Alert.alert(
-        isGenerating || isStitching
-          ? "Movie Still Rendering"
-          : "Finish Current Movie",
-        isGenerating || isStitching
-          ? "Please wait for the current render or stitch to finish."
-          : isFriendsHighlights
-            ? "Complete all Friends scenes before creating a new movie or delete it."
-            : "Generate the current short movie's final stitch or delete it.",
+        activeSetupJob
+          ? "Movie Setup in Progress"
+          : isGenerating || isStitching
+            ? "Movie Still Rendering"
+            : "Finish Current Movie",
+        activeSetupJob
+          ? "Your short movie is being prepared. Its scenes and pictures will appear here when ready."
+          : isGenerating || isStitching
+            ? "Please wait for the current render or stitch to finish."
+            : isFriendsHighlights
+              ? "Complete all Friends scenes before creating a new movie or delete it."
+              : "Generate the current short movie's final stitch or delete it.",
         [{ text: "Got it" }],
       );
       return;
@@ -3333,32 +3395,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         keyboardShouldPersistTaps="handled"
       >
         {/* Selected Room Content Area (Below Horizontal Crew Rooms Bar) */}
-        {selectedRoom && [...activeBackgroundJobs, ...backgroundJobs.filter((job) =>
-          !["queued", "running"].includes(job.status) &&
-          !activeBackgroundJobs.some((active) => active.movie_id === job.movie_id)).slice(0, 1)].map((job) => (
-          <View key={job.id} style={{ backgroundColor: THEME.colors.surface, padding: 14, marginBottom: 10, borderRadius: 12 }}>
-            <TouchableOpacity onPress={() => setSelectedMovieId(job.movie_id)}>
-              <Text style={{ color: THEME.colors.text, fontWeight: "700" }}>
-                {job.kind === "story" ? "Movie setup" : job.kind === "stitch" ? "Final stitch" : job.kind === "scene" ? `Scene ${job.scene_index}` : job.kind === "intro" ? "Intro picture" : "Epilogue picture"}
-                {job.status === "succeeded" ? " · Ready" : job.status === "failed" ? " · Could not finish" : " · Processing"}
-              </Text>
-              <Text style={{ color: THEME.colors.textDim, marginTop: 4 }}>{job.message}</Text>
-              {["queued", "running"].includes(job.status) && <Text style={{ color: THEME.colors.textDim, marginTop: 4 }}>You can leave the app. Come back to see the result.</Text>}
-            </TouchableOpacity>
-            {job.status === "failed" && ["story", "intro", "outro"].includes(job.kind) && (
-              <TouchableOpacity disabled={retryingJobId === job.id} style={{ marginTop: 10 }} onPress={async () => {
-                setRetryingJobId(job.id);
-                try {
-                  await enqueueBackgroundJob(job.kind, { roomId: job.room_id, movieId: job.movie_id }, job.id);
-                } catch (error) {
-                  Alert.alert("Could Not Retry", error instanceof Error ? error.message : "Please try again.");
-                } finally { setRetryingJobId(null); }
-              }}>
-                <Text style={{ color: THEME.colors.primaryLight }}>{retryingJobId === job.id ? "Starting…" : "Try again"}</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        ))}
         {!selectedRoom ? (
           <View style={styles.emptyStateCard}>
             <Users
@@ -3678,14 +3714,25 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <Text style={styles.addShortMovieBtnTextLocked}>
                           {isGenerating || isStitching
                             ? "Rendering..."
-                            : isFriendsHighlights
-                              ? "Finish Scenes"
-                              : "Finish Final Cut"}
+                            : activeSetupJob
+                              ? "Setting up..."
+                              : isFriendsHighlights
+                                ? "Finish Scenes"
+                                : "Finish Final Cut"}
                         </Text>
                       </>
                     )}
                   </TouchableOpacity>
                 </View>
+
+                {pendingMovieSetupJob && shortMovies.length > 0 && (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                    <ActivityIndicator size="small" color={THEME.colors.primaryLight} />
+                    <Text style={styles.shortMovieDropdownHint}>
+                      {pendingMovieSetupJob.message || "Preparing your next short movie…"}
+                    </Text>
+                  </View>
+                )}
 
                 {/* Fixed selected movie with an expandable movie list */}
                 {shortMovies.length > 0 ? (
@@ -3807,8 +3854,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 ) : (
                   <View style={styles.emptyShortMoviesContainer}>
                     <Text style={styles.emptyShortMoviesText}>
-                      No short movies in this crew room yet. Tap "+ New Movie"
-                      to direct your first film!
+                      {pendingMovieSetupJob
+                        ? "Your short movie is being prepared."
+                        : 'No short movies in this crew room yet. Tap "+ New Movie" to direct your first film!'}
                     </Text>
                   </View>
                 )}
@@ -3825,30 +3873,38 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                   </View>
                 </View>
 
-                {shortMovies.length === 0 ? (
+                {shortMovies.length === 0 ||
+                (pendingMovieSetupJob?.movie_id === currentMovie.id && !currentMovie.story) ? (
                   <View style={styles.emptyVideoGenPlaceholder}>
-                    <Sparkles
-                      size={26}
-                      color="#F59E0B"
-                      style={{ marginBottom: 8 }}
-                    />
+                    {pendingMovieSetupJob ? (
+                      <ActivityIndicator size="large" color="#F59E0B" style={{ marginBottom: 8 }} />
+                    ) : (
+                      <Sparkles
+                        size={26}
+                        color="#F59E0B"
+                        style={{ marginBottom: 8 }}
+                      />
+                    )}
                     <Text style={styles.emptyVideoGenPlaceholderTitle}>
-                      No Active Short Movie
+                      {pendingMovieSetupJob ? "Preparing Your Short Movie" : "No Active Short Movie"}
                     </Text>
                     <Text style={styles.emptyVideoGenPlaceholderSub}>
-                      Start a short movie with your crew to begin turn-based
-                      scene generation!
+                      {pendingMovieSetupJob
+                        ? pendingMovieSetupJob.message || "Writing the story and preparing your scenes…"
+                        : "Start a short movie with your crew to begin turn-based scene generation!"}
                     </Text>
-                    <TouchableOpacity
-                      style={styles.emptyVideoGenStartBtn}
-                      onPress={handleOpenDirectFirstSceneModal}
-                      activeOpacity={0.8}
-                    >
-                      <Plus size={16} color="#FFF" style={{ marginRight: 6 }} />
-                      <Text style={styles.emptyVideoGenStartBtnText}>
-                        Create Short Movie
-                      </Text>
-                    </TouchableOpacity>
+                    {!pendingMovieSetupJob && (
+                      <TouchableOpacity
+                        style={styles.emptyVideoGenStartBtn}
+                        onPress={handleOpenDirectFirstSceneModal}
+                        activeOpacity={0.8}
+                      >
+                        <Plus size={16} color="#FFF" style={{ marginRight: 6 }} />
+                        <Text style={styles.emptyVideoGenStartBtnText}>
+                          Create Short Movie
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 ) : (
                   <ScrollView
@@ -4047,7 +4103,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               justifyContent: "center",
                             }}
                           >
-                            {currentMovie.story.intro_image_url ? (
+                            {isIntroImageGenerating ? (
+                              <View style={styles.carouselRenderingBox}>
+                                <ActivityIndicator size="large" color="#F59E0B" />
+                                <Text style={styles.carouselRenderingTitle}>Generating intro picture…</Text>
+                              </View>
+                            ) : currentMovie.story.intro_image_url ? (
                               <TouchableOpacity
                                 ref={introStitchCardRef}
                                 style={{
@@ -5396,7 +5457,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               justifyContent: "center",
                             }}
                           >
-                            {currentMovie.story?.outro_image_url ? (
+                            {isOutroImageGenerating ? (
+                              <View style={styles.carouselRenderingBox}>
+                                <ActivityIndicator size="large" color="#10B981" />
+                                <Text style={styles.carouselRenderingTitle}>Generating outro picture…</Text>
+                              </View>
+                            ) : currentMovie.story?.outro_image_url ? (
                               <TouchableOpacity
                                 ref={outroStitchCardRef}
                                 style={{

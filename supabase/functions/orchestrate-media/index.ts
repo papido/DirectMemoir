@@ -26,7 +26,7 @@ export interface ReferenceComposition {
   kind: "person_composite";
   intro_image_url: string;
   person_image_url: string;
-  pipeline_version: 1;
+  pipeline_version: 1 | 2;
   instance_id: number;
   reference_path?: string;
 }
@@ -47,7 +47,8 @@ export function resolveIntroSceneReference(options: {
   const { composition, introImageUrl, personImageUrl } = options;
   if (!composition) return { imageUrl: introImageUrl, isComposite: false };
   const imageUrl = options.references?.[0];
-  if (composition.kind !== "person_composite" || composition.pipeline_version !== 1 ||
+  if (composition.kind !== "person_composite" || ![1, 2].includes(composition.pipeline_version) ||
+      (composition.pipeline_version === 2 && !/^local_picture:[0-9a-f-]{36}$/i.test(composition.person_image_url)) ||
       !Number.isInteger(composition.instance_id) || composition.instance_id < 1 ||
       !introImageUrl || !personImageUrl || composition.intro_image_url !== introImageUrl ||
       composition.person_image_url !== personImageUrl || typeof imageUrl !== "string" ||
@@ -1022,13 +1023,17 @@ async function generateMedia(req: Request): Promise<Response> {
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
     const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
     // Never use the shared movie's legacy picture or a client-supplied user ID.
-    const personal = await supabase.from("personal_scene_pictures").select("storage_path")
-      .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    const localComposition = targetTurn.reference_composition?.pipeline_version === 2;
+    // New clients keep the original on-device. Only the moderated final
+    // composite is uploaded to the owner's private storage folder.
+    const personal = localComposition ? { data: null, error: null }
+      : await supabase.from("personal_scene_pictures").select("storage_path")
+        .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
     if (personal.error) throw personal.error;
     let privateReferenceUrl: string | null = null;
     const privatePath = targetTurn.reference_composition?.reference_path;
     if (targetTurn.reference_composition) {
-      if (!personal.data || !privatePath?.startsWith(`${actor.user.id}/${roomId}/`) ||
+      if ((!localComposition && !personal.data) || !privatePath?.startsWith(`${actor.user.id}/${roomId}/`) ||
           privatePath.includes("..") || !/\/[0-9a-f-]{36}\.jpg$/i.test(privatePath)) {
         throw new Error("Prepare your own private picture again before rendering.");
       }
@@ -1039,7 +1044,7 @@ async function generateMedia(req: Request): Promise<Response> {
     const { imageUrl: introSceneReferenceUrl, isComposite: isComposedIntroReference } = resolveIntroSceneReference({
       enabled: !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene),
       introImageUrl: typeof sceneStory?.intro_image_url === "string" ? sceneStory.intro_image_url : null,
-      personImageUrl: personal.data?.storage_path || null,
+      personImageUrl: localComposition ? targetTurn.reference_composition!.person_image_url : personal.data?.storage_path || null,
       references: privateReferenceUrl ? [privateReferenceUrl] : targetTurn.reference_image_urls,
       composition: targetTurn.reference_composition,
       isManagedReference: (url) => Boolean(privateReferenceUrl && url === privateReferenceUrl),
@@ -1432,8 +1437,8 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       const endpoint = hasImg
-        ? "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/image-to-video"
-        : "https://queue.fal.run/fal-ai/minimax-h3-turbo/max-turbo/text-to-video";
+        ? "https://queue.fal.run/minimax/h3-max-turbo/image-to-video"
+        : "https://queue.fal.run/minimax/h3-max-turbo/text-to-video";
 
       const reqBody: Record<string, any> = hasImg
         ? {
@@ -1466,17 +1471,19 @@ async function generateMedia(req: Request): Promise<Response> {
         const errText = await queueRes.text();
         console.error(`[Fal.ai] ${label} queue submission failed: ${errText}`);
         throw new Error(
-          `fal-ai/minimax-h3-turbo/max-turbo ${label} failed (${queueRes.status}): ${errText}`,
+          `minimax/h3-max-turbo ${label} failed (${queueRes.status}): ${errText}`,
         );
       }
 
       const queueData = await queueRes.json();
       const statusUrl = queueData.status_url;
 
-      let attempts = 0;
+      // Detect ready clips promptly without shortening the provider's original
+      // 125-second processing window or submitting another charged request.
+      const pollDeadline = Date.now() + 125_000;
       let renderedUrl = "";
-      while (attempts < 25) {
-        await new Promise((r) => setTimeout(r, 5000));
+      while (Date.now() < pollDeadline) {
+        await new Promise((r) => setTimeout(r, Math.min(1000, pollDeadline - Date.now())));
         const pollRes = await fetch(statusUrl, {
           headers: { Authorization: `Key ${falKey}` },
         });
@@ -1509,16 +1516,15 @@ async function generateMedia(req: Request): Promise<Response> {
               pollData.error,
             );
             throw new Error(
-              `fal-ai/minimax-h3-turbo/max-turbo ${label} failed: ${JSON.stringify(pollData.error || "Unknown error")}`,
+              `minimax/h3-max-turbo ${label} failed: ${JSON.stringify(pollData.error || "Unknown error")}`,
             );
           }
         }
-        attempts++;
       }
 
       if (!renderedUrl) {
         throw new Error(
-          `fal-ai/minimax-h3-turbo/max-turbo ${label} produced no video URL. Generation canceled.`,
+          `minimax/h3-max-turbo ${label} produced no video URL. Generation canceled.`,
         );
       }
 
@@ -1668,7 +1674,7 @@ async function generateMedia(req: Request): Promise<Response> {
       // If no video clip was produced, cancel generation immediately (no fallback)
       if (!clipUrl) {
         const failureReason =
-          "No video clip URL returned by fal-ai/minimax-h3-turbo/max-turbo";
+          "No video clip URL returned by minimax/h3-max-turbo";
         console.error(
           `[orchestrate-media] Canceling video generation: ${failureReason}`,
         );

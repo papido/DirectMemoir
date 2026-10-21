@@ -270,6 +270,12 @@ export default function App() {
                 <StoryRoomScreen
                   key={`${route.params.room.id}:${route.params.room.movie_id || route.params.room.id}:${route.params.room.target_scene_index || 1}`}
                   room={route.params.room}
+                  onSceneSubmitted={() => {
+                    navigation.popTo("MainTabs", {
+                      screen: "CrewTab",
+                      params: { selectedRoomId: route.params.room.id },
+                    } as any);
+                  }}
                   onBack={() => {
                     if (navigation.canGoBack()) {
                       navigation.goBack();

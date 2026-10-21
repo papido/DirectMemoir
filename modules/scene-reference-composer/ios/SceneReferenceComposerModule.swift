@@ -1,10 +1,34 @@
 import ExpoModulesCore
+import UIKit
 
 public class SceneReferenceComposerModule: Module {
   private let processingQueue = DispatchQueue(label: "com.directmemoir.scene-reference", qos: .userInitiated)
+  private var submissionTask: UIBackgroundTaskIdentifier = .invalid
+
+  private func endSubmissionTask() {
+    guard submissionTask != .invalid else { return }
+    let task = submissionTask
+    submissionTask = .invalid
+    UIApplication.shared.endBackgroundTask(task)
+  }
 
   public func definition() -> ModuleDefinition {
     Name("SceneReferenceComposer")
+
+    OnDestroy {
+      DispatchQueue.main.async { self.endSubmissionTask() }
+    }
+
+    AsyncFunction("beginBackgroundExecution") { () -> Void in
+      guard self.submissionTask == .invalid else { return }
+      self.submissionTask = UIApplication.shared.beginBackgroundTask(withName: "Submit scene render") { [weak self] in
+        self?.endSubmissionTask()
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("endBackgroundExecution") { () -> Void in
+      self.endSubmissionTask()
+    }.runOnQueue(.main)
 
     AsyncFunction("getCapabilities") { () -> [String: Any] in
       #if targetEnvironment(simulator)

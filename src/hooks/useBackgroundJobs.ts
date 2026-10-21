@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { listBackgroundJobs, subscribeToBackgroundJobUpdates, type BackgroundJob } from "../services/backgroundJobs";
+import { publishBackgroundJobResult } from "../services/backgroundJobResults";
 
 export function useBackgroundJobs(roomId?: string, userId?: string) {
   const scope = `${userId || ""}:${roomId || ""}`;
@@ -17,6 +18,7 @@ export function useBackgroundJobs(roomId?: string, userId?: string) {
       refreshing = true;
       try {
         const result = await listBackgroundJobs(roomId);
+        if (!cancelled && version === requestVersion) result.forEach(publishBackgroundJobResult);
         if (!cancelled && version === requestVersion) setSaved((previous) =>
           previous.scope === scope && JSON.stringify(previous.jobs) === JSON.stringify(result) ? previous : { scope, jobs: result });
       } catch (error) {
