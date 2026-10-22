@@ -12,31 +12,34 @@ function evaluate(path, context) {
   return exports;
 }
 
-for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-forged', 'invalid-local']) test({
-  private: 'rendering signs only the owner’s composite and saves no private URLs in shared scene data',
-  forged: 'rendering rejects another account’s private reference',
-  'unapproved-public': 'private references do not bypass moderation for unapproved public images',
-  local: 'a local original renders through its moderated private composite without a saved cloud original',
-  'local-forged': 'a local original cannot authorize another account’s uploaded composite',
-  'invalid-local': 'local reference metadata cannot contain a device file path',
-}[mode], async () => {
-  const forged = mode === 'forged' || mode === 'local-forged';
-  const local = ['local', 'local-forged', 'invalid-local'].includes(mode);
-  const unapprovedPublic = mode === 'unapproved-public';
+for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).concat(
+  ['forged', 'missing', 'legacy-composite', 'cloud-original', 'invalid-path'].map(mode => [mode, 4]),
+  [['micro', 3]],
+)) test(({
+  micro: 'legacy Micro-Scene uses the owner picture and locked intro setting without frame chaining',
+  private: 'every scene uses the owner original picture and never a generated intro or prior frame',
+  forged: 'rendering rejects another account’s private original picture',
+  missing: 'rendering requires an original picture rather than falling back to the intro or shared references',
+  'legacy-composite': 'rendering rejects old blended reference metadata',
+  'cloud-original': 'legacy saved owner pictures are signed as originals without composition',
+  'invalid-path': 'private picture metadata cannot contain a device file path',
+}[mode]) + ` (Scene ${sceneIndex})`, async () => {
+  const forged = mode === 'forged';
   const publicationChecks = [];
   const roomId = '30000000-0000-4000-8000-000000000003';
   const actorId = '10000000-0000-4000-8000-000000000001';
   const intro = 'https://media.example/intro.png';
   const original = 'The friend on the left says "Jom, kita pergi!"';
-  const story = { project_type: 'friend_scene', scene_clips: {}, intro_image_url: intro };
+  const story = { project_type: mode === 'micro' ? 'micro_scene' : 'friend_scene', scene_clips: {}, intro_image_url: intro };
   const sourcePath = `${actorId}/${roomId}/40000000-0000-4000-8000-000000000004.jpg`;
   const privatePath = `${forged ? '20000000-0000-4000-8000-000000000002' : actorId}/${roomId}/50000000-0000-4000-8000-000000000005.jpg`;
-  const signedComposite = 'https://storage.example/private.jpg?token=owner-only';
+  const signedOriginal = 'https://storage.example/private.jpg?token=owner-only';
+  const targetPath = mode === 'cloud-original' ? sourcePath : privatePath;
   let falRequest;
   let handler;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
-    storage: { from: () => ({ createSignedUrl: async (path) => { assert.equal(path, privatePath); return {data: {signedUrl: signedComposite}}; } }) },
+    storage: { from: () => ({ createSignedUrl: async (path) => { assert.equal(path, targetPath); return {data: {signedUrl: signedOriginal}}; } }) },
     rpc: async (name, args) => {
       if (name === 'get_hidden_crew_members') return { data: [], error: null };
       if (name === 'save_generated_movie_scene') story.scene_clips[String(args.p_scene_index)] = args.p_scene;
@@ -50,8 +53,7 @@ for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-fo
       let update;
       const result = () => {
         if (table === 'personal_scene_pictures') {
-          assert.equal(local, false, 'local-source renders must not require a cloud original');
-          return {data: {storage_path: sourcePath}};
+          return {data: mode === 'cloud-original' ? {storage_path: sourcePath} : null};
         }
         if (table === 'micro_scene_stories') {
           if (update) Object.assign(story, update);
@@ -74,7 +76,7 @@ for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-fo
     if (url.endsWith('/chat/completions')) {
       const body = JSON.parse(init.body);
       const content = body.response_format.type === 'json_schema'
-        ? { camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }
+        ? { scene: original, camera: 'Gentle push in' }
         : { safe: true };
       return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     }
@@ -93,7 +95,7 @@ for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-fo
     console: { log() {}, warn() {}, error() {} },
     Deno: { env: { get: () => 'test-config' }, serve: (fn) => { handler = fn; } },
     require: (path) => {
-      if (path.includes('friendScenePrompt')) return { expandFriendScenePrompt: async () => original };
+      if (path.includes('friendScenePrompt')) return expansion;
       if (path.includes('movieAnalysis')) return { MOVIE_SCENE_KEYS: ['scene_1_act1', 'scene_2_act2', 'scene_3_act2', 'scene_4_act3'] };
       if (path.includes('generationGuard')) return { handleMeteredGeneration: (req, _, generate) => generate(req) };
       if (path.includes('r2Storage')) return { uploadToR2: async ({ key }) => `https://media.example/${key}` };
@@ -105,44 +107,39 @@ for (const mode of ['private', 'forged', 'unapproved-public', 'local', 'local-fo
   });
   const response = await handler(new Request('https://edge.example/render', {
     method: 'POST', headers: { Authorization: 'Bearer test-session' },
-    body: JSON.stringify({ roomId, movieId: roomId, turnIndex: 4,
+    body: JSON.stringify({ roomId, movieId: roomId, turnIndex: sceneIndex,
       room: { project_type: 'micro_scene', scene_count: 3, movie_id: roomId, character_a_url: 'https://media.example/old_frame.png',
-        character_b_url: unapprovedPublic ? 'https://unapproved.example/photo.jpg' : null },
-      turns: [{ id: 'turn_four', turn_index: 4, user_id: actorId, scene_text: original,
-        reference_image_urls: [intro], reference_composition: {kind: 'person_composite', intro_image_url: intro,
-          person_image_url: local ? (mode === 'invalid-local' ? 'file:///documents/private-photo.heic'
-            : 'local_picture:40000000-0000-4000-8000-000000000004') : sourcePath,
-          reference_path: privatePath, pipeline_version: local ? 2 : 1, instance_id: 1} }],
+        character_b_url: 'https://unapproved.example/photo.jpg' },
+      turns: [{ id: 'turn_four', turn_index: sceneIndex, user_id: actorId, scene_text: original,
+        reference_image_urls: [intro], last_frame_url: 'https://media.example/prior-frame.jpg',
+        reference_picture_path: ['missing', 'cloud-original', 'legacy-composite'].includes(mode) ? undefined
+          : mode === 'invalid-path' ? 'file:///documents/person.jpg' : privatePath,
+        reference_composition: mode === 'legacy-composite' ? { kind: 'person_composite' } : undefined }],
     }),
   }));
   const body = await response.json();
-  if (mode === 'invalid-local') {
+  if (['forged', 'missing', 'invalid-path', 'legacy-composite'].includes(mode)) {
     assert.equal(response.status, 500);
-    assert.match(body.error, /combined reference is outdated/);
+    assert.match(body.error, mode === 'legacy-composite' ? /Combined intro references are no longer used/ : /own private picture/);
     assert.equal(falRequest, undefined);
-    return;
-  }
-  if (forged) { assert.equal(response.status, 500); assert.match(body.error, /own private picture/); assert.equal(falRequest, undefined); return; }
-  if (unapprovedPublic) {
-    assert.equal(response.status, 500);
-    assert.match(body.error, /Photo safety check required/);
-    assert.equal(falRequest, undefined);
-    assert.deepEqual(publicationChecks, ['https://unapproved.example/photo.jpg']);
     return;
   }
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.ok(!publicationChecks.includes(signedComposite), 'private signed URLs must not be looked up as public uploads');
-  assert.equal(body.totalScenes, 4);
+  assert.ok(!publicationChecks.includes(signedOriginal), 'private signed URLs must not be looked up as public uploads');
+  assert.equal(body.totalScenes, mode === 'micro' ? 3 : 4);
   assert.equal(falRequest.duration, 5);
-  assert.equal(falRequest.image_url, signedComposite);
+  assert.equal(falRequest.image_url, signedOriginal);
   assert.equal(falRequest.prompt_expansion_mode, 'disabled');
   assert.ok(falRequest.prompt.includes(original));
-  assert.equal(story.scene_clips['4'].reference_composition, undefined);
+  assert.equal(story.scene_clips[String(sceneIndex)].reference_composition, undefined);
   assert.ok(!JSON.stringify(story).includes('owner-only'));
   assert.ok(!JSON.stringify(story).includes(sourcePath));
-  assert.equal(story.scene_clips['4'].scene_text, original);
-  assert.equal(story.scene_clips['4'].reference_image_urls[0], intro);
-  assert.equal(story.scene_clips['4'].user_id, actorId);
-  assert.match(story.scene_clips['4'].clip_video_url, /scene_4/);
-  assert.equal(story.scene_clips['1'], undefined);
+  assert.equal(story.scene_clips[String(sceneIndex)].scene_text, original);
+  assert.equal(story.scene_clips[String(sceneIndex)].reference_image_urls.length, 0);
+  assert.equal(story.scene_clips[String(sceneIndex)].reference_picture_path, undefined);
+  assert.match(falRequest.prompt, /LOCKED BACKGROUND/);
+  assert.match(falRequest.prompt, /change only the camera directive/);
+  assert.equal(story.scene_clips[String(sceneIndex)].user_id, actorId);
+  assert.ok(story.scene_clips[String(sceneIndex)].clip_video_url.includes(`scene_${sceneIndex}`));
+  assert.equal(Object.keys(story.scene_clips).length, 1);
 });

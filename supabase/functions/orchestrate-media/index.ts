@@ -1,4 +1,4 @@
-import { expandFriendScenePrompt } from "../_shared/friendScenePrompt.ts";
+import { expandFriendScenePrompt, sceneBackgroundLock } from "../_shared/friendScenePrompt.ts";
 /// <reference path="../deno.d.ts" />
 import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
 
@@ -6,7 +6,7 @@ import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
 
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency and scene audio mapping,
-// and Fal.ai + MiniMax H3 Max Image-to-Video generation with last-frame chaining.
+// and Fal.ai + MiniMax H3 Max Image-to-Video generation using the owner's picture.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { getStitchDownloadUrl, uploadToR2, deletePrefixFromR2AndSupabase, isR2PublicUrl } from "../_shared/r2Storage.ts";
@@ -29,33 +29,6 @@ export interface ReferenceComposition {
   pipeline_version: 1 | 2;
   instance_id: number;
   reference_path?: string;
-}
-
-/** A composition must explicitly belong to the current movie's source images.
- * Older clients keep the generated-intro behavior; stale composites fail rather
- * than silently rendering a different reference from the one the user prepared.
- */
-export function resolveIntroSceneReference(options: {
-  enabled: boolean;
-  introImageUrl: string | null;
-  personImageUrl: string | null;
-  references?: string[];
-  composition?: ReferenceComposition;
-  isManagedReference: (url: string) => boolean;
-}): { imageUrl: string | null; isComposite: boolean } {
-  if (!options.enabled) return { imageUrl: null, isComposite: false };
-  const { composition, introImageUrl, personImageUrl } = options;
-  if (!composition) return { imageUrl: introImageUrl, isComposite: false };
-  const imageUrl = options.references?.[0];
-  if (composition.kind !== "person_composite" || ![1, 2].includes(composition.pipeline_version) ||
-      (composition.pipeline_version === 2 && !/^local_picture:[0-9a-f-]{36}$/i.test(composition.person_image_url)) ||
-      !Number.isInteger(composition.instance_id) || composition.instance_id < 1 ||
-      !introImageUrl || !personImageUrl || composition.intro_image_url !== introImageUrl ||
-      composition.person_image_url !== personImageUrl || typeof imageUrl !== "string" ||
-      imageUrl === introImageUrl || imageUrl === personImageUrl || !options.isManagedReference(imageUrl)) {
-    throw new Error("The combined reference is outdated or unavailable. Prepare your picture again before rendering.");
-  }
-  return { imageUrl, isComposite: true };
 }
 
 interface TurnData {
@@ -81,6 +54,7 @@ interface TurnData {
   last_frame_url?: string;
   reference_image_urls?: string[];
   reference_composition?: ReferenceComposition;
+  reference_picture_path?: string;
 }
 
 // -----------------------------------------------------------------------------
@@ -738,7 +712,7 @@ async function generateMedia(req: Request): Promise<Response> {
         "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
       let masterVideoUrl: string | null = null;
       let stitchFailureReason = "The video stitch could not be completed. Please try again.";
-      const isWatermarked = true;
+      const isWatermarked = false;
 
       const movieId = targetMovieId || roomId;
       const { data: movieStory, error: movieStoryError } = await supabase
@@ -778,6 +752,9 @@ async function generateMedia(req: Request): Promise<Response> {
       // no hidden members to account for.
       const allClipUrls: string[] = [];
       const includedSceneIndices: number[] = [];
+      const sceneBlockUrls = Array.from({ length: totalScenes }, (_, index) =>
+        allTurns.find((turn) => turn.turn_index === index + 1)?.clip_video_url || roomBlocks[index] || "",
+      );
       Array.from({ length: totalScenes }, (_, bi) => {
         const turn = allTurns.find((item) => item.turn_index === bi + 1);
         const clipUrl = turn?.user_id
@@ -926,14 +903,14 @@ async function generateMedia(req: Request): Promise<Response> {
               master_video_url: masterVideoUrl,
               master_watermarked_url: isWatermarked
                 ? masterVideoUrl
-                : room.master_watermarked_url || null,
+                : null,
               is_watermarked: isWatermarked,
               video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
               final_stitch_includes_story_cards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
               final_stitch_scene_indices: includedSceneIndices,
-              block_video_urls: allClipUrls,
+              block_video_urls: sceneBlockUrls,
               active_claim_scene_index: null,
               active_claim_user_id: null,
               active_claim_username: null,
@@ -993,7 +970,7 @@ async function generateMedia(req: Request): Promise<Response> {
     }
     currentBlockTurns = [targetTurn];
     const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
-      .select("movie_analysis, blueprint, intro_image_url, scene_clips, created_by")
+      .select("movie_analysis, blueprint, intro_image_url, seed_text, scene_clips, created_by")
       .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
     if (sceneStoryError) throw sceneStoryError;
     const visibilityClient = createClient(
@@ -1018,38 +995,33 @@ async function generateMedia(req: Request): Promise<Response> {
         { status: 403, headers: corsHeaders },
       );
     }
-    if (isFriendScene && !sceneStory?.intro_image_url) throw new Error("Friend-Scene needs its intro photo before rendering.");
     const movieAnalysis = sceneStory?.movie_analysis;
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
     const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
-    // Never use the shared movie's legacy picture or a client-supplied user ID.
-    const localComposition = targetTurn.reference_composition?.pipeline_version === 2;
-    // New clients keep the original on-device. Only the moderated final
-    // composite is uploaded to the owner's private storage folder.
-    const personal = localComposition ? { data: null, error: null }
-      : await supabase.from("personal_scene_pictures").select("storage_path")
-        .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
-    if (personal.error) throw personal.error;
+    // Use only the authenticated owner's original picture. Legacy composites
+    // cannot be substituted for an original or authorized by client metadata.
+    if (!isFriendsHighlights && targetTurn.reference_composition) {
+      throw new Error("Update the app and choose your picture again. Combined intro references are no longer used.");
+    }
     let privateReferenceUrl: string | null = null;
-    const privatePath = targetTurn.reference_composition?.reference_path;
-    if (targetTurn.reference_composition) {
-      if ((!localComposition && !personal.data) || !privatePath?.startsWith(`${actor.user.id}/${roomId}/`) ||
-          privatePath.includes("..") || !/\/[0-9a-f-]{36}\.jpg$/i.test(privatePath)) {
-        throw new Error("Prepare your own private picture again before rendering.");
+    if (!isFriendsHighlights) {
+      let privatePath = targetTurn.reference_picture_path;
+      if (!privatePath) {
+        const personal = await supabase.from("personal_scene_pictures").select("storage_path")
+          .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+        if (personal.error) throw personal.error;
+        privatePath = personal.data?.storage_path;
+      }
+      const ownerPrefix = `${actor.user.id}/${roomId}/`;
+      if (typeof privatePath !== "string" || !privatePath.startsWith(ownerPrefix) ||
+          !/^[0-9a-f-]{36}\.jpg$/i.test(privatePath.slice(ownerPrefix.length))) {
+        throw new Error("Add your own private picture before rendering.");
       }
       const signed = await supabase.storage.from("personal-scene-pictures").createSignedUrl(privatePath, 3600);
       if (signed.error) throw signed.error;
       privateReferenceUrl = signed.data.signedUrl;
     }
-    const { imageUrl: introSceneReferenceUrl, isComposite: isComposedIntroReference } = resolveIntroSceneReference({
-      enabled: !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene),
-      introImageUrl: typeof sceneStory?.intro_image_url === "string" ? sceneStory.intro_image_url : null,
-      personImageUrl: localComposition ? targetTurn.reference_composition!.person_image_url : personal.data?.storage_path || null,
-      references: privateReferenceUrl ? [privateReferenceUrl] : targetTurn.reference_image_urls,
-      composition: targetTurn.reference_composition,
-      isManagedReference: (url) => Boolean(privateReferenceUrl && url === privateReferenceUrl),
-    });
-    const compositeCharacterAnchor = "Use the combined reference as the exact starting frame. Preserve the person's facial features, hairstyle, skin tone, clothing, and identity, and preserve the generated background's setting, lighting, colors, and composition. Animate the person already present; do not add a duplicate person.";
+    const backgroundLock = !isFriendsHighlights ? sceneBackgroundLock(sceneStory?.seed_text || "") : "";
     const storyContext = movieAnalysis ? [
       `Movie: ${movieAnalysis.movie_title}`,
       `Intro hook: ${movieAnalysis.intro_hook}`,
@@ -1208,179 +1180,21 @@ async function generateMedia(req: Request): Promise<Response> {
       return true;
     };
 
-    // Identify Character A and Character B
-    const getRefImg = (val: any, idx: number): string | null => {
-      if (!val) return null;
-      if (Array.isArray(val) && val.length > idx) {
-        const item = val[idx];
-        if (typeof item === "string" && item.trim()) return item.trim();
-        if (
-          item &&
-          typeof item === "object" &&
-          item.url &&
-          typeof item.url === "string"
-        )
-          return item.url.trim();
-      }
-      return null;
-    };
+    const characterA = isFriendsHighlights ? friendsScenePhoto : privateReferenceUrl;
+    if (!isRealPhotoUrl(characterA)) throw new Error("Add your picture before rendering.");
 
-    // Find any real photo avatar attached to turn author or room members (ignoring cartoon robots)
-    const firstAuthorAvatar =
-      allTurns
-        .map((t: any) => t.author_profile?.avatar_url)
-        .find((u: any) => isRealPhotoUrl(u)) ||
-      room.members
-        ?.map((m: any) => m.profile?.avatar_url)
-        .find((u: any) => isRealPhotoUrl(u)) ||
-      null;
-
-    const isFrameScreenshotUrl = (url: any): boolean => {
-      if (!url || typeof url !== "string") return false;
-      const u = url.trim();
-      return (
-        u.includes("last_frame") ||
-        u.includes("frames/") ||
-        u.includes("thumbnail") ||
-        u.includes("frame_") ||
-        u.includes("extracted") ||
-        u.includes("scene_frame")
-      );
-    };
-
-    const rawCharA = introSceneReferenceUrl || (isFriendsScene2Plus
-      ? (typeof bodyRoom?.character_a_url === "string" &&
-          !isFrameScreenshotUrl(bodyRoom.character_a_url) &&
-          bodyRoom.character_a_url.trim()) ||
-        getRefImg(bodyRoom?.reference_images, 0) ||
-        (typeof room.character_a_url === "string" &&
-          !isFrameScreenshotUrl(room.character_a_url) &&
-          room.character_a_url.trim()) ||
-        getRefImg(room.reference_images, 0) ||
-        (targetTurn?.reference_image_urls &&
-          targetTurn.reference_image_urls[0] &&
-          !isFrameScreenshotUrl(targetTurn.reference_image_urls[0]) &&
-          targetTurn.reference_image_urls[0].trim()) ||
-        null
-      : (isFriendsHighlights &&
-          typeof room.original_character_a_url === "string" &&
-          room.original_character_a_url.trim()) ||
-        (isFriendsHighlights &&
-          typeof bodyRoom?.original_character_a_url === "string" &&
-          bodyRoom.original_character_a_url.trim()) ||
-        (typeof room.character_a_url === "string" &&
-          (!isFriendsHighlights ||
-            !isFrameScreenshotUrl(room.character_a_url)) &&
-          room.character_a_url.trim()) ||
-        getRefImg(room.reference_images, 0) ||
-        (typeof bodyRoom?.character_a_url === "string" &&
-          (!isFriendsHighlights ||
-            !isFrameScreenshotUrl(bodyRoom.character_a_url)) &&
-          bodyRoom.character_a_url.trim()) ||
-        getRefImg(bodyRoom?.reference_images, 0) ||
-        (typeof room.original_character_a_url === "string" &&
-          room.original_character_a_url.trim()) ||
-        (typeof bodyRoom?.original_character_a_url === "string" &&
-          bodyRoom.original_character_a_url.trim()) ||
-        firstAuthorAvatar ||
-        null);
-
-    // Friends Highlights must use the image submitted for this scene. Do not
-    // silently reuse a previous scene's photo or the author's profile avatar.
-    const characterA = isFriendsHighlights
-      ? isRealPhotoUrl(friendsScenePhoto) &&
-          !isFrameScreenshotUrl(friendsScenePhoto)
-        ? friendsScenePhoto
-        : null
-      : isRealPhotoUrl(rawCharA) ? rawCharA : null;
-    const isIntroSceneReference = Boolean(
-      !isFriendsHighlights && (targetTurnNumber === 1 || isFriendScene) && characterA &&
-      sceneStory?.intro_image_url === characterA,
-    );
-
-    if (isFriendsHighlights && !characterA) {
-      throw new Error(
-        "Friends Highlights requires a valid reference photo for this scene. Take a photo and try again.",
-      );
-    }
-
-    const rawCharB = isFriendsScene2Plus
-      ? (typeof bodyRoom?.character_b_url === "string" &&
-          bodyRoom.character_b_url.trim()) ||
-        getRefImg(bodyRoom?.reference_images, 1) ||
-        (typeof room.character_b_url === "string" &&
-          room.character_b_url.trim()) ||
-        getRefImg(room.reference_images, 1) ||
-        null
-      : (typeof room.character_b_url === "string" &&
-          room.character_b_url.trim()) ||
-        getRefImg(room.reference_images, 1) ||
-        (typeof bodyRoom?.character_b_url === "string" &&
-          bodyRoom.character_b_url.trim()) ||
-        getRefImg(bodyRoom?.reference_images, 1) ||
-        null;
-
-    const characterB = isRealPhotoUrl(rawCharB) ? rawCharB : null;
-
-    for (const referenceUrl of [characterA, characterB].filter(Boolean)) {
+    for (const referenceUrl of [characterA]) {
       // This exact URL was signed above from the authenticated owner's private
-      // upload. Private originals and composites are moderated on upload and
+      // upload. Private originals are moderated on upload and
       // their rotating signed URLs must never enter the public-image registry.
-      if (isComposedIntroReference && referenceUrl === privateReferenceUrl) continue;
+      if (privateReferenceUrl && referenceUrl === privateReferenceUrl) continue;
       const checked = await supabase.rpc("get_image_publication_access", { p_url: referenceUrl });
       if (checked.error || checked.data !== true) throw new Error("Photo safety check required. Update the app and upload your photo again.");
     }
 
-    const hasCharacters = Boolean(characterA || characterB);
-
-    console.log(`🎬 [orchestrate-media] Character references loaded:`);
-    console.log(`- Character 1 (A): ${characterA || "none"}`);
-    console.log(`- Character 2 (B): ${characterB || "none"}`);
-
-    // =========================================================================
-    // STAGE 1: Prompt Optimization with Narrative Continuity
-    // =========================================================================
-    console.log(`[Stage 1] Generating video prompts with narrative continuity`);
-
-    let videoPrompts: string[] = [];
-
-    const expandShorthand = (text: string) => {
-      if (!text) return text;
-      return text
-        .replace(/\b[Cc]1\b/g, "Character 1")
-        .replace(/\b[Cc]2\b/g, "Character 2");
-    };
-
-    const priorTurns = allTurns.filter(
-      (t: TurnData) => t.turn_index < targetTurnNumber,
-    );
-    const priorContext =
-      priorTurns.length > 0
-        ? `Continuing from previous scene where: ${priorTurns.map((t: TurnData) => expandShorthand(t.scene_text)).join(" -> ")}. Maintain exact setting, lighting, and wardrobe consistency.`
-        : "";
-
-    videoPrompts = currentBlockTurns.map((t: TurnData) => {
-      const expanded = expandShorthand(t.scene_text);
-      if (hasCharacters) {
-        const char1Anchor = characterA
-          ? isComposedIntroReference
-            ? compositeCharacterAnchor
-            : isIntroSceneReference
-            ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
-            : "The person shown in the starting reference image is Character 1. Maintain Character 1's exact face, hairstyle, skin tone, and visual identity from the starting image throughout the scene."
-          : "";
-        const charDescriptions = [
-          charADesc ? `Character 1 appearance: ${charADesc}` : "",
-          charBDesc ? `Character 2 appearance: ${charBDesc}` : "",
-        ]
-          .filter(Boolean)
-          .join(". ");
-        return `${char1Anchor} ${charDescriptions ? `(${charDescriptions})` : ""}\n\n${priorContext ? `[Narrative Continuity: ${priorContext}]\n` : ""}${expanded}`.trim();
-      }
-      return priorContext
-        ? `[Narrative Continuity: ${priorContext}]\n${expanded}`
-        : expanded;
-    });
+    const expandShorthand = (text: string) => text
+      ? text.replace(/\b[Cc]1\b/g, "Character 1").replace(/\b[Cc]2\b/g, "Character 2")
+      : text;
 
     // =========================================================================
     // STAGE 2: Sound Track Verification
@@ -1392,7 +1206,7 @@ async function generateMedia(req: Request): Promise<Response> {
     }
 
     // =========================================================================
-    // STAGE 3: fal.ai MiniMax Video Generation with Last-Frame Chaining
+    // STAGE 3: fal.ai MiniMax Video Generation with Original Picture Reference
     // =========================================================================
     console.log(
       `[Stage 3] Rendering video clip with visual continuity (Fal.ai MiniMax)...`,
@@ -1403,16 +1217,7 @@ async function generateMedia(req: Request): Promise<Response> {
     let shot1RenderedUrl: string | null = null;
     let shot2RenderedUrl: string | null = null;
 
-    // Continuity frame: condition on prior turn's last frame or room's last_frame_url
-    let previousLastFrameUrl: string | null = room.last_frame_url || null;
-    if (targetTurnNumber > 1) {
-      const prevTurn = allTurns.find(
-        (t: TurnData) => t.turn_index === targetTurnNumber - 1,
-      );
-      if (prevTurn && (prevTurn as any).last_frame_url) {
-        previousLastFrameUrl = (prevTurn as any).last_frame_url;
-      }
-    }
+    let previousLastFrameUrl: string | null = null;
 
     let lastFalDebug: Record<string, any> = {
       falKeyPresent: Boolean(falKey),
@@ -1446,13 +1251,13 @@ async function generateMedia(req: Request): Promise<Response> {
             image_url: imageUrl,
             duration,
             resolution: "480P",
-            prompt_expansion_mode: isFriendScene ? "disabled" : "balanced",
+            prompt_expansion_mode: backgroundLock ? "disabled" : "balanced",
           }
         : {
             prompt,
             duration,
             resolution: "480P",
-            prompt_expansion_mode: isFriendScene ? "disabled" : "balanced",
+            prompt_expansion_mode: backgroundLock ? "disabled" : "balanced",
           };
 
       console.log(
@@ -1560,75 +1365,10 @@ async function generateMedia(req: Request): Promise<Response> {
         // UNIFIED 5-SECOND CINEMATIC SCENE (One clear action beat)
         // =========================================================================
         const t = currentBlockTurns[i];
-        const priorTurns = allTurns.filter(
-          (pt: TurnData) => pt.turn_index < overallSceneIdx,
-        );
-        // Visual continuity anchor without leaking previous action sequences into the current clip
-        const priorContext =
-          priorTurns.length > 0
-            ? "Maintain exact environment, cinematic color grade, lighting, wardrobe, and character appearance from the prior scene. Direct ONLY the current scene action described below."
-            : "";
-
-        // Resolve previous scene last-frame screenshot
-        const prevSceneTurn = allTurns.find(
-          (pt: TurnData) => pt.turn_index === overallSceneIdx - 1,
-        );
-        const previousLastFrameUrl =
-          prevSceneTurn?.last_frame_url ||
-          (overallSceneIdx === 2
-            ? room.last_frame_url || bodyRoom?.last_frame_url
-            : null) ||
-          null;
-
-        const authorAvatar = (t as any).author_profile?.avatar_url || null;
-        let sceneStartingImage: string | null = null;
-        let charAnchor = "";
-
-        // Character and visual continuity anchor:
-        // - For Friends Highlights: EVERY scene directly uses characterA (the user-uploaded character reference photo),
-        //   providing a fresh solo highlight spotlight without chaining intermediate video screenshot frames.
-        // - For Micro-Scene: Chains from previousLastFrameUrl if scene > 1, or uses characterA.
-        if (isFriendScene) {
-          sceneStartingImage = introSceneReferenceUrl;
-          charAnchor = isComposedIntroReference
-            ? compositeCharacterAnchor
-            : "Use the intro photo as the exact starting frame and preserve its same location throughout the shot, whether indoors or outdoors. Place exactly one person in that setting, facing the camera; keep all other people offscreen.";
-        } else if (isFriendsHighlights) {
-          if (isRealPhotoUrl(characterA)) {
-            sceneStartingImage = characterA;
-            charAnchor =
-              "The person shown in the starting reference image is the featured character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity throughout the 5-second scene.";
-            console.log(
-              `🎬 [Friends Highlights Scene ${overallSceneIdx}] Using character reference photo: ${characterA}`,
-            );
-          }
-        } else {
-          if (movieAnalysis && overallSceneIdx > 1 && isRealPhotoUrl(previousLastFrameUrl || characterA)) {
-            sceneStartingImage = previousLastFrameUrl || characterA;
-            charAnchor = "Use the reference frame for consistent character appearance where present and cinematic style. Transition to the distinct setting, camera framing, and action described in this movie act.";
-          } else if (isRealPhotoUrl(characterA)) {
-            sceneStartingImage = characterA;
-            charAnchor = isComposedIntroReference
-              ? compositeCharacterAnchor
-              : isIntroSceneReference
-              ? "Use the generated intro image as the scene's visual reference for its setting, lighting, colors, and composition. Treat it as an establishing image, not as a character identity reference."
-              : "The person shown in the starting reference image is the lead character. Maintain this character's exact facial features, hairstyle, skin tone, clothing, and visual identity throughout the 5-second scene.";
-            console.log(
-              `🎬 [Scene ${overallSceneIdx}] Using lead character reference photo: ${characterA}`,
-            );
-          } else if (
-            overallSceneIdx > 1 &&
-            isRealPhotoUrl(previousLastFrameUrl)
-          ) {
-            sceneStartingImage = previousLastFrameUrl;
-            charAnchor = "Seamlessly continue the scene from the reference frame, maintaining identical character appearance, clothing, lighting, camera perspective, and environment.";
-            console.log(
-              `🎬 [Scene ${overallSceneIdx}] Using previous scene frame reference: ${previousLastFrameUrl}`,
-            );
-          } else if (isRealPhotoUrl(authorAvatar)) {
-            sceneStartingImage = authorAvatar;
-          }
-        }
+        const sceneStartingImage = characterA;
+        const charAnchor = isFriendsHighlights
+          ? "The person in the supplied picture is the featured character. Preserve their facial features, hairstyle, skin tone, clothing, and identity throughout the scene."
+          : "Use the supplied user's picture only for the featured person's recognizable face, hairstyle, skin tone, clothing, and identity. Generate a natural moving scene in the described setting. Replace the picture's background with the locked movie background; do not paste the person onto an intro image.";
 
         const sceneSubject =
           t.shot_1_subject ||
@@ -1644,16 +1384,15 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
         const basePrompt = isFriendScene
-          ? [
-              isComposedIntroReference ? compositeCharacterAnchor : "",
-              await expandFriendScenePrompt(openAiKey, t.scene_text || "", introSceneReferenceUrl!),
-            ].filter(Boolean).join("\n\n")
+          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch)
           : movieAnalysis
           ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Dialogue must be spoken in natural English, translating any source line as needed. That person speaks one short sentence; no other speaker, narration, or extra dialogue. Avoid multi-step action.`.trim()
-          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}${priorContext ? `[Visual Consistency: ${priorContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` One speaker only; say this line in natural English, translating if needed: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat. Any dialogue must be in English; only the visible person speaks and all others stay silent.`.trim();
+          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` One speaker only; say this line in natural English, translating if needed: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat. Any dialogue must be in English; only the visible person speaks and all others stay silent.`.trim();
 
         // Keep every clip to one readable action beat without a forced ending pose.
-        const scenePrompt = basePrompt;
+        const scenePrompt = isFriendScene || !backgroundLock
+          ? basePrompt
+          : `${basePrompt}\n\n${backgroundLock}`;
 
         console.log(
           `🎬 [Scene ${overallSceneIdx}] Triggering ${sceneSeconds}s scene with Fal.ai MiniMax H3 Max Turbo:`,
@@ -1665,7 +1404,7 @@ async function generateMedia(req: Request): Promise<Response> {
         clipUrl = await renderFalMinimaxClip({
           prompt: scenePrompt,
           imageUrl: sceneStartingImage,
-          requireImage: isFriendsHighlights || isFriendScene,
+          requireImage: true,
           duration: sceneSeconds,
           label: `Scene ${overallSceneIdx} (${sceneSeconds}s Cut)`,
         });
@@ -1762,7 +1501,8 @@ async function generateMedia(req: Request): Promise<Response> {
       turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
       shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
       last_frame_url: null, generated_at: generatedAt,
-      reference_image_urls: isComposedIntroReference ? [sceneStory.intro_image_url] : introSceneReferenceUrl ? [introSceneReferenceUrl] : targetTurn.reference_image_urls,
+      reference_image_urls: privateReferenceUrl ? [] : targetTurn.reference_image_urls,
+      reference_picture_path: undefined,
       reference_composition: undefined,
     };
     const { error: saveSceneError } = await supabase.rpc("save_generated_movie_scene", {
@@ -1837,7 +1577,7 @@ async function generateMedia(req: Request): Promise<Response> {
     const finalLastFrameUrl =
       lastFrameUrls[lastFrameUrls.length - 1] || previousLastFrameUrl;
     const isFinalCompletion = isFinal === true;
-    const isWatermarked = true;
+    const isWatermarked = false;
 
     let masterVideoUrl = storedVideoUrl;
 
@@ -1970,7 +1710,7 @@ async function generateMedia(req: Request): Promise<Response> {
               master_video_url: masterVideoUrl,
               master_watermarked_url: isWatermarked
                 ? masterVideoUrl
-                : room.master_watermarked_url || null,
+                : null,
               is_watermarked: isWatermarked,
               final_song_url: finalSongUrl,
               last_frame_url: finalLastFrameUrl,

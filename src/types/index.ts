@@ -185,6 +185,8 @@ export interface StoryTurn {
   last_frame_url?: string | null; // Extracted last frame of this clip
   reference_image_urls?: string[]; // Reference images used for this turn
   reference_composition?: SceneReferenceComposition;
+  /** Owner-bound private original picture; never a signed URL. */
+  reference_picture_path?: string;
   audio_segment_url?: string | null; // Audio segment for this scene
   shot_1_subject?: string | null;
   shot_1_camera?: string | null;

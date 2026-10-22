@@ -1,5 +1,24 @@
 import type { ProjectType } from "../types";
 
+/** Movie controls unlock only once the requested scene has a saved render. */
+export function hasRenderedMovieScene(
+  movie: {
+    id: string;
+    turns?: readonly { turn_index: number; clip_video_url?: string | null }[];
+    story?: { scene_clips?: Record<string, { turn_index: number; clip_video_url?: string | null }> } | null;
+    block_video_urls?: readonly string[] | null;
+  },
+  roomId: string,
+  sceneIndex = 1,
+): boolean {
+  return Boolean(
+    [...(movie.turns ?? []), ...Object.values(movie.story?.scene_clips ?? {})]
+      .some((turn) => turn.turn_index === sceneIndex &&
+        movieClipUrlForScene(turn.clip_video_url, roomId, movie.id, sceneIndex)) ||
+    movieSceneBlockUrl(movie.block_video_urls ?? [], roomId, movie.id, sceneIndex),
+  );
+}
+
 /** Existing movies keep their original three scenes when no snapshot exists. */
 export function movieSceneCount(
   projectType: ProjectType | undefined,

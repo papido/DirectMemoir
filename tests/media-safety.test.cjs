@@ -74,29 +74,89 @@ test('image gateway refuses unmoderated PUT URLs and only uploads checked bytes'
 });
 
 test('reported-media deletion derives its target from an authorized report and records completion last',async()=>{
-  let handler, isAdmin=false, fail=false;
+  let handler, isAdmin=false, failure;
+  const reportedUser='30000000-0000-4000-8000-000000000003';
+  const base='https://media.example';
+  const avatarKey=`profile-avatars/${reportedUser}/photo.jpg`;
+  const picturePath=`${reportedUser}/${room}/movie_1/picture.jpg`;
   const calls=[];
   const admin={auth:{getUser:async()=>({data:{user:{id:user}}})},
-    from:()=>{const query={select:()=>query,eq:()=>query,single:async()=>({data:{created_by:user}})};return query;},
-    rpc:async()=>{calls.push('finish');return {data:null,error:null};},
+    from:table=>{
+      let operation='select';
+      const result=()=>{
+        if(operation==='update'||operation==='delete'){
+          calls.push(table==='profiles'?'clear-profile':'clear-personal');
+          return {error:failure==='references'?new Error('reference update failed'):null};
+        }
+        const data=table==='personal_scene_pictures'
+          ?[{storage_path:picturePath,room_id:room,movie_id:'movie_1'}]:[];
+        return {data,error:null};
+      };
+      const query={
+        select:()=>query,order:()=>query,
+        eq:(column,value)=>{assert.equal(value,reportedUser);return query;},
+        or:filter=>{
+          assert.equal(filter,`created_by.eq.${reportedUser},intro_title_edited_by.eq.${reportedUser},epilogue_edited_by.eq.${reportedUser}`);
+          return query;
+        },
+        maybeSingle:async()=>({data:{avatar_url:`${base}/${avatarKey}`},error:null}),
+        range:async(start,end)=>{const response=result();return {...response,data:response.data.slice(start,end+1)};},
+        update:values=>{assert.deepEqual(JSON.parse(JSON.stringify(values)),{avatar_url:null});operation='update';return query;},
+        delete:()=>{operation='delete';return query;},
+        then:(resolve,reject)=>Promise.resolve(result()).then(resolve,reject),
+      };
+      return query;
+    },
+    storage:{from:bucket=>{
+      assert.equal(bucket,'personal-scene-pictures');
+      return {remove:async paths=>{
+        assert.deepEqual(Array.from(paths),[picturePath]);
+        calls.push('delete-private');return {error:null};
+      }};
+    }},
+    rpc:async(name,args)=>{
+      assert.equal(name,'finish_reported_user_media_removal');
+      assert.equal(args.p_report_id,room);
+      calls.push('finish');return {data:null,error:null};
+    },
   };
-  const caller={rpc:async name=>{
+  const caller={rpc:async(name,args)=>{
     if(name==='get_report_admin_access')return {data:isAdmin};
-    calls.push('begin');return {data:room};
+    assert.equal(name,'begin_reported_user_media_removal');
+    assert.equal(args.p_report_id,room);
+    calls.push('begin');return {data:reportedUser,error:null};
   }};
   load('supabase/functions/remove-reported-media/index.ts',{
-    Deno:{serve:fn=>{handler=fn;},env:{get:name=>name==='SUPABASE_SERVICE_ROLE_KEY'?'service':'anon'}},
-    require:path=>path.includes('r2Storage')?{deleteCrewRoomMedia:async scope=>{
-      calls.push('delete');assert.equal(scope.roomId,room);assert.equal(scope.creatorId,user);
-      if(fail)throw new Error('storage failure');return {r2Deleted:2,supabaseDeleted:1};
-    }}:path.includes('mediaCachePurge')?{cachePurgeConfig:()=>({}),purgeCrewMediaCache:async()=>{calls.push('purge');}}:
+    Deno:{serve:fn=>{handler=fn;},env:{get:name=>name==='R2_PUBLIC_URL'?base:name==='SUPABASE_SERVICE_ROLE_KEY'?'service':'anon'}},
+    require:path=>path.includes('r2Storage')?{deleteReportedUserMedia:async scope=>{
+      calls.push('delete');assert.equal(scope.userId,reportedUser);
+      assert.deepEqual(Array.from(scope.objectKeys),[avatarKey]);
+      assert.equal(scope.supabase,admin);
+      if(failure==='storage')throw new Error('storage failure');
+      return {r2Deleted:2,supabaseDeleted:1};
+    }}:path.includes('mediaCachePurge')?{cachePurgeConfig:()=>({}),purgeReportedUserMediaCache:async(target,urls)=>{
+      calls.push('purge');assert.equal(target,reportedUser);
+      assert.ok(urls.includes(`${base}/${avatarKey}`));
+      if(failure==='purge')throw new Error('cache purge failure');
+    }}:
       {createClient:(url,key)=>key==='service'?admin:caller},
+    console:{error(){}},
   });
   const send=()=>handler(new Request('https://remove.example',{method:'POST',headers:{Authorization:'Bearer session'},
-    body:JSON.stringify({reportId:room,roomId:'attacker-supplied-other-room',notes:'Reviewed prohibited photo'})}));
+    body:JSON.stringify({reportId:room,roomId:'attacker-supplied-other-room',userId:user,notes:'Reviewed prohibited photo'})}));
   assert.equal((await send()).status,403);assert.deepEqual(calls,[]);
-  isAdmin=true;fail=true;
-  assert.equal((await send()).status,500);assert.deepEqual(calls,['begin','delete']);
-  calls.length=0;fail=false;
-  assert.equal((await send()).status,200);assert.deepEqual(calls,['begin','delete','purge','finish']);
+  isAdmin=true;
+  for(const [stage,expected] of [
+    ['storage',['begin','delete']],
+    ['purge',['begin','delete','delete-private','purge']],
+    ['references',['begin','delete','delete-private','purge','clear-profile']],
+  ]){
+    calls.length=0;failure=stage;
+    assert.equal((await send()).status,500);
+    assert.deepEqual(calls,expected);
+  }
+  calls.length=0;failure=null;
+  const response=await send();
+  assert.equal(response.status,200,JSON.stringify(await response.json()));
+  assert.deepEqual(calls,['begin','delete','delete-private','purge','clear-profile','clear-personal','finish']);
 });

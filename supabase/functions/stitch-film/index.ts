@@ -1,5 +1,5 @@
 // Legacy endpoint. All stitches now use orchestrate-media so the per-movie
-// restitch limit and zero-credit watermark rule are enforced in one place.
+// restitch limit and free, watermark-free final cuts are enforced in one place.
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",

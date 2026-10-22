@@ -12,6 +12,22 @@ vm.runInNewContext(
   { exports: exportsObject },
 );
 
+test('movie deletion and new movie creation unlock after Scene 1 renders, without a final cut', () => {
+  const roomId = '30000000-0000-4000-8000-000000000003';
+  const id = 'movie_current';
+  const scene1 = `https://media.example/rooms/${roomId}/movies/${id}/scene_1_100.mp4`;
+  const scene4 = `https://media.example/rooms/${roomId}/movies/${id}/scene_4_100.mp4`;
+  const ready = exportsObject.hasRenderedMovieScene;
+  assert.equal(ready({ id }, roomId), false);
+  assert.equal(ready({ id, turns: [{ turn_index: 1, clip_video_url: null }] }, roomId), false);
+  assert.equal(ready({ id, turns: [{ turn_index: 4, clip_video_url: scene4 }] }, roomId), false);
+  assert.equal(ready({ id, turns: [{ turn_index: 1, clip_video_url: scene1 }] }, roomId), true);
+  assert.equal(ready({ id, story: { scene_clips: { '1': { turn_index: 1, clip_video_url: scene1 } } } }, roomId), true);
+  assert.equal(ready({ id, block_video_urls: [scene1, '', '', ''] }, roomId), true);
+  assert.equal(ready({ id, block_video_urls: [scene4] }, roomId), false);
+  assert.equal(ready({ id: 'movie_other', turns: [{ turn_index: 1, clip_video_url: scene1 }] }, roomId), false);
+});
+
 test('a new movie scene cannot replace an older movie scene with the same number', () => {
   const roomId = '30000000-0000-4000-8000-000000000003';
   const pastMovie = 'movie_past';

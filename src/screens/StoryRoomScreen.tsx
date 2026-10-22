@@ -57,13 +57,11 @@ import {
   uploadVoiceAudio,
   transcribeVoiceAudio,
 } from "../services/supabase";
-import {
-  extractLastFrameFromVideo,
-  isFrameScreenshot,
-} from "../services/videoFrame";
+import { isFrameScreenshot } from "../services/videoFrame";
 import { StoryRoom, StoryTurn, ProjectType, MicroSceneStory } from "../types";
 import { THEME } from "../constants/theme";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
+import { ScenePictureCropModal } from "../components/ScenePictureCropModal";
 import { useCrewAvailability } from "../hooks/useCrewAvailability";
 import { AspectRatioCameraModal } from "../components/AspectRatioCameraModal";
 import * as ImagePicker from "expo-image-picker";
@@ -80,20 +78,13 @@ import {
 } from "../services/microSceneStory";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { removeDirectorPhoto } from "../services/removeDirectorPhoto";
-import { PersonSelectionModal } from "../components/PersonSelectionModal";
 import {
   loadLocalScenePicture,
   saveLocalScenePicture,
   removeLocalScenePicture,
   type LocalScenePicture,
 } from "../services/localScenePicture";
-import type { ExtractedPerson } from "../../modules/scene-reference-composer";
-import {
-  invalidateSceneReferenceCache,
-  prepareSceneReference,
-  SceneReferenceError,
-  type SceneReferenceStage,
-} from "../services/sceneReferenceComposer";
+import { uploadPrivateSceneReference } from "../services/r2Upload";
 
 // Rotating cinematic themes for 1-person solo showcase in Friends Highlights
 export const FRIENDS_HIGHLIGHT_THEMES = [
@@ -266,26 +257,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
   const renderSubmissionRef = React.useRef(false);
   const preparationControllerRef = React.useRef<AbortController | null>(null);
   const mountedRef = React.useRef(true);
-  // After character selection, the submission owns its work independently of
-  // this screen so returning to Film Crew cannot cancel preparation.
-  const submissionHandedOffRef = React.useRef(false);
   const cancelSubmittedRedirectRef = React.useRef<(() => void) | null>(null);
-  const personPickerPresentedRef = React.useRef(false);
-  const crewRedirectPendingRef = React.useRef(false);
-  const [referenceStage, setReferenceStage] =
-    useState<SceneReferenceStage | null>(null);
-  const [composedReferencePreview, setComposedReferencePreview] = useState<
-    string | null
-  >(null);
-  const [personChoices, setPersonChoices] = useState<ExtractedPerson[]>([]);
-  const [referenceUnavailableReason, setReferenceUnavailableReason] = useState<
-    string | null
-  >(null);
-  const personSelectionResolverRef = React.useRef<
-    ((id: number | null) => void) | null
-  >(null);
+  const [referenceStage, setReferenceStage] = useState<string | null>(null);
   const [isSavingCustomIntroImage, setIsSavingCustomIntroImage] =
     useState(false);
+  const [imageToCrop, setImageToCrop] = useState<string | null>(null);
   const [isRemovingVisualPhoto, setIsRemovingVisualPhoto] = useState(false);
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"front" | "back">("front");
@@ -308,11 +284,11 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     sceneCount: maxTurns,
     room: checklistSnapshot ? checklistSnapshot.room : room,
     story: checklistSnapshot ? checklistSnapshot.story : loadedMovieStory,
-    turns: checklistSnapshot?.turns || (room.id.startsWith("room_") ? turns : []),
+    turns:
+      checklistSnapshot?.turns || (room.id.startsWith("room_") ? turns : []),
     members: crewMembers,
     currentUser,
   });
-  const generatedIntroImage = loadedMovieStory?.intro_image_url || null;
   const [personalPicture, setPersonalPicture] = useState<{
     ownerId: string;
     movieId: string;
@@ -333,79 +309,37 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     void loadLocalScenePicture(currentAccountId, room.id, activeMovieId)
       .then((picture) => {
         if (!cancelled && revision === personalPictureRevisionRef.current)
-          setPersonalPicture({ ownerId: currentAccountId, movieId: `${room.id}:${activeMovieId}`, picture });
+          setPersonalPicture({
+            ownerId: currentAccountId,
+            movieId: `${room.id}:${activeMovieId}`,
+            picture,
+          });
       })
-      .catch((error) => console.warn("Could not load local scene picture:", error));
-    return () => { cancelled = true; };
+      .catch((error) =>
+        console.warn("Could not load local scene picture:", error),
+      );
+    return () => {
+      cancelled = true;
+    };
   }, [currentAccountId, room.id, activeMovieId]);
-  const loadedIntroImage = generatedIntroImage;
-  const referenceCacheScope = `${currentAccountId}:${room.id}:${activeMovieId}`;
-  useEffect(
-    () => () => {
-      void invalidateSceneReferenceCache(referenceCacheScope);
-    },
-    [referenceCacheScope],
-  );
-  const previousReferenceSourcesRef = React.useRef({
-    scope: referenceCacheScope,
-    intro: generatedIntroImage,
-    person: ownPicture?.referenceId || null,
-  });
-
   const redirectToCrew = () => {
     if (!mountedRef.current) return;
-    crewRedirectPendingRef.current = true;
-    // iOS must dismiss the native character picker before a stack transition.
-    if (personPickerPresentedRef.current) return;
-    crewRedirectPendingRef.current = false;
     cancelSubmittedRedirectRef.current?.();
     cancelSubmittedRedirectRef.current = runWhenForeground(onSceneSubmitted);
   };
 
-  const finishPersonSelection = (id: number | null) => {
-    const resolve = personSelectionResolverRef.current;
-    personSelectionResolverRef.current = null;
-    setPersonChoices([]);
-    resolve?.(id);
-  };
-
   const cancelReferencePreparation = () => {
     preparationControllerRef.current?.abort();
-    finishPersonSelection(null);
   };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      crewRedirectPendingRef.current = false;
       cancelSubmittedRedirectRef.current?.();
-      if (!submissionHandedOffRef.current)
-        preparationControllerRef.current?.abort();
-      personSelectionResolverRef.current?.(null);
-      personSelectionResolverRef.current = null;
+      preparationControllerRef.current?.abort();
     };
   }, []);
-
-  useEffect(() => {
-    const previous = previousReferenceSourcesRef.current;
-    if (
-      !submissionHandedOffRef.current &&
-      (previous.scope !== referenceCacheScope ||
-        previous.intro !== generatedIntroImage ||
-        previous.person !== (ownPicture?.referenceId || null))
-    ) {
-      preparationControllerRef.current?.abort();
-      finishPersonSelection(null);
-      setComposedReferencePreview(null);
-      void invalidateSceneReferenceCache(previous.scope);
-    }
-    previousReferenceSourcesRef.current = {
-      scope: referenceCacheScope,
-      intro: generatedIntroImage,
-      person: ownPicture?.referenceId || null,
-    };
-  }, [referenceCacheScope, generatedIntroImage, ownPicture?.referenceId]);
 
   useEffect(() => {
     setLoadedMovieStory(room.story || null);
@@ -748,14 +682,9 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
     !currentUser.avatar_url.includes("dicebear.com")
       ? currentUser.avatar_url
       : null;
-  const isMicroSceneFirst =
-    !isFriendsHighlights && (currentTurnIndex === 1 || isFriendScene);
-  const introSceneReference = isMicroSceneFirst ? loadedIntroImage : null;
-  const leadPhoto = isMicroSceneFirst
-    ? introSceneReference
-    : currentTurnIndex === 1 && directorPhoto
-      ? directorPhoto
-      : charA;
+  const leadPhoto = isFriendsHighlights
+    ? charA || (currentTurnIndex === 1 ? directorPhoto : null)
+    : customIntroImage;
   const hasDirectorPhoto = Boolean(directorPhoto);
   const isMyTurn =
     !room.current_turn_user_id || room.current_turn_user_id === currentUser?.id;
@@ -870,161 +799,6 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
           "Cheerful upbeat jazz piano jingle, gentle knife slice crunch, happy laughter ambience.",
         );
       }
-    }
-  };
-
-  // Visual Continuity: Chained last second frame from prior scene
-  const prevSceneIndex = currentTurnIndex - 1;
-  const prevSceneTurn =
-    currentTurnIndex > 1
-      ? turns.find((t) => t.turn_index === prevSceneIndex)
-      : null;
-  const prevSceneVideoUrl =
-    prevSceneTurn?.clip_video_url ||
-    (Array.isArray(room.block_video_urls)
-      ? room.block_video_urls[prevSceneIndex - 1]
-      : null) ||
-    null;
-
-  // Per-scene cache map for chained frame screenshots keyed strictly by previous scene index: { [prevSceneIndex]: url }
-  const [cachedChainedFrames, setCachedChainedFrames] = useState<
-    Record<number, string>
-  >({});
-
-  // Chained previous frame is STRICTLY null for Scene 1!
-  // For Scene 2+, it strictly resolves from Scene (currentTurnIndex - 1)'s extracted frame
-  const chainedPrevFrame =
-    currentTurnIndex > 1
-      ? cachedChainedFrames[prevSceneIndex] ||
-        (prevSceneTurn?.last_frame_url &&
-        isFrameScreenshot(prevSceneTurn.last_frame_url)
-          ? prevSceneTurn.last_frame_url
-          : null) ||
-        null
-      : null;
-
-  const [isCapturingPrevFrame, setIsCapturingPrevFrame] = useState(false);
-  const [previewFrameModalVisible, setPreviewFrameModalVisible] =
-    useState(false);
-
-  // Auto-extract a near-final screenshot (~4.8s) from the previous scene if not yet captured
-  React.useEffect(() => {
-    if (
-      !isFriendsHighlights &&
-      !isFriendScene &&
-      currentTurnIndex > 1 &&
-      !chainedPrevFrame &&
-      prevSceneVideoUrl &&
-      !isCapturingPrevFrame
-    ) {
-      let isCancelled = false;
-      const captureFrame = async () => {
-        setIsCapturingPrevFrame(true);
-        try {
-          console.log(
-            `📸 [StoryRoomScreen] Auto-capturing last second frame for Scene ${prevSceneIndex} from video:`,
-            prevSceneVideoUrl,
-          );
-          const frameUrl = await extractLastFrameFromVideo(
-            prevSceneVideoUrl,
-            room.id,
-            prevSceneIndex,
-          );
-          if (frameUrl && !isCancelled) {
-            console.log(
-              `📸 [StoryRoomScreen] Captured last frame for Scene ${prevSceneIndex}:`,
-              frameUrl,
-            );
-            setCachedChainedFrames((prev) => ({
-              ...prev,
-              [prevSceneIndex]: frameUrl,
-            }));
-            useRoomStore.setState((state) => ({
-              turns: state.turns.map((t) =>
-                t.turn_index === prevSceneIndex
-                  ? { ...t, last_frame_url: frameUrl }
-                  : t,
-              ),
-            }));
-            if (room.id && !room.id.startsWith("room_")) {
-              await supabase
-                .from("story_turns")
-                .update({ last_frame_url: frameUrl })
-                .eq("room_id", room.id)
-                .eq("turn_index", prevSceneIndex);
-            }
-          }
-        } catch (err) {
-          console.warn("[StoryRoomScreen] Auto-capture frame error:", err);
-        } finally {
-          if (!isCancelled) setIsCapturingPrevFrame(false);
-        }
-      };
-      captureFrame();
-      return () => {
-        isCancelled = true;
-      };
-    }
-  }, [
-    currentTurnIndex,
-    chainedPrevFrame,
-    isFriendsHighlights,
-    prevSceneVideoUrl,
-    room.id,
-    prevSceneIndex,
-  ]);
-
-  const handleRecapturePrevFrame = async () => {
-    if (isFriendsHighlights) return;
-    if (!prevSceneVideoUrl) {
-      Alert.alert(
-        "No Video",
-        `Scene ${prevSceneIndex} video clip not available to capture.`,
-      );
-      return;
-    }
-    setIsCapturingPrevFrame(true);
-    try {
-      console.log(
-        `📸 [handleRecapturePrevFrame] Re-capturing last second frame for Scene ${prevSceneIndex} from video:`,
-        prevSceneVideoUrl,
-      );
-      const frameUrl = await extractLastFrameFromVideo(
-        prevSceneVideoUrl,
-        room.id,
-        prevSceneIndex,
-      );
-      if (frameUrl) {
-        setCachedChainedFrames((prev) => ({
-          ...prev,
-          [prevSceneIndex]: frameUrl,
-        }));
-        useRoomStore.setState((state) => ({
-          turns: state.turns.map((t) =>
-            t.turn_index === prevSceneIndex
-              ? { ...t, last_frame_url: frameUrl }
-              : t,
-          ),
-        }));
-        if (room.id && !room.id.startsWith("room_")) {
-          await supabase
-            .from("story_turns")
-            .update({ last_frame_url: frameUrl })
-            .eq("room_id", room.id)
-            .eq("turn_index", prevSceneIndex);
-        }
-        Alert.alert(
-          "Frame Captured",
-          `Screenshot of Scene ${prevSceneIndex}'s last second captured and set as reference photo!`,
-        );
-      }
-    } catch (e: any) {
-      Alert.alert(
-        "Capture Failed",
-        e?.message || "Could not capture frame from video.",
-      );
-    } finally {
-      setIsCapturingPrevFrame(false);
     }
   };
 
@@ -1236,7 +1010,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       );
     });
 
-  const handleSubmit = async (useGeneratedIntroOnly = false) => {
+  const handleSubmit = async () => {
     if (
       renderSubmissionRef.current ||
       isLoading ||
@@ -1341,105 +1115,24 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
 
     renderSubmissionRef.current = true;
     setIsSubmittingRender(true);
-    if (useGeneratedIntroOnly) setComposedReferencePreview(null);
     const controller = new AbortController();
     preparationControllerRef.current = controller;
-    let submitted = false;
-    let preparedReferenceReady = false;
     const submissionCancelled = () =>
       controller.signal.aborted ||
-      (!mountedRef.current && !submissionHandedOffRef.current) ||
+      !mountedRef.current ||
       useAuthStore.getState().session?.user?.id !== currentAccountId;
     const releasePreparationTime = await acquireBackgroundExecution();
     try {
-      const pictureOwnerId = currentAccountId;
-      const renderPicture = isMicroSceneFirst ? ownPicture : null;
-      if (
-        useAuthStore.getState().session?.user?.id !== pictureOwnerId ||
-        controller.signal.aborted
-      ) {
-        throw new SceneReferenceError(
-          "CANCELLED",
-          "Picture preparation cancelled.",
-        );
-      }
-      let photoForScene = isMicroSceneFirst
-        ? introSceneReference
-        : !isFriendsHighlights && currentTurnIndex > 1
-          ? chainedPrevFrame || leadPhoto
-          : leadPhoto;
+      if (submissionCancelled()) return;
+      const photoForScene = leadPhoto;
       if (!photoForScene) {
         Alert.alert(
-          isMicroSceneFirst ? "Intro Image Not Ready" : "Photo Required",
-          isMicroSceneFirst
-            ? "The generated intro image is still loading. Please wait a moment and try again."
-            : "Upload a photo in Visual Character Reference before rendering this scene.",
+          "Photo Required",
+          "Add your picture before rendering this scene.",
         );
         return;
       }
-      if (
-        isMicroSceneFirst &&
-        renderPicture &&
-        generatedIntroImage &&
-        !useGeneratedIntroOnly
-      ) {
-        const prepared = await prepareSceneReference({
-          roomId: room.id,
-          scope: referenceCacheScope,
-          introImageUrl: generatedIntroImage,
-          personImageUrl: renderPicture.imageUrl,
-          personReferenceId: renderPicture.referenceId,
-          signal: controller.signal,
-          onPersonSelected: () => {
-            if (submissionCancelled()) return;
-            submissionHandedOffRef.current = true;
-            useRoomStore.setState({
-              isGenerating: true,
-              generatingMovieId: activeMovieId,
-              generatingSceneIndex: currentTurnIndex,
-              generationStage: 1,
-              generationProgress: "Preparing your scene…",
-              activeRoom: {
-                ...room,
-                movie_id: activeMovieId,
-                target_scene_index: currentTurnIndex,
-                current_block_index: currentTurnIndex,
-              },
-            });
-            redirectToCrew();
-          },
-          selectPerson: (people) =>
-            new Promise<number | null>((resolve) => {
-              if (controller.signal.aborted || !mountedRef.current) {
-                resolve(null);
-                return;
-              }
-              personSelectionResolverRef.current = resolve;
-              personPickerPresentedRef.current = Platform.OS === "ios";
-              setPersonChoices(people);
-            }),
-          onStage: (stage) => {
-            if (!controller.signal.aborted && mountedRef.current)
-              setReferenceStage(stage);
-          },
-          onPreview: (uri) => {
-            if (!controller.signal.aborted && mountedRef.current)
-              setComposedReferencePreview(uri);
-          },
-        });
-        if (!(prepared.width > 0 && prepared.height > 0) ||
-            !prepared.imageUrl.startsWith("https://") || !prepared.composition.reference_path) {
-          throw new Error("The prepared scene picture is unavailable. Please try again.");
-        }
-        preparedReferenceReady = true;
-        photoForScene = prepared.localUri;
-        shotData = {
-          ...shotData,
-          reference_composition: prepared.composition,
-        };
-      }
-      if (submissionCancelled()) return;
-      if (!preparedReferenceReady && !(await hasReadableImage(photoForScene))) {
+      if (!(await hasReadableImage(photoForScene))) {
         Alert.alert(
           "Invalid Photo",
           "The selected photo cannot be opened. Choose another photo before rendering.",
@@ -1447,48 +1140,27 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         return;
       }
 
-      // Only the generated intro is saved in shared movie/turn caches. The server
-      // resolves the private composite from its owner-bound storage path.
-      if (
-        shotData?.reference_composition?.reference_path &&
-        generatedIntroImage
-      ) {
-        photoForScene = generatedIntroImage;
-      }
-      let finalCharA = photoForScene;
-      if (
-        finalCharA &&
-        (finalCharA.startsWith("file://") ||
-          finalCharA.startsWith("content://") ||
-          finalCharA.startsWith("ph://"))
-      ) {
-        try {
-          finalCharA = await uploadReferenceImage(room.id, finalCharA, 10);
-          if (mountedRef.current) setCharA(finalCharA);
-        } catch (err) {
-          console.warn("Failed to upload lead character photo on submit:", err);
-          Alert.alert(
-            "Photo Upload Failed",
-            err instanceof Error
-              ? err.message
-              : "Please choose the photo again and retry.",
-          );
-          return;
-        }
-      }
-
-      if (
-        !finalCharA?.startsWith("https://") ||
-        (!preparedReferenceReady && !(await hasReadableImage(finalCharA)))
-      ) {
-        Alert.alert(
-          "Invalid Photo",
-          "The photo is unavailable. Remove it and take another photo.",
+      let finalCharA: string | null = photoForScene;
+      if (!isFriendsHighlights) {
+        setReferenceStage("Uploading your picture…");
+        const uploaded = await uploadPrivateSceneReference(
+          supabase,
+          room.id,
+          photoForScene,
         );
-        return;
+        if (submissionCancelled()) return;
+        shotData = {
+          ...shotData,
+          reference_picture_path: uploaded.referenceId,
+        };
+        // Keep signed private picture URLs out of shared room and turn caches.
+        finalCharA = null;
+      } else if (!photoForScene.startsWith("https://")) {
+        finalCharA = await uploadReferenceImage(room.id, photoForScene, 10);
+        if (mountedRef.current) setCharA(finalCharA);
       }
 
-      let finalCharB = charB;
+      let finalCharB = isFriendsHighlights ? charB : null;
       if (
         finalCharB &&
         (finalCharB.startsWith("file://") ||
@@ -1511,34 +1183,10 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
 
       const storeRoom = useRoomStore.getState().activeRoom;
-      // For Micro-Scene (Scene 2 & 3): Screenshot of last second of prior scene REPLACES the lead character photo.
-      // For Friends Highlights: Every scene uses the character photo reference directly (never chained frames).
-      // For Friends Highlights Scene 2+: Empty unless the user explicitly uploaded a photo for this scene!
       const isFriendsScene2PlusDirect =
         isFriendsHighlights && currentTurnIndex > 1;
-      const effectiveCharA =
-        !isFriendsHighlights &&
-        !isFriendScene &&
-        currentTurnIndex > 1 &&
-        chainedPrevFrame
-          ? chainedPrevFrame
-          : isFriendsHighlights
-            ? finalCharA || null
-            : finalCharA ||
-              room.original_character_a_url ||
-              (!isFrameScreenshot(room.character_a_url)
-                ? room.character_a_url
-                : null) ||
-              storeRoom?.character_a_url ||
-              null;
-      const effectiveCharB = isFriendScene
-        ? null
-        : isFriendsScene2PlusDirect
-          ? finalCharB || null
-          : finalCharB ||
-            room.character_b_url ||
-            storeRoom?.character_b_url ||
-            null;
+      const effectiveCharA = finalCharA;
+      const effectiveCharB = isFriendsHighlights ? finalCharB : null;
       const effectiveDescA = isFriendsScene2PlusDirect
         ? descA || ""
         : descA !== undefined
@@ -1558,16 +1206,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         const movieCharKey = `@cinerelay_movie_chars_${currentAccountId}_${room.id}_${activeMovieId}`;
         const existingRaw = await AsyncStorage.getItem(movieCharKey);
         const existingChars = existingRaw ? JSON.parse(existingRaw) : {};
-        const originalA =
-          currentTurnIndex === 1
-            ? isFriendsHighlights
-              ? finalCharA
-              : finalCharA ||
-                existingChars.original_character_a_url ||
-                room.original_character_a_url
-            : existingChars.original_character_a_url ||
-              room.original_character_a_url ||
-              (!isFrameScreenshot(finalCharA) ? finalCharA : null);
+        const originalA = isFriendsHighlights
+          ? finalCharA || existingChars.original_character_a_url || null
+          : null;
 
         if (!isFriendsHighlights || currentTurnIndex === 1) {
           await AsyncStorage.setItem(
@@ -1575,10 +1216,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             JSON.stringify({
               ...existingChars,
               original_character_a_url: originalA,
-              character_a_url:
-                currentTurnIndex === 1
-                  ? finalCharA
-                  : originalA || existingChars.character_a_url,
+              character_a_url: isFriendsHighlights ? originalA : null,
               character_b_url: effectiveCharB,
               character_a_desc: effectiveDescA,
               character_b_desc: effectiveDescB,
@@ -1600,7 +1238,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             character_a_desc: effectiveDescA,
             character_b_desc: effectiveDescB,
             reference_images: effectiveRefs,
-            reference_composition: shotData?.reference_composition,
+            reference_picture_path: shotData?.reference_picture_path,
           }),
         );
       } catch (err) {
@@ -1612,12 +1250,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         story: loadedMovieStory,
         movie_id: activeMovieId,
         target_scene_index: currentTurnIndex,
-        original_character_a_url: isFriendsScene2PlusDirect
-          ? room.original_character_a_url
-          : currentTurnIndex === 1
-            ? finalCharA
-            : room.original_character_a_url ||
-              (!isFrameScreenshot(finalCharA) ? finalCharA : null),
+        original_character_a_url: isFriendsHighlights
+          ? room.original_character_a_url || finalCharA
+          : null,
         character_a_url: effectiveCharA,
         character_b_url: effectiveCharB,
         character_a_desc: effectiveDescA,
@@ -1626,20 +1261,17 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           ? effectiveRefs
           : effectiveRefs.length > 0
             ? effectiveRefs
-            : room.reference_images || [],
+            : [],
       };
 
       if (submissionCancelled()) return;
       if (mountedRef.current) setReferenceStage(null);
       const ok = await submitTurn(finalPrompt, shotData, updatedRoom);
-      submitted = ok;
       if (submissionCancelled()) return;
       if (ok) {
         // Native navigation can be suspended while backgrounded. Preserve the
         // successful submission redirect until the app can display Film Crew.
-        if (!submissionHandedOffRef.current) {
-          redirectToCrew();
-        }
+        redirectToCrew();
       } else {
         if (mountedRef.current) setIsSubmittingRender(false);
         Alert.alert(
@@ -1648,58 +1280,17 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         );
       }
     } catch (error) {
-      if (
-        submissionCancelled() ||
-        (error instanceof SceneReferenceError && error.code === "CANCELLED")
-      )
-        return;
-      if (mountedRef.current) setComposedReferencePreview(null);
-      if (
-        error instanceof SceneReferenceError &&
-        error.code === "UNSUPPORTED"
-      ) {
-        if (mountedRef.current) setReferenceUnavailableReason(error.message);
-      } else if (
-        error instanceof SceneReferenceError &&
-        error.code === "DOWNLOAD_FAILED"
-      ) {
-        Alert.alert("Picture Download Failed", error.message, [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Try Again",
-            onPress: () => void handleSubmit(useGeneratedIntroOnly),
-          },
-        ]);
-      } else {
-        Alert.alert(
-          "Scene Could Not Start",
-          error instanceof Error ? error.message : "Please try again.",
-        );
-      }
+      if (submissionCancelled()) return;
+      Alert.alert(
+        "Scene Could Not Start",
+        error instanceof Error ? error.message : "Please try again.",
+      );
     } finally {
       releasePreparationTime();
-      if (submissionHandedOffRef.current && !submitted) {
-        const state = useRoomStore.getState();
-        if (
-          state.generatingMovieId === activeMovieId &&
-          state.generatingSceneIndex === currentTurnIndex
-        ) {
-          useRoomStore.setState({
-            isGenerating: false,
-            generatingMovieId: null,
-            generatingSceneIndex: null,
-            generationStage: 0,
-            generationProgress: "",
-          });
-        }
-      }
-      submissionHandedOffRef.current = false;
       if (preparationControllerRef.current === controller)
         preparationControllerRef.current = null;
       renderSubmissionRef.current = false;
       if (mountedRef.current) {
-        if (controller.signal.aborted) setComposedReferencePreview(null);
-        finishPersonSelection(null);
         setReferenceStage(null);
         setIsSubmittingRender(false);
       }
@@ -2070,17 +1661,44 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             });
       const imageUri = !result.canceled ? result.assets?.[0]?.uri : undefined;
       if (!imageUri) return;
+      setImageToCrop(imageUri);
+    } catch (error) {
+      Alert.alert(
+        "Could Not Save Picture",
+        error instanceof Error
+          ? error.message
+          : "Could not save your picture on this device. Please try again.",
+      );
+    } finally {
+      setIsSavingCustomIntroImage(false);
+    }
+  };
 
-      const ownerId = currentAccountId;
-      if (!ownerId || useAuthStore.getState().session?.user?.id !== ownerId) return;
+  const handleSaveCroppedIntroImage = async (imageUri: string) => {
+    if (!room.id || isSavingCustomIntroImage || renderSubmissionRef.current)
+      return;
+    const ownerId = currentAccountId;
+    if (!ownerId || useAuthStore.getState().session?.user?.id !== ownerId) {
+      setImageToCrop(null);
+      return;
+    }
+
+    setIsSavingCustomIntroImage(true);
+    try {
       personalPictureRevisionRef.current++;
-      const picture = await saveLocalScenePicture(ownerId, room.id, activeMovieId, imageUri);
-      if (useAuthStore.getState().session?.user?.id === ownerId && ownerId) {
+      const picture = await saveLocalScenePicture(
+        ownerId,
+        room.id,
+        activeMovieId,
+        imageUri,
+      );
+      if (useAuthStore.getState().session?.user?.id === ownerId) {
         setPersonalPicture({
           ownerId,
           movieId: `${room.id}:${activeMovieId}`,
           picture,
         });
+        setImageToCrop(null);
       }
     } catch (error) {
       Alert.alert(
@@ -2095,11 +1713,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
   };
 
   const handleAddCustomIntroImage = () => {
-    if (
-      isSavingCustomIntroImage ||
-      renderSubmissionRef.current
-    )
-      return;
+    if (isSavingCustomIntroImage || renderSubmissionRef.current) return;
     Alert.alert("Add Your Picture", "Choose how to add your picture.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -2147,16 +1761,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       renderSubmissionRef.current
     )
       return;
-    if (!generatedIntroImage) {
-      Alert.alert(
-        "Intro Image Unavailable",
-        "The generated intro image must be ready before removing your picture.",
-      );
-      return;
-    }
     Alert.alert(
       "Remove Your Picture?",
-      "The generated intro image will become the scene visual reference.",
+      "Add another picture before rendering your next scene.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -2222,207 +1829,69 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       >
         {/* Turn Progress Tracker */}
         <View style={styles.trackerRow}>
-          {sceneChecklist.map(({ sceneIndex: step, isFinished, reservedUsername }) => {
-            const isCurrent = currentTurnIndex === step;
-            const isMilestone = step % 3 === 0;
+          {sceneChecklist.map(
+            ({ sceneIndex: step, isFinished, reservedUsername }) => {
+              const isCurrent = currentTurnIndex === step;
+              const isMilestone = step % 3 === 0;
 
-            return (
-              <View
-                key={step}
-                style={styles.trackerStep}
-                accessible
-                accessibilityLabel={`Scene ${step}, ${reservedUsername}, ${isFinished ? "video generated" : isLoadingSceneChecklist ? "checking video" : "video not generated"}`}
-              >
+              return (
                 <View
-                  style={[
-                    styles.trackerDot,
-                    isFinished && styles.trackerDotFinished,
-                    isCurrent && !isFinished && styles.trackerDotCurrent,
-                    isMilestone &&
-                      !isFinished &&
-                      !isCurrent && {
-                        borderColor: "#EC4899",
-                        borderWidth: 1.5,
-                      },
-                  ]}
+                  key={step}
+                  style={styles.trackerStep}
+                  accessible
+                  accessibilityLabel={`Scene ${step}, ${reservedUsername}, ${isFinished ? "video generated" : isLoadingSceneChecklist ? "checking video" : "video not generated"}`}
                 >
-                  {isFinished ? (
-                    <CheckCircle size={14} color="#FFF" />
-                  ) : isLoadingSceneChecklist ? (
-                    <ActivityIndicator size="small" color={THEME.colors.textMuted} />
-                  ) : (
-                    <Text style={styles.trackerStepNumber}>{step}</Text>
-                  )}
+                  <View
+                    style={[
+                      styles.trackerDot,
+                      isFinished && styles.trackerDotFinished,
+                      isCurrent && !isFinished && styles.trackerDotCurrent,
+                      isMilestone &&
+                        !isFinished &&
+                        !isCurrent && {
+                          borderColor: "#EC4899",
+                          borderWidth: 1.5,
+                        },
+                    ]}
+                  >
+                    {isFinished ? (
+                      <CheckCircle size={14} color="#FFF" />
+                    ) : isLoadingSceneChecklist ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={THEME.colors.textMuted}
+                      />
+                    ) : (
+                      <Text style={styles.trackerStepNumber}>{step}</Text>
+                    )}
+                  </View>
+                  <Text
+                    style={styles.trackerStepLabel}
+                    numberOfLines={2}
+                    ellipsizeMode="tail"
+                  >
+                    {reservedUsername}
+                  </Text>
                 </View>
-                <Text style={styles.trackerStepLabel} numberOfLines={2} ellipsizeMode="tail">
-                  {reservedUsername}
-                </Text>
-              </View>
-            );
-          })}
+              );
+            },
+          )}
         </View>
 
         {/* Character Continuity & Casting Strip */}
         <View style={styles.characterContinuityCard}>
           <View style={styles.characterContinuityHeader}>
             <View style={styles.charHeaderLeft}>
-              {currentTurnIndex > 1 &&
-              !isFriendsHighlights &&
-              !isFriendScene ? (
-                <Film size={16} color="#06B6D4" />
-              ) : (
-                <UserCheck size={16} color="#EC4899" />
-              )}
+              <UserCheck size={16} color="#EC4899" />
               <Text style={styles.charSectionTitle}>
-                {currentTurnIndex > 1 && !isFriendsHighlights && !isFriendScene
-                  ? `Visual Reference (Chained from Scene ${prevSceneIndex})`
-                  : isFriendsHighlights
-                    ? `Friend ${currentTurnIndex} Photo (Required)`
-                    : isMicroSceneFirst
-                      ? "Visual Reference (Intro Image)"
-                      : "Visual Character Reference"}
+                {isFriendsHighlights
+                  ? `Friend ${currentTurnIndex} Photo (Required)`
+                  : "Your Picture (Required)"}
               </Text>
             </View>
-            {currentTurnIndex > 1 &&
-            !isFriendsHighlights &&
-            !isFriendScene &&
-            prevSceneVideoUrl ? (
-              <TouchableOpacity
-                style={styles.recaptureFrameBtn}
-                onPress={handleRecapturePrevFrame}
-                disabled={isCapturingPrevFrame}
-                activeOpacity={0.7}
-              >
-                {isCapturingPrevFrame ? (
-                  <ActivityIndicator size="small" color="#06B6D4" />
-                ) : (
-                  <>
-                    <RefreshCw size={11} color="#06B6D4" />
-                    <Text style={styles.recaptureFrameBtnText}>Re-capture</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            ) : null}
           </View>
 
-          {currentTurnIndex > 1 && !isFriendsHighlights && !isFriendScene ? (
-            /* SCENE 2 & 3 (Micro-Scene Only): Screenshot of last second of prior scene REPLACES lead character photo input */
-            <TouchableOpacity
-              style={[
-                styles.singleLeadCharCard,
-                {
-                  borderColor: chainedPrevFrame
-                    ? "rgba(6, 182, 212, 0.45)"
-                    : "rgba(236, 72, 153, 0.2)",
-                },
-              ]}
-              onPress={() => {
-                if (chainedPrevFrame) {
-                  setPreviewFrameModalVisible(true);
-                } else if (prevSceneVideoUrl) {
-                  handleRecapturePrevFrame();
-                }
-              }}
-              activeOpacity={0.85}
-            >
-              {chainedPrevFrame ? (
-                <View style={styles.leadCharActiveRow}>
-                  <Image
-                    source={{ uri: chainedPrevFrame }}
-                    style={[
-                      styles.leadCharActiveThumb,
-                      { borderColor: "#06B6D4" },
-                    ]}
-                    resizeMode="cover"
-                  />
-                  <View style={styles.leadCharActiveInfo}>
-                    <View style={styles.leadCharBadgeRow}>
-                      <View
-                        style={[
-                          styles.leadCharPill,
-                          {
-                            backgroundColor: "rgba(6, 182, 212, 0.18)",
-                            borderColor: "#06B6D4",
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.leadCharPillText,
-                            { color: "#06B6D4" },
-                          ]}
-                        >
-                          SCENE {prevSceneIndex} FINAL FRAME (CHAINED)
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.leadCharDescPreview} numberOfLines={2}>
-                      Near-final screenshot of Scene {prevSceneIndex} (~4.8s).
-                      Replaces lead character photo input to ensure seamless
-                      visual continuity into Scene {currentTurnIndex}.
-                    </Text>
-                    <View style={styles.leadCharActionHintRow}>
-                      <Eye size={11} color="#06B6D4" />
-                      <Text
-                        style={[
-                          styles.leadCharActionHintText,
-                          { color: "#06B6D4" },
-                        ]}
-                      >
-                        Tap to view full resolution frame
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              ) : isCapturingPrevFrame ? (
-                <View
-                  style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}
-                >
-                  <ActivityIndicator
-                    size="small"
-                    color="#06B6D4"
-                    style={{ marginRight: 10 }}
-                  />
-                  <View style={styles.emptyLeadCharTextCol}>
-                    <Text
-                      style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
-                    >
-                      Capturing Scene {prevSceneIndex} Last Second...
-                    </Text>
-                    <Text style={styles.emptyLeadCharSub}>
-                      Extracting 4.8s screenshot as reference photo for Scene{" "}
-                      {currentTurnIndex}
-                    </Text>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.emptyLeadCharWrap}>
-                  <View
-                    style={[
-                      styles.emptyLeadCharIconCircle,
-                      { backgroundColor: "rgba(6, 182, 212, 0.15)" },
-                    ]}
-                  >
-                    <Camera size={20} color="#06B6D4" />
-                  </View>
-                  <View style={styles.emptyLeadCharTextCol}>
-                    <Text
-                      style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
-                    >
-                      {prevSceneVideoUrl
-                        ? `Capture Scene ${prevSceneIndex} Final Frame`
-                        : `Waiting for Scene ${prevSceneIndex} Video`}
-                    </Text>
-                    <Text style={styles.emptyLeadCharSub}>
-                      {prevSceneVideoUrl
-                        ? `Tap to extract screenshot of Scene ${prevSceneIndex}'s last second as reference photo`
-                        : `Generate Scene ${prevSceneIndex} first to chain its last second frame into Scene ${currentTurnIndex}`}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </TouchableOpacity>
-          ) : isFriendsHighlights ? (
+          {isFriendsHighlights ? (
             leadPhoto ? (
               <View
                 style={[
@@ -2516,320 +1985,76 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 ))}
               </View>
             )
-          ) : isMicroSceneFirst ? (
-            introSceneReference ? (
-              <View style={styles.singleLeadCharCard}>
-                <View style={styles.leadCharActiveRow}>
-                  <Image
-                    source={{ uri: generatedIntroImage || introSceneReference }}
-                    style={styles.leadCharActiveThumb}
-                    resizeMode="cover"
-                  />
-                  <View style={styles.leadCharActiveInfo}>
-                    <View style={styles.modalSelectedBadgeRow}>
-                      <CheckCircle size={15} color="#10B981" />
-                      <Text style={styles.modalSelectedBadgeText}>
-                        {generatedIntroImage
-                          ? "Generated Intro Image"
-                          : "Intro Reference Image"}
-                      </Text>
-                    </View>
-                    <Text style={styles.modalSelectedSubText}>
-                      {customIntroImage
-                        ? "Your person will be placed into this image when you render."
-                        : `This image is the visual reference for ${isFriendScene ? "every scene" : "Scene 1"}.`}
-                    </Text>
-                  </View>
-                </View>
-                {customIntroImage ? (
-                  <View
-                    style={{
-                      marginHorizontal: 10,
-                      marginTop: 6,
-                      marginBottom: 10,
-                      minHeight: 58,
-                      padding: 6,
-                      borderRadius: THEME.radius.md,
-                      borderWidth: 1,
-                      borderColor: "rgba(16, 185, 129, 0.35)",
-                      backgroundColor: "rgba(16, 185, 129, 0.06)",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
-                    <Image
-                      source={{ uri: customIntroImage }}
-                      style={{
-                        width: 42,
-                        height: 46,
-                        borderRadius: THEME.radius.sm,
-                        backgroundColor: THEME.colors.surfaceSubtle,
-                      }}
-                      resizeMode="cover"
-                      accessibilityLabel="Your saved picture"
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.modalSelectedBadgeText}>
-                        Your Picture
-                      </Text>
-                      <Text style={styles.modalSelectedSubText}>
-                        Saved on this device for your scenes.
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={handleAddCustomIntroImage}
-                      disabled={isSavingCustomIntroImage || isSubmittingRender}
-                      activeOpacity={0.8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Choose a different picture"
-                      style={{
-                        minHeight: 32,
-                        paddingHorizontal: 8,
-                        borderRadius: THEME.radius.sm,
-                        borderWidth: 1,
-                        borderColor: "rgba(139, 92, 246, 0.45)",
-                        backgroundColor: "rgba(139, 92, 246, 0.08)",
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        opacity: isSavingCustomIntroImage ? 0.6 : 1,
-                      }}
-                    >
-                      <ImagePlus size={13} color={THEME.colors.primaryLight} />
-                      <Text
-                        style={{
-                          color: THEME.colors.primaryLight,
-                          fontSize: 11,
-                          fontWeight: "700",
-                        }}
-                      >
-                        Change
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={handleRemoveCustomIntroImage}
-                      disabled={
-                        isSavingCustomIntroImage ||
-                        isSubmittingRender
-                      }
-                      activeOpacity={0.8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Remove your picture"
-                      style={{
-                        minHeight: 32,
-                        paddingHorizontal: 8,
-                        borderRadius: THEME.radius.sm,
-                        borderWidth: 1,
-                        borderColor: "rgba(239, 68, 68, 0.4)",
-                        backgroundColor: "rgba(239, 68, 68, 0.08)",
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        opacity: isSavingCustomIntroImage ? 0.6 : 1,
-                      }}
-                    >
-                      {isSavingCustomIntroImage ? (
-                        <ActivityIndicator size="small" color="#EF4444" />
-                      ) : (
-                        <X size={13} color="#EF4444" />
-                      )}
-                      <Text
-                        style={{
-                          color: "#EF4444",
-                          fontSize: 11,
-                          fontWeight: "700",
-                        }}
-                      >
-                        Remove
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={{
-                      minHeight: 42,
-                      marginTop: 6,
-                      marginHorizontal: 10,
-                      marginBottom: 10,
-                      paddingHorizontal: 12,
-                      borderRadius: THEME.radius.md,
-                      borderWidth: 1,
-                      borderStyle: "dashed",
-                      borderColor: "rgba(139, 92, 246, 0.65)",
-                      backgroundColor: "rgba(139, 92, 246, 0.08)",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 8,
-                      opacity: isSavingCustomIntroImage ? 0.65 : 1,
-                    }}
-                    onPress={handleAddCustomIntroImage}
-                    disabled={
-                      isSavingCustomIntroImage || isSubmittingRender
-                    }
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add your own picture using gallery or camera"
-                    accessibilityState={{
-                      disabled: isSavingCustomIntroImage || isSubmittingRender,
-                      busy: isSavingCustomIntroImage,
-                    }}
-                  >
-                    {isSavingCustomIntroImage ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={THEME.colors.primaryLight}
-                      />
-                    ) : (
-                      <ImagePlus size={15} color={THEME.colors.primaryLight} />
-                    )}
-                    <Text
-                      style={{
-                        color: THEME.colors.primaryLight,
-                        fontSize: 12,
-                        fontWeight: "700",
-                      }}
-                    >
-                      {isSavingCustomIntroImage
-                        ? "Saving picture..."
-                        : "Add Your Picture"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-                {composedReferencePreview &&
-                  previousReferenceSourcesRef.current.scope ===
-                    referenceCacheScope && (
-                    <View style={{ marginHorizontal: 10, marginBottom: 10 }}>
-                      <Text
-                        style={[
-                          styles.modalSelectedBadgeText,
-                          { marginBottom: 6 },
-                        ]}
-                      >
-                        Combined Scene Reference
-                      </Text>
-                      <Image
-                        source={{ uri: composedReferencePreview }}
-                        resizeMode="contain"
-                        style={{
-                          width: "100%",
-                          height: 180,
-                          borderRadius: THEME.radius.md,
-                          backgroundColor: THEME.colors.surfaceSubtle,
-                        }}
-                        accessibilityLabel="Your extracted person in the generated intro image"
-                      />
-                    </View>
-                  )}
-              </View>
-            ) : (
-              <View style={[styles.emptyLeadCharWrap, { paddingVertical: 18 }]}>
-                <ActivityIndicator
-                  size="small"
-                  color="#06B6D4"
-                  style={{ marginRight: 10 }}
-                />
-                <View style={styles.emptyLeadCharTextCol}>
-                  <Text
-                    style={[styles.emptyLeadCharTitle, { color: "#06B6D4" }]}
-                  >
-                    Loading Intro Image...
-                  </Text>
-                  <Text style={styles.emptyLeadCharSub}>
-                    Preparing the generated image as Scene 1's visual reference.
-                  </Text>
-                </View>
-              </View>
-            )
-          ) : /* SCENE 1: Lead Character Photo Input */
-          leadPhoto ? (
-            <View style={styles.singleLeadCharCard}>
-              <View style={styles.leadCharActiveRow}>
-                <Image
-                  source={{ uri: leadPhoto }}
-                  style={styles.leadCharActiveThumb}
-                  resizeMode="cover"
-                />
-                <View style={styles.leadCharActiveInfo}>
-                  <View style={styles.modalSelectedBadgeRow}>
-                    <CheckCircle size={15} color="#10B981" />
-                    <Text style={styles.modalSelectedBadgeText}>
-                      {charA ? "Photo Selected" : "Director Photo Selected"}
-                    </Text>
-                  </View>
-                  <Text style={styles.modalSelectedSubText}>
-                    {charA
-                      ? "Reference photo ready. Choose Change Photo to replace it."
-                      : "Your uploaded Director photo is ready as this scene's reference."}
-                  </Text>
-                </View>
-                {isSavingChar ? (
-                  <View style={styles.photoUploadingStatus}>
-                    <ActivityIndicator size="small" color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>
-                      {isRemovingVisualPhoto ? "Deleting..." : "Uploading..."}
-                    </Text>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.modalChangePhotoBtn}
-                    onPress={handleChangePhoto}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Change selected photo"
-                  >
-                    <ImagePlus size={15} color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>
-                      Change Photo
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
           ) : (
             <View style={styles.singleLeadCharCard}>
-              <View style={styles.leadCharPhotoActions}>
-                {isSavingChar ? (
-                  <View style={styles.leadPhotoUploadingStatus}>
-                    <ActivityIndicator size="small" color="#06B6D4" />
-                    <Text style={styles.modalChangePhotoText}>
-                      {isRemovingVisualPhoto
-                        ? "Deleting..."
-                        : "Uploading photo..."}
+              {customIntroImage ? (
+                <View style={[styles.leadCharActiveRow, styles.ownPictureRow]}>
+                  <Image
+                    source={{ uri: customIntroImage }}
+                    style={styles.leadCharActiveThumb}
+                    resizeMode="cover"
+                    accessibilityLabel="Your saved picture"
+                  />
+                  <View style={styles.leadCharActiveInfo}>
+                    <Text style={styles.modalSelectedBadgeText}>
+                      Your Picture
                     </Text>
+                    <Text style={styles.modalSelectedSubText}>
+                      Your picture identifies the character. The movie setting
+                      stays consistent across scenes.
+                    </Text>
+                    <View style={styles.pictureActionsRow}>
+                      <TouchableOpacity
+                        style={styles.pictureActionButton}
+                        onPress={handleAddCustomIntroImage}
+                        disabled={
+                          isSavingCustomIntroImage || isSubmittingRender
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Change your picture"
+                      >
+                        <Text style={styles.pictureActionText}>Change</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.pictureActionButton}
+                        onPress={handleRemoveCustomIntroImage}
+                        disabled={
+                          isSavingCustomIntroImage || isSubmittingRender
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Remove your picture"
+                      >
+                        <Text
+                          style={[
+                            styles.pictureActionText,
+                            styles.pictureRemoveText,
+                          ]}
+                        >
+                          Remove
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                ) : (
-                  <>
-                    <TouchableOpacity
-                      style={styles.leadCharPhotoActionBtn}
-                      onPress={() => handlePickFromCamera("front")}
-                      disabled={isSavingChar || isCameraVisible}
-                      activeOpacity={0.8}
-                    >
-                      <Camera size={19} color="#EC4899" />
-                      <Text style={styles.leadCharPhotoActionText}>
-                        Snap Camera
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.leadCharPhotoActionBtn}
-                      onPress={handlePickFromGallery}
-                      disabled={isSavingChar || isOpeningGallery}
-                      activeOpacity={0.8}
-                    >
-                      {isOpeningGallery ? (
-                        <ActivityIndicator size="small" color="#8B5CF6" />
-                      ) : (
-                        <ImageIcon size={19} color="#8B5CF6" />
-                      )}
-                      <Text style={styles.leadCharPhotoActionText}>
-                        {isOpeningGallery ? "Opening..." : "Photo Gallery"}
-                      </Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-              </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.modalPhotoActionBtn, { margin: 10 }]}
+                  onPress={handleAddCustomIntroImage}
+                  disabled={isSavingCustomIntroImage || isSubmittingRender}
+                  accessibilityLabel="Add your picture using gallery or camera"
+                >
+                  {isSavingCustomIntroImage ? (
+                    <ActivityIndicator color={THEME.colors.primaryLight} />
+                  ) : (
+                    <ImagePlus size={18} color={THEME.colors.primaryLight} />
+                  )}
+                  <Text style={styles.modalPhotoActionTitle}>
+                    {isSavingCustomIntroImage
+                      ? "Saving picture..."
+                      : "Add Your Picture 16:9"}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -2894,7 +2119,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                 numberOfLines={6}
                 value={sceneText}
                 onChangeText={setSceneText}
-                placeholder="Describe one visible friend facing the camera, one quick action, and one short English sentence. Keep everyone else offscreen."
+                placeholder="Describe one visible friend, one quick action, and one short English sentence. Keep everyone else offscreen."
                 placeholderTextColor={THEME.colors.textDim}
                 keyboardAppearance="dark"
                 maxLength={6000}
@@ -3100,7 +2325,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </>
             )}
           </TouchableOpacity>
-          {referenceStage && referenceStage !== "Choose a person" && (
+          {referenceStage && (
             <TouchableOpacity
               onPress={cancelReferencePreparation}
               accessibilityRole="button"
@@ -3113,61 +2338,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           )}
         </View>
       </ScrollView>
-
-      <PersonSelectionModal
-        people={personChoices}
-        onSelect={finishPersonSelection}
-        onCancel={cancelReferencePreparation}
-        onDismiss={() => {
-          personPickerPresentedRef.current = false;
-          if (crewRedirectPendingRef.current) redirectToCrew();
-        }}
-      />
-
-      <Modal
-        visible={referenceUnavailableReason !== null}
-        transparent
-        animationType="none"
-        onRequestClose={() => setReferenceUnavailableReason(null)}
-      >
-        <View style={styles.fullFrameBackdrop}>
-          <View style={[styles.fullFrameModalContainer, { padding: 20 }]}>
-            <Text style={styles.fullFrameModalTitle}>
-              Picture Blending Unavailable
-            </Text>
-            <Text
-              style={{
-                color: THEME.colors.textDim,
-                marginTop: 12,
-                marginBottom: 20,
-              }}
-            >
-              {referenceUnavailableReason}
-              {"\n\n"}You can render using the generated intro image without
-              your picture.
-            </Text>
-            <TouchableOpacity
-              style={styles.submitBtn}
-              accessibilityRole="button"
-              onPress={() => {
-                setReferenceUnavailableReason(null);
-                void handleSubmit(true);
-              }}
-            >
-              <Text style={styles.submitBtnText}>
-                Render with Intro Only (1 Credit)
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={{ alignSelf: "center", padding: 14 }}
-              accessibilityRole="button"
-              onPress={() => setReferenceUnavailableReason(null)}
-            >
-              <Text style={{ color: THEME.colors.textDim }}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
       {/* 5-Second Scene Video Preview Modal */}
       {previewVideoUrl && (
@@ -3198,59 +2368,13 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           void handleSaveCharacterDetails(uri, "A");
         }}
       />
-
-      {/* Full-Screen Frame Preview Modal for Chained Last Frame */}
-      <Modal
-        visible={previewFrameModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewFrameModalVisible(false)}
-      >
-        <View style={styles.fullFrameBackdrop}>
-          <View style={styles.fullFrameModalContainer}>
-            <View style={styles.fullFrameModalHeader}>
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Film size={18} color="#06B6D4" />
-                <Text style={styles.fullFrameModalTitle}>
-                  Scene {prevSceneIndex} Final Frame (4.8s Screenshot)
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setPreviewFrameModalVisible(false)}
-                style={styles.fullFrameCloseBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={20} color="#FFF" />
-              </TouchableOpacity>
-            </View>
-
-            {chainedPrevFrame ? (
-              <Image
-                source={{ uri: chainedPrevFrame }}
-                style={styles.fullFrameImage}
-                resizeMode="contain"
-              />
-            ) : null}
-
-            <View style={styles.fullFrameFooter}>
-              <View style={styles.fullFrameBadge}>
-                <CheckCircle size={13} color="#10B981" />
-                <Text style={styles.fullFrameBadgeText}>
-                  CHAINED TO SCENE {currentTurnIndex}
-                </Text>
-              </View>
-              <Text style={styles.fullFrameModalNotice}>
-                This screenshot from the final second of Scene {prevSceneIndex}{" "}
-                serves as the starting reference frame for Scene{" "}
-                {currentTurnIndex}, replacing the lead character photo input to
-                maintain seamless visual continuity.
-              </Text>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {imageToCrop && (
+        <ScenePictureCropModal
+          imageUri={imageToCrop}
+          onCancel={() => setImageToCrop(null)}
+          onComplete={(uri) => void handleSaveCroppedIntroImage(uri)}
+        />
+      )}
     </View>
   );
 };
@@ -3496,6 +2620,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
+  ownPictureRow: {
+    marginTop: 10,
+  },
   leadCharActiveThumb: {
     width: 64,
     height: 80,
@@ -3508,6 +2635,30 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     gap: 4,
+  },
+  pictureActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 4,
+  },
+  pictureActionButton: {
+    minWidth: 72,
+    minHeight: 36,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pictureActionText: {
+    color: "#06B6D4",
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  pictureRemoveText: {
+    color: "#EF4444",
   },
   leadCharBadgeRow: {
     flexDirection: "row",

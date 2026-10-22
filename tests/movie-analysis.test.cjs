@@ -15,6 +15,7 @@ function loadTs(path, context = {}) {
 }
 const shared = loadTs('supabase/functions/_shared/movieAnalysis.ts');
 const client = loadTs('src/utils/movieAnalysis.ts');
+const promptTools = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch });
 const movie = {
   movie_title: 'Interstellar', intro_hook: 'Humanity searches for a home beyond the stars.',
   scene_1_act1: { title: 'Wormhole', visual_description: 'A spacecraft approaches Saturn.', video_prompt: 'Track the spacecraft towards a glowing wormhole.' },
@@ -51,7 +52,7 @@ function storyService() {
   let actor = owner;
   let successfulStitches = 0;
   let moderationPassed = true;
-  const calls = { openai: [], fal: [], uploads: [] };
+  const calls = { openai: [], fal: [], uploads: [], moderation: [] };
   let failOutro = false;
   const admin = {
     auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
@@ -80,8 +81,11 @@ function storyService() {
   };
   let handler;
   loadTs('supabase/functions/micro-scene-story/index.ts', {
-    require: (path) => path.includes('movieAnalysis') ? shared
-      : path.includes('textModeration') ? { moderateText: async () => ({ passed: moderationPassed, reason: 'Text rejected' }) }
+    require: (path) => path.includes('friendScenePrompt') ? promptTools : path.includes('movieAnalysis') ? shared
+      : path.includes('textModeration') ? { moderateText: async (text) => {
+        calls.moderation.push(text);
+        return { passed: moderationPassed, reason: 'Text rejected' };
+      } }
       : path.includes('r2Storage') ? { uploadToR2: async (input) => {
         calls.uploads.push(input); return `https://media.example/${input.key}`;
       } } : { createClient: () => admin },
@@ -91,13 +95,7 @@ function storyService() {
       if (url.includes('api.openai.com')) {
         calls.openai.push(JSON.parse(init.body));
         const request = JSON.parse(init.body);
-        const content = request.response_format?.json_schema?.name === 'movie_lesson'
-          ? { lesson: movie.outro_moral } : movie;
-        if (request.response_format?.json_schema?.name !== 'movie_lesson') {
-          const { outro_moral, ...plan } = movie;
-          return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
-        }
-        return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
+        return Response.json({ choices: [{ message: { content: JSON.stringify(movie) } }] });
       }
       if (url.includes('fal.run')) {
         calls.fal.push(JSON.parse(init.body));
@@ -121,14 +119,18 @@ function storyService() {
   };
 }
 
-test('one Friend-Scene analysis supplies four scenes; the intro, outro and lesson are generated at creation', async () => {
+test('one Friend-Scene analysis supplies four scenes and the lesson; intro and outro are generated at creation', async () => {
   const service = storyService();
   const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn together.' };
   assert.equal((await service.send(create)).status, 200);
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
+  assert.equal(service.calls.moderation.length, 2);
+  assert.equal(service.calls.moderation[0], create.storyPlot);
+  assert.match(service.calls.moderation[1], /Love transcends time and space/);
   const request = service.calls.openai[0];
   assert.equal(request.model, 'gpt-5.6-luna');
   assert.equal(request.response_format.json_schema.strict, true);
+  assert.ok(request.response_format.json_schema.schema.required.includes('outro_moral'));
   assert.match(request.messages[1].content, /Four friends explore Saturn/);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
   assert.equal(service.saved().created_by, owner);
@@ -143,33 +145,40 @@ test('one Friend-Scene analysis supplies four scenes; the intro, outro and lesso
   }
   assert.equal(service.calls.fal[0].image_size, 'landscape_16_9');
   assert.match(service.calls.fal[0].prompt, /environment-only/);
+  assert.match(service.calls.fal[0].prompt, /inside a physical establishment/);
+  assert.match(service.calls.fal[0].prompt, /visible walls, a ceiling/);
+  assert.doesNotMatch(service.calls.fal[0].prompt, /Intro hook/);
+  assert.equal(client.introImageGenerationPrompt(service.saved()), service.calls.fal[0].prompt);
+  assert.equal(client.outroImageGenerationPrompt(service.saved()), service.calls.fal[1].prompt);
   assert.equal((await service.send(create)).status, 200);
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
   assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'Wave' })).status, 200);
   for (let scene = 1; scene <= 3; scene++) {
     assert.equal((await service.send({ action: 'scene', scene, prompt: movie[shared.MOVIE_SCENE_KEYS[scene - 1]].video_prompt })).status, 200);
   }
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
   assert.equal(service.calls.fal.length, 2);
   assert.equal((await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt })).status, 200);
   assert.equal(service.calls.fal.length, 2);
   assert.equal(service.calls.fal[1].image_size, 'landscape_16_9');
   assert.doesNotMatch(service.calls.fal[1].prompt, /reunite|explorers|station/i);
-  assert.match(service.calls.fal[1].prompt, /Love transcends time and space/);
+  assert.match(service.calls.fal[1].prompt, /Four friends explore Saturn together/);
+  assert.doesNotMatch(service.calls.fal[1].prompt, /Love transcends time and space/);
   assert.ok(service.saved().outro_image_url);
   await service.send({ action: 'scene', scene: 4, prompt: movie.scene_4_act3.video_prompt });
   assert.equal(service.calls.fal.length, 2);
   await service.send({ action: 'scene', scene: 4, prompt: 'New ending direction' });
   assert.equal(service.calls.fal.length, 2);
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
 });
 
-test('background movie setup persists the plan before requesting artwork', async () => {
+test('background movie setup persists the complete story before requesting artwork', async () => {
   const service = storyService();
   const response = await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn.', deferImages: true });
   assert.equal(response.status, 200);
   assert.ok(service.saved().movie_analysis);
+  assert.equal(service.saved().movie_analysis.outro_moral, movie.outro_moral);
   assert.ok(service.saved().epilogue);
   assert.equal(service.saved().intro_image_url, null);
   assert.equal(service.saved().outro_image_url, null);
@@ -177,6 +186,9 @@ test('background movie setup persists the plan before requesting artwork', async
   await service.send({ action: 'retry_outro' });
   assert.ok(service.saved().outro_image_url);
   assert.equal(service.saved().intro_image_url, null);
+  assert.equal(service.calls.moderation[2], 'Four friends explore Saturn.');
+  assert.match(service.calls.fal[0].prompt, /Four friends explore Saturn\./);
+  assert.doesNotMatch(service.calls.fal[0].prompt, /Love transcends time and space/);
 });
 
 test('a failed initial outro preserves the intro and lesson and can be retried before any scene', async () => {
@@ -191,7 +203,7 @@ test('a failed initial outro preserves the intro and lesson and can be retried b
   service.failOutro(false);
   assert.equal((await service.send({ action: 'retry_outro' })).status, 200);
   assert.ok(service.saved().outro_image_url);
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
   assert.equal(service.calls.fal.length, 3);
 });
 
@@ -342,24 +354,46 @@ test('Friend-Scene saves any scene first and preserves simple input', async () =
   assert.ok(service.saved().outro_image_url);
   assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'The friends laugh.' })).status, 200);
   assert.equal(service.saved().scene_inputs['1'], undefined);
-  assert.equal(service.calls.openai.length, 2);
+  assert.equal(service.calls.openai.length, 1);
   assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
 });
 
-test('Friend-Scene expansion preserves scene context and directs English dialogue', async () => {
-  const { expandFriendScenePrompt } = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch });
+test('Friend-Scene expansion preserves solo action and dialogue with a locked intro setting', async () => {
+  const { expandFriendScenePrompt, sceneBackgroundLock } = promptTools;
   const original = 'C1, the friend on the left, says "Jom, kita pergi!" while C2 waves.';
+  const soloScene = 'C1 faces the camera and says "Come on, let us go!"';
+  const background = sceneBackgroundLock('Friends find a map in a cafe.');
   let request;
-  const prompt = await expandFriendScenePrompt('test-key', original, 'https://images.example/intro.png', async (_, init) => {
+  const prompt = await expandFriendScenePrompt('test-key', original, background, async (_, init) => {
     request = JSON.parse(init.body);
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ camera: 'Gentle push in', lighting: 'Match the photo', ambience: 'Soft breeze' }) } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: soloScene, camera: 'Gentle push in' }) } }] });
   });
-  assert.ok(prompt.includes(original));
+  assert.ok(prompt.includes(soloScene));
+  assert.ok(!prompt.includes(original));
+  assert.doesNotMatch(prompt, /C2/);
   assert.match(prompt, /5-second/);
-  assert.match(prompt, /exact faces/);
+  assert.match(prompt, /Show exactly one person/);
   assert.match(prompt, /spoken sentence in natural English/);
-  assert.equal(request.messages[1].content[1].image_url.url, 'https://images.example/intro.png');
-  assert.ok(request.messages[1].content[0].text.endsWith(original));
-  await assert.rejects(expandFriendScenePrompt('key', '', 'https://images.example/intro.png'), /Write a scene prompt/);
-  await assert.rejects(expandFriendScenePrompt('key', original, 'https://images.example/intro.png', async () => new Response('', { status: 500 })), /expansion failed/);
+  assert.ok(prompt.endsWith(background));
+  assert.ok(request.messages[1].content.includes(background));
+  assert.ok(request.messages[1].content.endsWith(original));
+  assert.doesNotMatch(JSON.stringify(request), /image_url/);
+  assert.deepEqual(request.response_format.json_schema.schema.required, ['scene', 'camera']);
+  await assert.rejects(expandFriendScenePrompt('key', '', background), /Write a scene prompt/);
+  await assert.rejects(expandFriendScenePrompt('key', original, '', fetch), /intro setting is unavailable/);
+  await assert.rejects(expandFriendScenePrompt('key', original, background, async () => new Response('', { status: 500 })), /expansion failed/);
+  await assert.rejects(expandFriendScenePrompt('key', original, background, async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify({ camera: 'Front-facing' }) } }] })),
+  /invalid filming direction/);
+});
+
+test('intro and scene prompts share the setting, without the still image no-people constraint', () => {
+  const plot = 'Friends open an old map in a cafe.';
+  const background = promptTools.sceneBackgroundLock(plot);
+  assert.match(background, /change only the camera directive/);
+  assert.match(background, /Lock its architecture, room layout, furniture positions/);
+  assert.match(background, /replace its background with this establishment/);
+  assert.doesNotMatch(background, /No humans or animals|environment-only|frame one|combined image/);
+  assert.ok(promptTools.introImagePrompt(plot).includes(background.split('\n')[1]));
+  assert.equal(client.introImageGenerationPrompt({ seed_text: plot }), promptTools.introImagePrompt(plot));
 });

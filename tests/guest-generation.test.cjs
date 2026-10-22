@@ -212,21 +212,21 @@ test('scene rendering requires the matching reservation and ignores legacy assig
  assert.equal((await staleLegacy.send({movieId:room})).status,409);
  assert.equal(staleLegacy.generated(),0);
 });
-test('future scenes stay blocked until the previous scene has a saved clip',async()=>{
- const blocked=fixture({claimScene:2,previousClip:false});
- const blockedResponse=await blocked.send({turnIndex:2});
- assert.equal(blockedResponse.status,409);
- assert.match((await blockedResponse.json()).error,/Finish Scene 1/);
- assert.equal(blocked.generated(),0);
- assert.equal(blocked.calls.length,0);
+test('reserved scenes can render independently while other directors remain blocked',async()=>{
+ for(const sceneIndex of [2,3,4]){
+  for(const movieId of ['movie_1',room]){
+   const allowed=fixture({claimScene:sceneIndex,previousClip:false,legacyPreviousClip:false});
+   assert.equal((await allowed.send({turnIndex:sceneIndex,movieId})).status,200);
+   assert.equal(allowed.generated(),1);
+   assert.equal(allowed.calls[0][0],'reserve_generation');
+   assert.equal(allowed.calls[0][1].p_cost,1);
 
- const allowed=fixture({claimScene:2});
- assert.equal((await allowed.send({turnIndex:2})).status,200);
- assert.equal(allowed.generated(),1);
-
- const legacy=fixture({claimScene:2,storyExists:false,legacyPreviousClip:true});
- assert.equal((await legacy.send({turnIndex:2,movieId:room})).status,200);
- assert.equal(legacy.generated(),1);
+   const denied=fixture({claimScene:sceneIndex,claimUser:other,previousClip:false});
+   assert.equal((await denied.send({turnIndex:sceneIndex,movieId})).status,409);
+   assert.equal(denied.generated(),0);
+   assert.equal(denied.calls.length,0);
+  }
+ }
 });
 test('an interrupted client can poll the same in-flight generation safely',async()=>{
  const pending=fixture({reservation:{accepted:false,status:'reserved'}});
@@ -293,10 +293,10 @@ test('background generation keeps one reservation and returns its result to a re
  assert.equal((await completed.json()).blockVideoUrl,'https://example.invalid/scene.mp4');
  assert.equal(generated,1);
 });
-test('all final stitches are free and watermarked; clean exports cost one credit',async()=>{
- const free=fixture();await free.send({isFinal:true,is_watermarked:false});
+test('final stitches are free and watermark-free even when an older client requests branding',async()=>{
+ const free=fixture();await free.send({isFinal:true,is_watermarked:true});
  assert.equal(free.calls[0][1].p_cost,0);
- assert.equal(free.seenBody().is_watermarked,true);
+ assert.equal(free.seenBody().is_watermarked,false);
  const paid=fixture({success:false});await paid.send({exportClean:true,isFinal:false});
  assert.equal(paid.calls[0][1].p_cost,1);assert.equal(paid.calls[1][1].p_success,false);
  const freeExport=fixture();await freeExport.send({exportWatermarked:true});

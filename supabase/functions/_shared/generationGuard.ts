@@ -86,9 +86,8 @@ export async function handleMeteredGeneration(req: Request, db: any,
         return reply(409, { error: "This scene is reserved for another crew member." });
       }
     }
-    // Final stitching always creates a free watermarked preview. Clean exports
-    // are a separate metered operation when the user chooses Save.
-    body.is_watermarked = body.isFinal ? true : body.is_watermarked !== false;
+    // Final stitches are free and always rendered without app branding.
+    body.is_watermarked = body.isFinal ? false : body.is_watermarked !== false;
     body.forceMock = false;
     body.room = { ...body.room, id: room.id, created_by: room.created_by };
     const { data: reservation, error } = await db.rpc("reserve_generation", admissionArgs);

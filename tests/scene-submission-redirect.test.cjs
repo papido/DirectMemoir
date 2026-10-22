@@ -5,20 +5,16 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 // Exercise the screen's actual callbacks with native modal/lifecycle events.
-function fixture({ pickerVisible = true, state = 'active' } = {}) {
+function fixture({ state = 'active' } = {}) {
   const source = ts.createSourceFile('screen.tsx', fs.readFileSync('src/screens/StoryRoomScreen.tsx', 'utf8'),
     ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let redirect;
-  let dismiss;
   function visit(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'redirectToCrew') redirect = node.initializer;
-    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'PersonSelectionModal') {
-      dismiss = node.attributes.properties.find(attribute => attribute.name?.getText(source) === 'onDismiss').initializer.expression;
-    }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  assert.ok(redirect && dismiss);
+  assert.ok(redirect);
   const listeners = new Set();
   const AppState = { currentState: state, addEventListener: (_event, callback) => {
     listeners.add(callback);
@@ -31,31 +27,26 @@ function fixture({ pickerVisible = true, state = 'active' } = {}) {
   let navigations = 0;
   const mountedRef = { current: true };
   const context = {
-    mountedRef, personPickerPresentedRef: { current: pickerVisible },
-    crewRedirectPendingRef: { current: false }, cancelSubmittedRedirectRef: { current: null },
+    mountedRef, cancelSubmittedRedirectRef: { current: null },
     runWhenForeground: helper.runWhenForeground, onSceneSubmitted: () => navigations++,
   };
   vm.createContext(context);
-  vm.runInContext(`const redirectToCrew = ${redirect.getText(source)}; const dismissPicker = ${dismiss.getText(source)};
-    this.request = redirectToCrew; this.dismiss = dismissPicker;`, context);
-  return { request: context.request, dismiss: context.dismiss, navigations: () => navigations,
+  vm.runInContext(`const redirectToCrew = ${redirect.getText(source)}; this.request = redirectToCrew;`, context);
+  return { request: context.request, navigations: () => navigations,
     change(next) { AppState.currentState = next; [...listeners].forEach(listener => listener(next)); },
-    leave() { mountedRef.current = false; context.crewRedirectPendingRef.current = false; context.cancelSubmittedRedirectRef.current?.(); },
+    leave() { mountedRef.current = false; context.cancelSubmittedRedirectRef.current?.(); },
   };
 }
 
-test('character selection waits for native picker dismissal before opening Film Crew', () => {
+test('submitting a picture redirects to Film Crew without a person-selection modal', () => {
   const f = fixture();
   f.request();
-  assert.equal(f.navigations(), 0);
-  f.dismiss();
   assert.equal(f.navigations(), 1);
 });
 
-test('a picker dismissed in the background redirects once after foreground return', () => {
+test('a submitted scene redirects once after returning to the foreground', () => {
   const f = fixture({ state: 'background' });
   f.request();
-  f.dismiss();
   assert.equal(f.navigations(), 0);
   f.change('active');
   assert.equal(f.navigations(), 1);
@@ -64,20 +55,10 @@ test('a picker dismissed in the background redirects once after foreground retur
   assert.equal(f.navigations(), 1);
 });
 
-test('automatic single-character selection redirects without waiting for a picker', () => {
-  const f = fixture({ pickerVisible: false });
+test('leaving the screen cancels a delayed submission redirect', () => {
+  const f = fixture({ state: 'background' });
   f.request();
-  assert.equal(f.navigations(), 1);
-});
-
-test('leaving the screen or cancelling the picker does not trigger a delayed redirect', () => {
-  const cancelled = fixture();
-  cancelled.dismiss();
-  assert.equal(cancelled.navigations(), 0);
-  const left = fixture();
-  left.request();
-  left.leave();
-  left.dismiss();
-  left.change('active');
-  assert.equal(left.navigations(), 0);
+  f.leave();
+  f.change('active');
+  assert.equal(f.navigations(), 0);
 });

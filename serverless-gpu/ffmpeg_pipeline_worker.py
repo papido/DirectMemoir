@@ -495,10 +495,10 @@ def stitch_master_film(
                 update_payload = {
                     "master_video_url": master_url,
                     "final_video_url": master_url,
+                    "master_watermarked_url": master_url if is_watermarked else None,
+                    "is_watermarked": is_watermarked,
                     "status": "completed"
                 }
-                if is_watermarked:
-                    update_payload["master_watermarked_url"] = master_url
                 supabase.table("story_rooms").update(update_payload).eq("id", room_id).execute()
             except Exception as update_err:
                 print(f"⚠️ Notice: Could not update story_rooms table: {update_err}")
@@ -571,7 +571,7 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
     payload = job["payload"]
     kind = job["kind"]
     if kind in ("story", "intro", "outro"):
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         base = {"roomId": job["room_id"], "movieId": job["movie_id"]}
         if kind == "story":
             save_progress("Writing your story…")
@@ -579,14 +579,21 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
             # The plan is now saved. Each image is a separate, retryable request.
             save_progress("Generating intro and epilogue pictures…")
             with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [pool.submit(invoke, "micro-scene-story", {**base, "action": action})
-                           for action in ("retry_intro", "retry_outro")]
+                futures = {
+                    pool.submit(invoke, "micro-scene-story", {**base, "action": action}): action
+                    for action in ("retry_intro", "retry_outro")
+                }
                 failures = []
-                for future in futures:
+                for future in as_completed(futures):
+                    action = futures[future]
                     try:
                         future.result()
                     except Exception as error:
                         failures.append(str(error))
+                        save_progress(f"{action.removeprefix('retry_').capitalize()} picture failed; finishing the other picture…")
+                    else:
+                        other = "outro" if action == "retry_intro" else "intro"
+                        save_progress(f"{action.removeprefix('retry_').capitalize()} picture ready; finishing the {other} picture…")
             if failures:
                 raise BackgroundJobFailure("Your story is saved, but a picture could not finish. " + failures[0])
         else:
@@ -751,12 +758,12 @@ if app is not None:
             service_role_key = data.get("service_role_key") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
             access_token = data.get("access_token", "")
             export_only = bool(data.get("export_only", False))
-            # Every final stitch is a branded preview. Only an explicit export
-            # operation may request a clean copy after credit authorization.
+            # Final stitches are always free of app branding. Keep the legacy
+            # standalone export flag for older clients.
             is_watermarked = (
                 bool(data.get("is_watermarked", False))
                 if export_only
-                else True
+                else False
             )
             preserve_single_scene = bool(data.get("preserve_single_scene", False))
             project_type = data.get("project_type") or "micro_scene"

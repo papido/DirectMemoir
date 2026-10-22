@@ -111,6 +111,7 @@ import {
   movieSceneCount,
   mergeMovieSceneBlocks,
   recoverMovieSceneClip,
+  hasRenderedMovieScene,
 } from "../utils/movieScenes";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -220,23 +221,6 @@ const hasFinalStitch = (movie: ShortMovieItem): boolean =>
   isStitchedMasterUrl(movie.master_video_url) ||
   isStitchedMasterUrl(movie.final_video_url) ||
   (Boolean(movie.final_stitch_at) && hasVideoUrl(movie.final_video_url));
-
-const hasAllSceneVideos = (movie: ShortMovieItem): boolean => {
-  const sceneCount = movieSceneCount(movie.project_type, movie.scene_count);
-  return Array.from({ length: sceneCount }, (_, index) => {
-    const sceneNumber = index + 1;
-    const turn = movie.turns?.find((item) => item.turn_index === sceneNumber);
-    return Boolean(
-      hasVideoUrl(turn?.clip_video_url) ||
-      hasVideoUrl(turn?.shot_1_video_url) ||
-      hasVideoUrl(movie.block_video_urls?.[index]),
-    );
-  }).every(Boolean);
-};
-
-const canProceedPastMovie = (movie: ShortMovieItem): boolean =>
-  hasFinalStitch(movie) ||
-  (movie.project_type === "friends_highlights" && hasAllSceneVideos(movie));
 
 const refreshShortMovieVideos = (
   movie: ShortMovieItem,
@@ -657,20 +641,46 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const [expirationNow, setExpirationNow] = useState(() => Date.now());
   const backgroundJobs = useBackgroundJobs(selectedRoom?.id, currentUser?.id);
   const activeBackgroundJobs = React.useMemo(
-    () => backgroundJobs.filter((job) => ["queued", "running"].includes(job.status)),
+    () =>
+      backgroundJobs.filter((job) =>
+        ["queued", "running"].includes(job.status),
+      ),
     [backgroundJobs],
   );
-  const activeSetupJob = activeBackgroundJobs.find((job) => job.kind === "story");
-  const pendingMovieSetupJob = activeSetupJob &&
-    !shortMovies.some((movie) => movie.id === activeSetupJob.movie_id && movie.story)
-    ? activeSetupJob
-    : null;
-  const selectedBackgroundMovieId = selectedMovieId || shortMovies[0]?.id || selectedRoom?.id;
-  const isStitching = isStitchingLocal || activeBackgroundJobs.some((job) => job.kind === "stitch" && job.movie_id === selectedBackgroundMovieId);
-  const generatingIntroMovieId = generatingIntroMovieIdLocal || activeBackgroundJobs.find((job) =>
-    job.movie_id === selectedBackgroundMovieId && ["intro", "story"].includes(job.kind))?.movie_id || null;
-  const generatingOutroMovieId = generatingOutroMovieIdLocal || activeBackgroundJobs.find((job) =>
-    job.movie_id === selectedBackgroundMovieId && ["outro", "story"].includes(job.kind))?.movie_id || null;
+  const activeSetupJob = activeBackgroundJobs.find(
+    (job) => job.kind === "story",
+  );
+  const pendingMovieSetupJob =
+    activeSetupJob &&
+    !shortMovies.some(
+      (movie) => movie.id === activeSetupJob.movie_id && movie.story,
+    )
+      ? activeSetupJob
+      : null;
+  const selectedBackgroundMovieId =
+    selectedMovieId || shortMovies[0]?.id || selectedRoom?.id;
+  const isStitching =
+    isStitchingLocal ||
+    activeBackgroundJobs.some(
+      (job) =>
+        job.kind === "stitch" && job.movie_id === selectedBackgroundMovieId,
+    );
+  const generatingIntroMovieId =
+    generatingIntroMovieIdLocal ||
+    activeBackgroundJobs.find(
+      (job) =>
+        job.movie_id === selectedBackgroundMovieId &&
+        ["intro", "story"].includes(job.kind),
+    )?.movie_id ||
+    null;
+  const generatingOutroMovieId =
+    generatingOutroMovieIdLocal ||
+    activeBackgroundJobs.find(
+      (job) =>
+        job.movie_id === selectedBackgroundMovieId &&
+        ["outro", "story"].includes(job.kind),
+    )?.movie_id ||
+    null;
 
   // Keep carousel retention labels in sync as the remaining duration changes.
   useEffect(() => {
@@ -995,7 +1005,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         });
       }
 
-      // Deduplicate strictly by movie id and sanitize invalid final stitches on uncompleted movies
+      // Deduplicate by movie id and clear legacy scene URLs saved as final cuts.
       const seenIds = new Set<string>();
       list = list
         .filter((m) => {
@@ -1016,7 +1026,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           const doneClips = Math.max(doneTurnsCount, doneBlocksCount);
           const hasStitchedMaster =
             hasFinalStitch(m) || isStitchedMasterUrl(m.master_watermarked_url);
-          // If all scenes aren't done, it cannot have a final master stitch
+          // A partial movie can keep a final cut when it has an explicit master.
           if (doneClips < reqScenes && !hasStitchedMaster) {
             return {
               ...m,
@@ -1165,9 +1175,18 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             parsedTime(story.created_at) || 0,
             ...savedDates,
           );
-          const storedMasterExpiresAt = masterVideoExpirationTime(story.final_cut?.final_stitch_at);
-          const hasStoredMaster = hasVideoUrl(story.final_cut?.master_video_url) && storedMasterExpiresAt !== null && storedMasterExpiresAt > now;
-          if (!hasStoredMaster && lastActivity + EMPTY_SHORT_MOVIE_LIFETIME_MS <= now) continue;
+          const storedMasterExpiresAt = masterVideoExpirationTime(
+            story.final_cut?.final_stitch_at,
+          );
+          const hasStoredMaster =
+            hasVideoUrl(story.final_cut?.master_video_url) &&
+            storedMasterExpiresAt !== null &&
+            storedMasterExpiresAt > now;
+          if (
+            !hasStoredMaster &&
+            lastActivity + EMPTY_SHORT_MOVIE_LIFETIME_MS <= now
+          )
+            continue;
           const sceneInputs = story.scene_inputs || {};
           const savedPrompts = Object.entries(sceneInputs)
             .map(([scene, prompt]) => ({
@@ -1228,14 +1247,31 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           return {
             ...movie,
             story,
-            ...(story.final_cut != null ? {
-              ...story.final_cut,
-              master_video_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.master_video_url || null : null,
-              final_video_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.final_video_url || null : null,
-              master_watermarked_url: (masterVideoExpirationTime(story.final_cut.final_stitch_at) ?? 0) > now ? story.final_cut.master_watermarked_url || null : null,
-              final_stitch_at: story.final_cut.final_stitch_at || null,
-              final_stitch_skipped: false,
-            } : {}),
+            ...(story.final_cut != null
+              ? {
+                  ...story.final_cut,
+                  master_video_url:
+                    (masterVideoExpirationTime(
+                      story.final_cut.final_stitch_at,
+                    ) ?? 0) > now
+                      ? story.final_cut.master_video_url || null
+                      : null,
+                  final_video_url:
+                    (masterVideoExpirationTime(
+                      story.final_cut.final_stitch_at,
+                    ) ?? 0) > now
+                      ? story.final_cut.final_video_url || null
+                      : null,
+                  master_watermarked_url:
+                    (masterVideoExpirationTime(
+                      story.final_cut.final_stitch_at,
+                    ) ?? 0) > now
+                      ? story.final_cut.master_watermarked_url || null
+                      : null,
+                  final_stitch_at: story.final_cut.final_stitch_at || null,
+                  final_stitch_skipped: false,
+                }
+              : {}),
             ...(story.project_type === "friend_scene"
               ? { project_type: "friend_scene" as const, scene_count: 4 }
               : {}),
@@ -1274,7 +1310,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         list = list.filter((movie) => !deletedIdsBeforeSave.has(movie.id));
       }
       // Persist the sanitized list
-      list.sort((left, right) => (parsedTime(right.created_at) || 0) - (parsedTime(left.created_at) || 0));
+      list.sort(
+        (left, right) =>
+          (parsedTime(right.created_at) || 0) -
+          (parsedTime(left.created_at) || 0),
+      );
       await AsyncStorage.setItem(storageKey, JSON.stringify(list));
 
       if (expiredMovieIds.length > 0) {
@@ -1303,7 +1343,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       });
       setSelectedMovieId((prev) => {
         const pendingMovieId = creatingMovieSelectionRef.current;
-        if (pendingMovieId && list.some((movie) => movie.id === pendingMovieId)) creatingMovieSelectionRef.current = null;
+        if (pendingMovieId && list.some((movie) => movie.id === pendingMovieId))
+          creatingMovieSelectionRef.current = null;
         if (prev && prev === pendingMovieId) return prev;
         if (prev && list.some((m) => m.id === prev)) return prev;
         return list[0]?.id || null;
@@ -1473,12 +1514,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ...latestSceneExpiration(cachedCurrentMovie, selectedRoom),
         }
       : cachedCurrentMovie;
-  const isIntroImageGenerating = generatingIntroMovieIdLocal === currentMovie.id ||
-    activeBackgroundJobs.some((job) => job.movie_id === currentMovie.id &&
-      (job.kind === "intro" || (job.kind === "story" && !currentMovie.story?.intro_image_url)));
-  const isOutroImageGenerating = generatingOutroMovieIdLocal === currentMovie.id ||
-    activeBackgroundJobs.some((job) => job.movie_id === currentMovie.id &&
-      (job.kind === "outro" || (job.kind === "story" && !currentMovie.story?.outro_image_url)));
+  const isIntroImageGenerating =
+    generatingIntroMovieIdLocal === currentMovie.id ||
+    activeBackgroundJobs.some(
+      (job) =>
+        job.movie_id === currentMovie.id &&
+        (job.kind === "intro" ||
+          (job.kind === "story" && !currentMovie.story?.intro_image_url)),
+    );
+  const isOutroImageGenerating =
+    generatingOutroMovieIdLocal === currentMovie.id ||
+    activeBackgroundJobs.some(
+      (job) =>
+        job.movie_id === currentMovie.id &&
+        (job.kind === "outro" ||
+          (job.kind === "story" && !currentMovie.story?.outro_image_url)),
+    );
   const storyCardTypography = getStoryCardTypography(
     currentMovie.story?.blueprint?.genre ||
       currentMovie.genre ||
@@ -1821,9 +1872,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
   // Resolve Admin vs Director Crew Members
   const roomCreatorId = selectedRoom?.created_by;
-  const storyCreatorId = currentMovie.story?.created_by || selectedRoom?.created_by;
-  const introAuthorId = currentMovie.story?.intro_title_edited_by || storyCreatorId;
-  const epilogueAuthorId = currentMovie.story?.epilogue_edited_by || storyCreatorId;
+  const storyCreatorId =
+    currentMovie.story?.created_by || selectedRoom?.created_by;
+  const introAuthorId =
+    currentMovie.story?.intro_title_edited_by || storyCreatorId;
+  const epilogueAuthorId =
+    currentMovie.story?.epilogue_edited_by || storyCreatorId;
   const cardAuthorUsername = (userId?: string, savedUsername?: string | null) =>
     (userId
       ? members.find((member) => member.user_id === userId)?.profile?.username
@@ -1978,13 +2032,29 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         turn.turn_index === sceneNum && hasVideoUrl(turn.clip_video_url),
     ),
   ).length;
-  const sceneCutDuration = requiredScenes * sceneSeconds;
   const hasStoryCards = Boolean(
     currentMovie.story?.intro_image_url && currentMovie.story?.outro_image_url,
   );
-  const masterCutDuration =
-    Math.round(sceneCutDuration + (hasStoryCards ? 4 : 0)) +
-    (requiredScenes === 4 && hasStoryCards ? 1 : 0);
+  const stitchableSceneCount = activeTurns.filter(
+    (turn) =>
+      turn.turn_index >= 1 &&
+      turn.turn_index <= requiredScenes &&
+      hasVideoUrl(turn.clip_video_url) &&
+      (turn.user_id
+        ? !hiddenMemberIds.includes(turn.user_id)
+        : hiddenMemberIds.length === 0),
+  ).length;
+  const pendingMasterCutDuration =
+    stitchableSceneCount * sceneSeconds +
+    (hasStoryCards &&
+    !hiddenMemberIds.includes(introAuthorId || "") &&
+    !hiddenMemberIds.includes(epilogueAuthorId || "")
+      ? 4
+      : 0);
+  const masterCutDuration = currentMovie.final_stitch_scene_indices?.length
+    ? currentMovie.final_stitch_scene_indices.length * sceneSeconds +
+      (currentMovie.final_stitch_includes_story_cards ? 4 : 0)
+    : pendingMasterCutDuration;
   const masterCutLabel = isFriendsHighlights
     ? "All Scenes Master Cut"
     : `${masterCutDuration}s Master Cut`;
@@ -2171,9 +2241,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     !activeSetupJob &&
     !isGenerating &&
     !isStitching &&
+    Boolean(selectedRoom) &&
     (shortMovies.length === 0 ||
-      (canProceedPastMovie(shortMovies[0]) &&
-        canProceedPastMovie(currentMovie)));
+      (hasRenderedMovieScene(shortMovies[0], selectedRoom!.id) &&
+        hasRenderedMovieScene(
+          { ...currentMovie, turns: activeTurns },
+          selectedRoom!.id,
+        )));
 
   // Fetch user rooms from database on mount or when user changes
   useEffect(() => {
@@ -2577,33 +2651,20 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       return;
     }
 
-    const sceneFourTurns = [
+    const sceneOneTurns = [
       ...(movie.turns || []),
       ...Object.values(movie.story?.scene_clips || {}),
       ...(currentMovie.id === movie.id ? activeTurns : []),
     ];
-    const sceneFourFinished = Boolean(
-      sceneFourTurns.some(
-        (turn) =>
-          turn.turn_index === 4 &&
-          movieClipUrlForScene(
-            turn.clip_video_url,
-            selectedRoom.id,
-            movie.id,
-            4,
-          ),
-      ) ||
-        movieSceneBlockUrl(
-          movie.block_video_urls || [],
-          selectedRoom.id,
-          movie.id,
-          4,
-        ),
-    );
-    if (!sceneFourFinished) {
+    if (
+      !hasRenderedMovieScene(
+        { ...movie, turns: sceneOneTurns },
+        selectedRoom.id,
+      )
+    ) {
       Alert.alert(
-        "Finish Scene 4 First",
-        "You can delete this movie after Scene 4 has finished rendering.",
+        "Finish Scene 1 First",
+        "You can delete this movie after Scene 1 has finished rendering.",
       );
       return;
     }
@@ -2779,9 +2840,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     }
   }, [route?.params?.createRequestId, route?.params?.openCreate]);
 
-  // Every final stitch is a free watermarked preview. Clean exports are chosen at Save.
+  // Stitch any available scenes into a free, watermark-free final cut.
   const handleTriggerManualStitch = async () => {
-    if (!selectedRoom || isStitching) return;
+    if (!selectedRoom || isStitching || isGenerating) return;
     if (!reportedMembersReady) {
       Alert.alert(
         "Checking content",
@@ -2803,37 +2864,31 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     const hiddenIds = new Set(hiddenMemberIds);
     const clipsToStitch = [...activeTurns]
       .sort((a, b) => a.turn_index - b.turn_index)
+      .filter(
+        (turn) => turn.turn_index >= 1 && turn.turn_index <= requiredScenes,
+      )
       .filter((turn) =>
         turn.user_id ? !hiddenIds.has(turn.user_id) : hiddenIds.size === 0,
       )
       .map((turn) => turn.clip_video_url)
       .filter((url): url is string => Boolean(url));
 
-    const missingVisibleScenes = Array.from(
-      { length: requiredScenes },
-      (_, index) => index + 1,
-    ).filter((sceneIndex) => {
-      const turn = activeTurns.find((item) => item.turn_index === sceneIndex);
-      if (!turn || !turn.user_id) return hiddenIds.size === 0;
-      return !hiddenIds.has(turn.user_id) && !turn.clip_video_url;
-    });
-    if (missingVisibleScenes.length > 0) {
-      Alert.alert(
-        "Incomplete Scenes",
-        `Complete visible scene${missingVisibleScenes.length === 1 ? "" : "s"} ${missingVisibleScenes.join(", ")} before stitching.`,
-      );
-      return;
-    }
-
     if (clipsToStitch.length === 0) {
       Alert.alert(
         "No visible scenes",
-        "Every generated scene is currently hidden. Unblock or dismiss the relevant report before stitching.",
+        "Render at least one visible scene before stitching.",
       );
       return;
     }
 
-    const isWatermarkedCut = true;
+    const isWatermarkedCut = false;
+    // Keep empty scene slots so a Scene 4-only cut cannot become Scene 1 on reload.
+    const sceneBlocks = Array.from(
+      { length: requiredScenes },
+      (_, index) =>
+        activeTurns.find((turn) => turn.turn_index === index + 1)
+          ?.clip_video_url || "",
+    );
 
     try {
       setIsStitching(true);
@@ -2843,10 +2898,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         | undefined;
       const shouldCaptureStoryCards = Boolean(
         !isFriendsHighlights &&
-          currentMovie.story?.intro_image_url &&
-          currentMovie.story?.outro_image_url &&
-          !hiddenIds.has(introAuthorId || "") &&
-          !hiddenIds.has(epilogueAuthorId || ""),
+        currentMovie.story?.intro_image_url &&
+        currentMovie.story?.outro_image_url &&
+        !hiddenIds.has(introAuthorId || "") &&
+        !hiddenIds.has(epilogueAuthorId || ""),
       );
       if (shouldCaptureStoryCards) {
         const introCard = introStitchCardRef.current;
@@ -2906,7 +2961,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         movie_id: targetMovieId,
         project_type: currentMovie.project_type,
         scene_count: requiredScenes,
-        block_video_urls: clipsToStitch,
+        block_video_urls: sceneBlocks,
         is_watermarked: isWatermarkedCut,
       };
 
@@ -2947,12 +3002,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           if (stateActiveRoom && stateActiveRoom.id === selectedRoom.id) {
             const completedRoom = {
               ...stateActiveRoom,
-              block_video_urls: clipsToStitch,
+              block_video_urls: sceneBlocks,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
-              master_watermarked_url: isWatermarkedCut
-                ? stitchedUrl
-                : stateActiveRoom.master_watermarked_url || null,
+              master_watermarked_url: isWatermarkedCut ? stitchedUrl : null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
               final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
@@ -2983,12 +3036,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
             return {
               ...m,
               turns: activeTurns,
-              block_video_urls: clipsToStitch,
+              block_video_urls: sceneBlocks,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
-              master_watermarked_url: isWatermarkedCut
-                ? stitchedUrl
-                : m.master_watermarked_url || null,
+              master_watermarked_url: isWatermarkedCut ? stitchedUrl : null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
               final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
@@ -3023,12 +3074,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         if (isPrimaryMovie) {
           try {
             await updateRoom(selectedRoom.id, {
-              block_video_urls: clipsToStitch,
+              block_video_urls: sceneBlocks,
               master_video_url: stitchedUrl,
               final_video_url: stitchedUrl,
-              master_watermarked_url: isWatermarkedCut
-                ? stitchedUrl
-                : selectedRoom?.master_watermarked_url || null,
+              master_watermarked_url: isWatermarkedCut ? stitchedUrl : null,
               is_watermarked: isWatermarkedCut,
               final_stitch_at: stitchedAt,
               final_stitch_scene_indices: edgeData.includedSceneIndices ?? [],
@@ -3115,6 +3164,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     audioUrl?: string | null,
     autoWatermarked = false,
     isFinalStitch = false,
+    exportAction: "save" | "share" = "save",
   ) => {
     if (
       !videoUrl ||
@@ -3137,6 +3187,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       watermarkedUrl,
       title: clipTitle,
       isWatermarked,
+      exportAction,
       roomId: selectedRoom?.id,
       movieId: currentMovie?.id,
       projectType: currentMovie?.project_type,
@@ -3149,6 +3200,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       onFinishSaving: () =>
         setDownloadingClipMap((prev) => ({ ...prev, [videoUrl]: false })),
       onSuccess: () => {
+        if (exportAction === "share") return;
         setDownloadedClipMap((prev) => ({ ...prev, [videoUrl]: true }));
         setTimeout(() => {
           setDownloadedClipMap((prev) => ({ ...prev, [videoUrl]: false }));
@@ -3166,14 +3218,12 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           ? "Movie Setup in Progress"
           : isGenerating || isStitching
             ? "Movie Still Rendering"
-            : "Finish Current Movie",
+            : "Finish Scene 1 First",
         activeSetupJob
           ? "Your short movie is being prepared. Its scenes and pictures will appear here when ready."
           : isGenerating || isStitching
             ? "Please wait for the current render or stitch to finish."
-            : isFriendsHighlights
-              ? "Complete all Friends scenes before creating a new movie or delete it."
-              : "Generate the current short movie's final stitch or delete it.",
+            : "Finish rendering Scene 1 of the current short movie before creating a new movie.",
         [{ text: "Got it" }],
       );
       return;
@@ -3195,15 +3245,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
     if (!selectedRoom || isDirectingScene || !canCreateNewMovie) return;
     const storyPlot = sceneTitleInput.trim();
     if (!storyPlot) {
-      Alert.alert("Plot Needed", "Describe the story you want your friends to bring to life.");
+      Alert.alert(
+        "Plot Needed",
+        "Describe the story you want your friends to bring to life.",
+      );
       return;
     }
     setIsDirectingScene(true);
     setDirectingProgress("Starting your movie…");
-    const movieId = shortMovies.length === 0 ? selectedRoom.id : "movie_" + Date.now();
+    const movieId =
+      shortMovies.length === 0 ? selectedRoom.id : "movie_" + Date.now();
     try {
       await enqueueBackgroundJob("story", {
-        roomId: selectedRoom.id, movieId, storyPlot, projectType: "friend_scene",
+        roomId: selectedRoom.id,
+        movieId,
+        storyPlot,
+        projectType: "friend_scene",
       });
       deletedShortMovieIdsRef.current.get(selectedRoom.id)?.delete(movieId);
       creatingMovieSelectionRef.current = movieId;
@@ -3212,7 +3269,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       setSceneTitleInput("");
       scenesCarouselScrollRef.current?.scrollTo({ x: 0, animated: false });
     } catch (error) {
-      Alert.alert("Could Not Start Movie", error instanceof Error ? error.message : "Please try again.");
+      Alert.alert(
+        "Could Not Start Movie",
+        error instanceof Error ? error.message : "Please try again.",
+      );
     } finally {
       setIsDirectingScene(false);
       setDirectingProgress("");
@@ -3726,10 +3786,21 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 {pendingMovieSetupJob && shortMovies.length > 0 && (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12 }}>
-                    <ActivityIndicator size="small" color={THEME.colors.primaryLight} />
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <ActivityIndicator
+                      size="small"
+                      color={THEME.colors.primaryLight}
+                    />
                     <Text style={styles.shortMovieDropdownHint}>
-                      {pendingMovieSetupJob.message || "Preparing your next short movie…"}
+                      {pendingMovieSetupJob.message ||
+                        "Preparing your next short movie…"}
                     </Text>
                   </View>
                 )}
@@ -3874,10 +3945,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                 </View>
 
                 {shortMovies.length === 0 ||
-                (pendingMovieSetupJob?.movie_id === currentMovie.id && !currentMovie.story) ? (
+                (pendingMovieSetupJob?.movie_id === currentMovie.id &&
+                  !currentMovie.story) ? (
                   <View style={styles.emptyVideoGenPlaceholder}>
                     {pendingMovieSetupJob ? (
-                      <ActivityIndicator size="large" color="#F59E0B" style={{ marginBottom: 8 }} />
+                      <ActivityIndicator
+                        size="large"
+                        color="#F59E0B"
+                        style={{ marginBottom: 8 }}
+                      />
                     ) : (
                       <Sparkles
                         size={26}
@@ -3886,11 +3962,14 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       />
                     )}
                     <Text style={styles.emptyVideoGenPlaceholderTitle}>
-                      {pendingMovieSetupJob ? "Preparing Your Short Movie" : "No Active Short Movie"}
+                      {pendingMovieSetupJob
+                        ? "Preparing Your Short Movie"
+                        : "No Active Short Movie"}
                     </Text>
                     <Text style={styles.emptyVideoGenPlaceholderSub}>
                       {pendingMovieSetupJob
-                        ? pendingMovieSetupJob.message || "Writing the story and preparing your scenes…"
+                        ? pendingMovieSetupJob.message ||
+                          "Writing the story and preparing your scenes…"
                         : "Start a short movie with your crew to begin turn-based scene generation!"}
                     </Text>
                     {!pendingMovieSetupJob && (
@@ -3899,7 +3978,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         onPress={handleOpenDirectFirstSceneModal}
                         activeOpacity={0.8}
                       >
-                        <Plus size={16} color="#FFF" style={{ marginRight: 6 }} />
+                        <Plus
+                          size={16}
+                          color="#FFF"
+                          style={{ marginRight: 6 }}
+                        />
                         <Text style={styles.emptyVideoGenStartBtnText}>
                           Create Short Movie
                         </Text>
@@ -3964,6 +4047,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               gap: 8,
                               marginTop: 0,
                               marginBottom: 4,
+                              transform: [{ translateY: 12 }],
                             }}
                           >
                             <Text
@@ -4089,10 +4173,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <Text
                               style={[
                                 styles.carouselSceneAuthor,
-                                { marginBottom: 6 },
+                                {
+                                  marginBottom: 6,
+                                  transform: [{ translateY: 12 }],
+                                },
                               ]}
                             >
-                              {currentMovie.story?.intro_title_edited_by ? "Edited by" : "Generated by"}{" "}
+                              {currentMovie.story?.intro_title_edited_by
+                                ? "Edited by"
+                                : "Generated by"}{" "}
                               {introAuthorUsername}
                             </Text>
                           )}
@@ -4105,8 +4194,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           >
                             {isIntroImageGenerating ? (
                               <View style={styles.carouselRenderingBox}>
-                                <ActivityIndicator size="large" color="#F59E0B" />
-                                <Text style={styles.carouselRenderingTitle}>Generating intro picture…</Text>
+                                <ActivityIndicator
+                                  size="large"
+                                  color="#F59E0B"
+                                />
+                                <Text style={styles.carouselRenderingTitle}>
+                                  Generating intro picture…
+                                </Text>
                               </View>
                             ) : currentMovie.story.intro_image_url ? (
                               <TouchableOpacity
@@ -4120,6 +4214,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
                                   overflow: "hidden",
+                                  marginVertical: 8,
                                 }}
                                 activeOpacity={0.9}
                                 accessibilityRole="button"
@@ -4237,6 +4332,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               gap: 6,
                               marginTop: 6,
                               paddingHorizontal: 4,
+                              transform: [{ translateY: -10 }],
                             }}
                           >
                             <Cloud size={12} color="#94A3B8" />
@@ -4801,7 +4897,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         );
                       }
                       return (
-                        <View key={sceneNum} style={styles.carouselSceneCard}>
+                        <View
+                          key={sceneNum}
+                          style={[
+                            styles.carouselSceneCard,
+                            { justifyContent: "flex-start" },
+                          ]}
+                        >
                           {/* Top Header */}
                           <View
                             style={[
@@ -4815,26 +4917,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               </Text>
                             </View>
                             {isCompleted ? (
-                              hasClipVideo ? (
-                                <View
-                                  style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    gap: 6,
-                                  }}
-                                >
-                                  <TouchableOpacity
-                                    style={styles.playClipBtn}
-                                    activeOpacity={0.8}
-                                    onPress={handlePreviewScene}
-                                  >
-                                    <Play size={10} color="#FFF" fill="#FFF" />
-                                    <Text style={styles.playClipBtnText}>
-                                      Watch ({sceneSeconds}s)
-                                    </Text>
-                                  </TouchableOpacity>
-                                </View>
-                              ) : (
+                              hasClipVideo ? null : (
                                 <View style={styles.generatingClipBadge}>
                                   <ActivityIndicator
                                     size="small"
@@ -4946,289 +5029,365 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               )}
                           </View>
 
-                          {/* Current Scene Title */}
-                          <Text
-                            style={styles.carouselSceneTitle}
-                            numberOfLines={1}
-                          >
-                            {sceneTitleDisplay}
-                          </Text>
-                          {isThisSceneReserved ? (
-                            <View style={styles.carouselReservationRow}>
+                          <View style={styles.sceneContentGroup}>
+                            {/* Current Scene Title */}
+                            <View
+                              style={[
+                                styles.sceneTitleRow,
+                                !hasClipVideo &&
+                                  styles.sceneTitlePendingSpacing,
+                              ]}
+                            >
                               <Text
-                                style={styles.carouselReservationLabel}
+                                style={[
+                                  styles.carouselSceneTitle,
+                                  styles.sceneTitleRowText,
+                                ]}
                                 numberOfLines={1}
                               >
-                                Reserved to{" "}
-                                {reservedUserId === currentUser?.id
-                                  ? "you"
-                                  : `@${reservedUsername}`}
+                                {sceneTitleDisplay}
                               </Text>
-                              {reservedUserId !== currentUser?.id &&
-                              selectedRoom ? (
+                              {hasClipVideo && resolvedClip ? (
                                 <TouchableOpacity
-                                  style={styles.nudgeCardHeaderBtn}
-                                  activeOpacity={0.75}
+                                  style={styles.sceneTitleExportButton}
+                                  activeOpacity={0.8}
+                                  disabled={Boolean(
+                                    downloadingClipMap[resolvedClip],
+                                  )}
                                   onPress={() =>
                                     Alert.alert(
-                                      `Nudge @${reservedUsername}`,
-                                      "Choose how to send the scene reminder.",
+                                      "Export Scene",
+                                      "Would you like to share or save this scene?",
                                       [
                                         { text: "Cancel", style: "cancel" },
                                         {
-                                          text: "WhatsApp",
+                                          text: "Share",
                                           onPress: () =>
-                                            void nudgeViaWhatsApp(
-                                              selectedRoom,
-                                              sceneNum,
-                                              reservedUsername,
-                                              currentUser?.username,
-                                              currentMovie.title,
-                                              currentMovie.project_type ||
-                                                selectedRoom.project_type,
+                                            handleDownloadMovieClip(
+                                              resolvedClip,
+                                              `${moviePrefix}Scene ${sceneNum}`,
+                                              Boolean(
+                                                turn?.watermarked_clip_url ===
+                                                  resolvedClip ||
+                                                resolvedClip.includes(
+                                                  "_watermarked",
+                                                ),
+                                              ),
+                                              turn?.watermarked_clip_url ||
+                                                null,
+                                              [resolvedClip],
+                                              turn?.audio_segment_url ||
+                                                turn?.shot_1_audio_url ||
+                                                activeFinalSong ||
+                                                null,
+                                              true,
+                                              false,
+                                              "share",
                                             ),
                                         },
                                         {
-                                          text: "iMessage",
+                                          text: "Save",
                                           onPress: () =>
-                                            void nudgeViaIMessage(
-                                              selectedRoom,
-                                              sceneNum,
-                                              reservedUsername,
-                                              currentUser?.username,
-                                              currentMovie.title,
-                                              currentMovie.project_type ||
-                                                selectedRoom.project_type,
+                                            handleDownloadMovieClip(
+                                              resolvedClip,
+                                              `${moviePrefix}Scene ${sceneNum}`,
+                                              Boolean(
+                                                turn?.watermarked_clip_url ===
+                                                  resolvedClip ||
+                                                resolvedClip.includes(
+                                                  "_watermarked",
+                                                ),
+                                              ),
+                                              turn?.watermarked_clip_url ||
+                                                null,
+                                              [resolvedClip],
+                                              turn?.audio_segment_url ||
+                                                turn?.shot_1_audio_url ||
+                                                activeFinalSong ||
+                                                null,
+                                              true,
                                             ),
                                         },
                                       ],
                                     )
                                   }
                                 >
-                                  <Bell size={11} color="#F59E0B" />
-                                  <Text style={styles.nudgeCardHeaderBtnText}>
-                                    Nudge
-                                  </Text>
-                                </TouchableOpacity>
-                              ) : null}
-                            </View>
-                          ) : null}
-                          {/* Video Generated Area Below Scene Title */}
-                          {hasClipVideo ? (
-                            <>
-                              <TouchableOpacity
-                                style={styles.carouselThumbWrap}
-                                activeOpacity={0.9}
-                                onPress={handlePreviewScene}
-                              >
-                                {thumbUrl ? (
-                                  <Image
-                                    source={{ uri: thumbUrl }}
-                                    style={styles.carouselThumbImg}
-                                  />
-                                ) : (
-                                  <View style={styles.carouselPlaceholderImg}>
-                                    <Film
-                                      size={22}
-                                      color={THEME.colors.primaryLight}
-                                    />
-                                  </View>
-                                )}
-                                <View style={styles.thumbOverlay}>
-                                  <View style={styles.thumbPlayCircle}>
-                                    <Play size={13} color="#FFF" fill="#FFF" />
-                                  </View>
-                                  <Text style={styles.thumbText}>
-                                    Play {sceneSeconds}s Scene Video
-                                  </Text>
-                                </View>
-                              </TouchableOpacity>
-                              {isFriendsHighlights && (
-                                <TouchableOpacity
-                                  style={styles.sceneSaveButton}
-                                  activeOpacity={0.8}
-                                  disabled={Boolean(
-                                    downloadingClipMap[resolvedClip!],
-                                  )}
-                                  onPress={() =>
-                                    handleDownloadMovieClip(
-                                      resolvedClip!,
-                                      `${moviePrefix}Scene ${sceneNum}`,
-                                      Boolean(
-                                        turn?.watermarked_clip_url ===
-                                          resolvedClip ||
-                                        resolvedClip?.includes("_watermarked"),
-                                      ),
-                                      turn?.watermarked_clip_url || null,
-                                      [resolvedClip!],
-                                      turn?.audio_segment_url ||
-                                        turn?.shot_1_audio_url ||
-                                        activeFinalSong ||
-                                        null,
-                                      true,
-                                    )
-                                  }
-                                >
-                                  {downloadingClipMap[resolvedClip!] ? (
+                                  {downloadingClipMap[resolvedClip] ? (
                                     <ActivityIndicator
                                       size="small"
                                       color="#FFF"
                                     />
-                                  ) : downloadedClipMap[resolvedClip!] ? (
-                                    <CheckCircle size={14} color="#10B981" />
                                   ) : (
-                                    <Download size={14} color="#FFF" />
+                                    <Download size={13} color="#FFF" />
                                   )}
-                                  <Text style={styles.sceneSaveButtonText}>
-                                    {downloadingClipMap[resolvedClip!]
-                                      ? "Saving..."
-                                      : downloadedClipMap[resolvedClip!]
-                                        ? "Saved"
-                                        : "Save Watermarked"}
+                                  <Text style={styles.sceneTitleExportText}>
+                                    Export
                                   </Text>
                                 </TouchableOpacity>
-                              )}
-                            </>
-                          ) : isCompleted ? (
-                            <View style={styles.carouselRenderingBox}>
-                              <ActivityIndicator size="small" color="#F59E0B" />
-                              <Text style={styles.carouselRenderingTitle}>
-                                Rendering {sceneSeconds}s Video Cut...
-                              </Text>
+                              ) : null}
                             </View>
-                          ) : isCurrentActiveTurn ? (
-                            isClaimedByOther ? (
-                              <>
-                                <View
-                                  style={[
-                                    styles.carouselLockedBox,
-                                    {
-                                      borderColor: "rgba(245, 158, 11, 0.4)",
-                                      backgroundColor:
-                                        "rgba(245, 158, 11, 0.08)",
-                                      paddingVertical: 16,
-                                    },
-                                  ]}
+                            {isThisSceneReserved ? (
+                              <View style={styles.carouselReservationRow}>
+                                <Text
+                                  style={styles.carouselReservationLabel}
+                                  numberOfLines={1}
                                 >
+                                  Reserved to{" "}
+                                  {reservedUserId === currentUser?.id
+                                    ? "you"
+                                    : `@${reservedUsername}`}
+                                </Text>
+                                {reservedUserId !== currentUser?.id &&
+                                selectedRoom ? (
+                                  <TouchableOpacity
+                                    style={styles.nudgeCardHeaderBtn}
+                                    activeOpacity={0.75}
+                                    onPress={() =>
+                                      Alert.alert(
+                                        `Nudge @${reservedUsername}`,
+                                        "Choose how to send the scene reminder.",
+                                        [
+                                          { text: "Cancel", style: "cancel" },
+                                          {
+                                            text: "WhatsApp",
+                                            onPress: () =>
+                                              void nudgeViaWhatsApp(
+                                                selectedRoom,
+                                                sceneNum,
+                                                reservedUsername,
+                                                currentUser?.username,
+                                                currentMovie.title,
+                                                currentMovie.project_type ||
+                                                  selectedRoom.project_type,
+                                              ),
+                                          },
+                                          {
+                                            text: "iMessage",
+                                            onPress: () =>
+                                              void nudgeViaIMessage(
+                                                selectedRoom,
+                                                sceneNum,
+                                                reservedUsername,
+                                                currentUser?.username,
+                                                currentMovie.title,
+                                                currentMovie.project_type ||
+                                                  selectedRoom.project_type,
+                                              ),
+                                          },
+                                        ],
+                                      )
+                                    }
+                                  >
+                                    <Bell size={11} color="#F59E0B" />
+                                    <Text style={styles.nudgeCardHeaderBtnText}>
+                                      Nudge
+                                    </Text>
+                                  </TouchableOpacity>
+                                ) : null}
+                              </View>
+                            ) : null}
+                            {/* Video Generated Area Below Scene Title */}
+                            {hasClipVideo ? (
+                              <>
+                                <TouchableOpacity
+                                  style={[
+                                    styles.carouselThumbWrap,
+                                    styles.sceneMediaTopSpacing,
+                                  ]}
+                                  activeOpacity={0.9}
+                                  onPress={handlePreviewScene}
+                                >
+                                  {thumbUrl ? (
+                                    <Image
+                                      source={{ uri: thumbUrl }}
+                                      style={styles.carouselThumbImg}
+                                    />
+                                  ) : (
+                                    <View style={styles.carouselPlaceholderImg}>
+                                      <Film
+                                        size={22}
+                                        color={THEME.colors.primaryLight}
+                                      />
+                                    </View>
+                                  )}
+                                  <View style={styles.thumbOverlay}>
+                                    <View style={styles.thumbPlayCircle}>
+                                      <Play
+                                        size={13}
+                                        color="#FFF"
+                                        fill="#FFF"
+                                      />
+                                    </View>
+                                    <Text style={styles.thumbText}>
+                                      Play {sceneSeconds}s Scene Video
+                                    </Text>
+                                  </View>
+                                </TouchableOpacity>
+                              </>
+                            ) : isCompleted ? (
+                              <View
+                                style={[
+                                  styles.carouselRenderingBox,
+                                  styles.sceneMediaTopSpacing,
+                                ]}
+                              >
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#F59E0B"
+                                />
+                                <Text style={styles.carouselRenderingTitle}>
+                                  Rendering {sceneSeconds}s Video Cut...
+                                </Text>
+                              </View>
+                            ) : isCurrentActiveTurn ? (
+                              isClaimedByOther ? (
+                                <>
                                   <View
                                     style={[
-                                      styles.carouselLockedIconWrap,
+                                      styles.sceneMediaTopSpacing,
+                                      styles.carouselLockedBox,
                                       {
+                                        borderColor: "rgba(245, 158, 11, 0.4)",
                                         backgroundColor:
-                                          "rgba(245, 158, 11, 0.2)",
+                                          "rgba(245, 158, 11, 0.08)",
+                                        paddingVertical: 16,
                                       },
                                     ]}
                                   >
-                                    <Lock size={16} color="#F59E0B" />
+                                    <View
+                                      style={[
+                                        styles.carouselLockedIconWrap,
+                                        {
+                                          backgroundColor:
+                                            "rgba(245, 158, 11, 0.2)",
+                                        },
+                                      ]}
+                                    >
+                                      <Lock size={16} color="#F59E0B" />
+                                    </View>
+                                    <Text
+                                      style={[
+                                        styles.carouselLockedText,
+                                        { color: "#F59E0B", fontWeight: "700" },
+                                      ]}
+                                    >
+                                      {`@${reservedUsername} reserved Scene ${sceneNum}`}
+                                    </Text>
+                                    <Text
+                                      style={{
+                                        fontSize: 11,
+                                        color: "#CBD5E1",
+                                        textAlign: "center",
+                                        marginTop: 4,
+                                        paddingHorizontal: 8,
+                                        lineHeight: 15,
+                                      }}
+                                    >
+                                      This crew member is directing this scene.
+                                    </Text>
                                   </View>
-                                  <Text
+                                </>
+                              ) : isClaimedByMe ? (
+                                <>
+                                  <TouchableOpacity
                                     style={[
-                                      styles.carouselLockedText,
-                                      { color: "#F59E0B", fontWeight: "700" },
+                                      styles.sceneMediaTopSpacing,
+                                      styles.carouselDirectActionBox,
+                                      {
+                                        borderColor: "#10B981",
+                                        backgroundColor:
+                                          "rgba(16, 185, 129, 0.12)",
+                                      },
                                     ]}
+                                    activeOpacity={0.85}
+                                    onPress={() => handleDirectThisScene(false)}
                                   >
-                                    {`@${reservedUsername} reserved Scene ${sceneNum}`}
-                                  </Text>
-                                  <Text
-                                    style={{
-                                      fontSize: 11,
-                                      color: "#CBD5E1",
-                                      textAlign: "center",
-                                      marginTop: 4,
-                                      paddingHorizontal: 8,
-                                      lineHeight: 15,
+                                    <View
+                                      style={[
+                                        styles.carouselDirectIconCircle,
+                                        {
+                                          backgroundColor:
+                                            "rgba(16, 185, 129, 0.2)",
+                                        },
+                                      ]}
+                                    >
+                                      <Clapperboard size={20} color="#10B981" />
+                                    </View>
+                                    <Text
+                                      style={[
+                                        styles.carouselDirectPromptTitle,
+                                        { color: "#10B981" },
+                                      ]}
+                                    >
+                                      🎯 Director's Chair Reserved!
+                                    </Text>
+                                    <Text
+                                      style={styles.carouselDirectPromptSub}
+                                    >
+                                      This scene is assigned to you. Tap to
+                                      write script & render {sceneSeconds}s
+                                      video.
+                                    </Text>
+                                  </TouchableOpacity>
+                                </>
+                              ) : (
+                                <>
+                                  <TouchableOpacity
+                                    style={[
+                                      styles.carouselDirectActionBox,
+                                      styles.sceneMediaTopSpacing,
+                                    ]}
+                                    activeOpacity={0.85}
+                                    onPress={async () => {
+                                      if (
+                                        sceneNum === 1 &&
+                                        (shortMovies.length === 0 ||
+                                          !currentMovie.title)
+                                      ) {
+                                        handleOpenDirectFirstSceneModal();
+                                        return;
+                                      }
+
+                                      handleDirectThisScene(false);
                                     }}
                                   >
-                                    This crew member is directing this scene.
-                                  </Text>
-                                </View>
-                              </>
-                            ) : isClaimedByMe ? (
-                              <>
-                                <TouchableOpacity
-                                  style={[
-                                    styles.carouselDirectActionBox,
-                                    {
-                                      borderColor: "#10B981",
-                                      backgroundColor:
-                                        "rgba(16, 185, 129, 0.12)",
-                                    },
-                                  ]}
-                                  activeOpacity={0.85}
-                                  onPress={() => handleDirectThisScene(false)}
-                                >
-                                  <View
-                                    style={[
-                                      styles.carouselDirectIconCircle,
-                                      {
-                                        backgroundColor:
-                                          "rgba(16, 185, 129, 0.2)",
-                                      },
-                                    ]}
-                                  >
-                                    <Clapperboard size={20} color="#10B981" />
-                                  </View>
-                                  <Text
-                                    style={[
-                                      styles.carouselDirectPromptTitle,
-                                      { color: "#10B981" },
-                                    ]}
-                                  >
-                                    🎯 Director's Chair Reserved!
-                                  </Text>
-                                  <Text style={styles.carouselDirectPromptSub}>
-                                    This scene is assigned to you. Tap to write
-                                    script & render {sceneSeconds}s video.
-                                  </Text>
-                                </TouchableOpacity>
-                              </>
-                            ) : (
-                              <>
-                                <TouchableOpacity
-                                  style={styles.carouselDirectActionBox}
-                                  activeOpacity={0.85}
-                                  onPress={async () => {
-                                    if (
-                                      sceneNum === 1 &&
+                                    <View
+                                      style={styles.carouselDirectIconCircle}
+                                    >
+                                      {sceneNum === 1 &&
+                                      (shortMovies.length === 0 ||
+                                        !currentMovie.title) ? (
+                                        <Plus size={22} color="#06B6D4" />
+                                      ) : (
+                                        <Clapperboard
+                                          size={20}
+                                          color="#06B6D4"
+                                        />
+                                      )}
+                                    </View>
+                                    <Text
+                                      style={styles.carouselDirectPromptTitle}
+                                    >
+                                      {sceneNum === 1 &&
                                       (shortMovies.length === 0 ||
                                         !currentMovie.title)
-                                    ) {
-                                      handleOpenDirectFirstSceneModal();
-                                      return;
-                                    }
-
-                                    handleDirectThisScene(false);
-                                  }}
-                                >
-                                  <View style={styles.carouselDirectIconCircle}>
-                                    {sceneNum === 1 &&
-                                    (shortMovies.length === 0 ||
-                                      !currentMovie.title) ? (
-                                      <Plus size={22} color="#06B6D4" />
-                                    ) : (
-                                      <Clapperboard size={20} color="#06B6D4" />
-                                    )}
-                                  </View>
-                                  <Text
-                                    style={styles.carouselDirectPromptTitle}
-                                  >
-                                    {sceneNum === 1 &&
-                                    (shortMovies.length === 0 ||
-                                      !currentMovie.title)
-                                      ? "Tap + New Movie to start"
-                                      : `🎬 Direct Scene ${sceneNum}`}
-                                  </Text>
-                                  <Text style={styles.carouselDirectPromptSub}>
-                                    {sceneNum === 1 &&
-                                    (shortMovies.length === 0 ||
-                                      !currentMovie.title)
-                                      ? "Tap to name your movie and direct Scene 1"
-                                      : `Tap to write and render your ${sceneSeconds}s scene`}
-                                  </Text>
-                                </TouchableOpacity>
-                              </>
-                            )
-                          ) : null}
+                                        ? "Tap + New Movie to start"
+                                        : `🎬 Direct Scene ${sceneNum}`}
+                                    </Text>
+                                    <Text
+                                      style={styles.carouselDirectPromptSub}
+                                    >
+                                      {sceneNum === 1 &&
+                                      (shortMovies.length === 0 ||
+                                        !currentMovie.title)
+                                        ? "Tap to name your movie and direct Scene 1"
+                                        : `Tap to write and render your ${sceneSeconds}s scene`}
+                                    </Text>
+                                  </TouchableOpacity>
+                                </>
+                              )
+                            ) : null}
+                          </View>
 
                           {/* Show storage duration only after this scene has a generated clip. */}
                           {hasClipVideo ? (
@@ -5314,6 +5473,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               gap: 8,
                               marginTop: 0,
                               marginBottom: 4,
+                              transform: [{ translateY: 12 }],
                             }}
                           >
                             <Text
@@ -5366,10 +5526,15 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             <Text
                               style={[
                                 styles.carouselSceneAuthor,
-                                { marginBottom: 6 },
+                                {
+                                  marginBottom: 6,
+                                  transform: [{ translateY: 12 }],
+                                },
                               ]}
                             >
-                              {currentMovie.story?.epilogue_edited_by ? "Edited by" : "Generated by"}{" "}
+                              {currentMovie.story?.epilogue_edited_by
+                                ? "Edited by"
+                                : "Generated by"}{" "}
                               {epilogueAuthorUsername}
                             </Text>
                           )}
@@ -5459,8 +5624,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           >
                             {isOutroImageGenerating ? (
                               <View style={styles.carouselRenderingBox}>
-                                <ActivityIndicator size="large" color="#10B981" />
-                                <Text style={styles.carouselRenderingTitle}>Generating outro picture…</Text>
+                                <ActivityIndicator
+                                  size="large"
+                                  color="#10B981"
+                                />
+                                <Text style={styles.carouselRenderingTitle}>
+                                  Generating outro picture…
+                                </Text>
                               </View>
                             ) : currentMovie.story?.outro_image_url ? (
                               <TouchableOpacity
@@ -5474,6 +5644,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
                                   overflow: "hidden",
+                                  marginVertical: 8,
                                 }}
                                 activeOpacity={0.9}
                                 accessibilityRole="button"
@@ -5539,7 +5710,19 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 </View>
                               </TouchableOpacity>
                             ) : (
-                              <View style={styles.carouselLockedBox}>
+                              <View
+                                style={{
+                                  width: "100%",
+                                  aspectRatio: 16 / 9,
+                                  borderRadius: THEME.radius.md,
+                                  borderWidth: 1,
+                                  borderColor: THEME.colors.border,
+                                  backgroundColor: THEME.colors.surfaceSubtle,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  padding: 14,
+                                }}
+                              >
                                 <Text
                                   style={{
                                     color: THEME.colors.textDim,
@@ -5608,6 +5791,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 gap: 6,
                                 marginTop: 6,
                                 paddingHorizontal: 4,
+                                  transform: [{ translateY: -10 }],
                               }}
                             >
                               <Cloud size={12} color="#94A3B8" />
@@ -5642,9 +5826,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 : null,
                             ].find(isPlayableMasterUrl)
                           : null;
-                        const candidateVideo = activeFinalVideo
-                          ? watermarkedVideo || activeFinalVideo
-                          : null;
+                        const candidateVideo = activeFinalVideo || null;
 
                         const handlePreviewMasterCut = () => {
                           if (!activeFinalVideo) return;
@@ -5684,7 +5866,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               currentMovie.story?.seed_text?.trim() ||
                               "",
                           );
-                          setPreviewWatermarked(Boolean(watermarkedVideo));
+                          setPreviewWatermarked(
+                            Boolean(currentMovie.is_watermarked),
+                          );
                           setPreviewIsMasterCut(true);
                           setPreviewTargetUserId(null);
                         };
@@ -5773,22 +5957,26 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 ? `: ${introTitle}`
                                 : ""}
                             </Text>
-                            <Text
-                              style={styles.carouselSceneAuthor}
-                              numberOfLines={1}
-                            >
-                              {hiddenFinalCut
-                                ? "Checking crew content visibility…"
-                                : storedStitchIncludesHiddenContent
-                                  ? "This saved film includes content hidden for this crew and can't be played."
-                                  : isStitching
-                                    ? `Stitching ${requiredScenes} scenes into master film...`
-                                    : activeFinalVideo
-                                      ? `${masterCutLabel} ready to watch`
-                                      : allScenesCompleted
-                                        ? `All ${requiredScenes} scenes ready to stitch`
-                                        : `Awaiting all ${requiredScenes} scenes completion`}
-                            </Text>
+                            {(hiddenFinalCut ||
+                              storedStitchIncludesHiddenContent ||
+                              isStitching ||
+                              activeFinalVideo ||
+                              stitchableSceneCount === 0) && (
+                              <Text
+                                style={styles.carouselSceneAuthor}
+                                numberOfLines={1}
+                              >
+                                {hiddenFinalCut
+                                  ? "Checking crew content visibility…"
+                                  : storedStitchIncludesHiddenContent
+                                    ? "This saved film includes content hidden for this crew and can't be played."
+                                    : isStitching
+                                      ? `Stitching ${stitchableSceneCount} scenes into master film...`
+                                      : activeFinalVideo
+                                        ? `${masterCutLabel} ready to watch`
+                                        : "Render any scene to unlock stitching"}
+                              </Text>
+                            )}
 
                             {hiddenFinalCut ? (
                               <View style={styles.carouselStitchPendingBox}>
@@ -5828,7 +6016,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     : "Stitching in Progress..."}
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Combining all {requiredScenes} scenes with
+                                  Combining {stitchableSceneCount} scenes with
                                   dialogue, music & audio into a master cut
                                 </Text>
                               </View>
@@ -5868,7 +6056,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   </View>
                                 </TouchableOpacity>
                               </>
-                            ) : allScenesCompleted ? (
+                            ) : stitchableSceneCount > 0 ? (
                               <View
                                 style={[
                                   styles.carouselStitchPendingBox,
@@ -5881,22 +6069,24 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   style={{ marginBottom: 4 }}
                                 />
                                 <Text style={styles.stitchPendingTitle}>
-                                  All {requiredScenes} Scenes Ready
+                                  {stitchableSceneCount} Scene
+                                  {stitchableSceneCount === 1 ? "" : "s"} Ready
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Tap below to stitch your {requiredScenes}{" "}
-                                  scenes into a master film
+                                  Stitch your rendered scenes now, or generate
+                                  more scenes first.
                                 </Text>
                                 <TouchableOpacity
                                   style={styles.startStitchBtn}
                                   activeOpacity={0.85}
+                                  disabled={isGenerating}
                                   onPress={handleTriggerManualStitch}
                                 >
                                   <Sparkles size={14} color="#FFF" />
                                   <Text style={styles.startStitchBtnText}>
                                     {isFriendsHighlights
                                       ? "Stitch Final Cut"
-                                      : `Stitch Final Cut (${masterCutDuration}s)`}
+                                      : `Stitch Final Cut (${pendingMasterCutDuration}s)`}
                                   </Text>
                                 </TouchableOpacity>
                                 {isFriendsHighlights &&
@@ -5930,8 +6120,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   Final Stitch Empty
                                 </Text>
                                 <Text style={styles.stitchPendingSub}>
-                                  Complete all {requiredScenes} scenes to unlock
-                                  final stitching
+                                  Render any scene to unlock final stitching
                                 </Text>
                               </View>
                             )}
@@ -5966,10 +6155,27 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                     ? "Saving..."
                                     : downloadedClipMap[candidateVideo || ""]
                                       ? "Saved"
-                                      : "Save Final Stitch"}
+                                      : "Export Final Stitch"}
                                 </Text>
                               </TouchableOpacity>
                             )}
+
+                            {(activeFinalVideo ||
+                              storedStitchIncludesHiddenContent) &&
+                              stitchableSceneCount > 0 &&
+                              !isStitching && (
+                                <TouchableOpacity
+                                  style={styles.startStitchBtn}
+                                  activeOpacity={0.85}
+                                  disabled={isGenerating}
+                                  onPress={handleTriggerManualStitch}
+                                >
+                                  <Sparkles size={14} color="#FFF" />
+                                  <Text style={styles.startStitchBtnText}>
+                                    Re-stitch Available Scenes
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
 
                             {/* Final stitches expire 90 days after stitching. */}
                             <View
@@ -6443,8 +6649,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
           title={previewTitle}
           prompt={previewPrompt}
           watermarked={previewWatermarked}
-          canSave={previewIsMasterCut}
-          showSaveButton={!previewIsMasterCut}
+          canSave={true}
+          isFinalStitch={previewIsMasterCut}
+          showSaveButton={true}
           roomId={selectedRoom?.id}
           movieId={currentMovie?.id}
           projectType={currentMovie?.project_type}
@@ -7364,6 +7571,40 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
     marginBottom: 2,
   },
+  sceneTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 30,
+    marginBottom: 2,
+  },
+  sceneTitlePendingSpacing: {
+    marginTop: 17,
+  },
+  sceneContentGroup: {
+    width: "100%",
+  },
+  sceneTitleRowText: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  sceneTitleExportButton: {
+    minHeight: 30,
+    paddingHorizontal: 9,
+    borderRadius: THEME.radius.full,
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.45)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  sceneTitleExportText: {
+    color: "#FFF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
   carouselReservationLabel: {
     color: "#FBBF24",
     fontSize: 10,
@@ -7374,7 +7615,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginBottom: 8,
+  },
+  sceneMediaTopSpacing: {
+    marginTop: 8,
   },
   carouselSceneAuthor: {
     color: THEME.colors.textMuted,
@@ -7388,28 +7631,6 @@ const styles = StyleSheet.create({
     position: "relative",
     backgroundColor: "#000",
     marginBottom: 6,
-  },
-  sceneSaveButton: {
-    alignSelf: "center",
-    minWidth: 132,
-    minHeight: 36,
-    marginTop: 2,
-    marginBottom: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: THEME.radius.full,
-    backgroundColor: "rgba(16, 185, 129, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.45)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
-  sceneSaveButtonText: {
-    color: "#FFF",
-    fontSize: 12,
-    fontWeight: "700",
   },
   carouselThumbImg: {
     width: "100%",

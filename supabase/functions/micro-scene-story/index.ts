@@ -1,3 +1,4 @@
+import { introImagePrompt, sceneBackgroundLock } from "../_shared/friendScenePrompt.ts";
 /// <reference path="../deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { uploadToR2 } from "../_shared/r2Storage.ts";
@@ -36,13 +37,10 @@ async function readProviderError(response: Response): Promise<string> {
     : `Image provider returned HTTP ${response.status}`;
 }
 
-function outroImagePrompt(moral: string) {
-  return `Create a cinematic widescreen 16:9 landscape, text-free epilogue background for a short film. Reflect this story lesson only through scenery, calm color, light, weather, and inanimate objects: ${moral}. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; no humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Do not depict story events or action. Keep the center visually simple for a separate text overlay. No text, letters, logos, watermarks, panels, or borders.`;
+function outroImagePrompt(plot: string) {
+  return `Create a cinematic widescreen 16:9 landscape, text-free epilogue background inspired by this user-submitted plot: ${plot}. Use the plot only to guide the environment, atmosphere, colors, light, weather, and inanimate objects. Show a quiet environment at sunrise, with a gentle transition from shadow to warm light suggesting a thoughtful conclusion. Peaceful stillness, reflective mood, elegant film color grading. Scenery only; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Keep the center visually simple for a separate lesson text overlay. No text, letters, logos, watermarks, panels, or borders.`;
 }
 
-function introImagePrompt(hook: string, plot: string) {
-  return `Create a cinematic widescreen 16:9 opening still. Show a richly detailed setting suited to the story, indoors or outdoors as the plot calls for. Use this plot and intro hook to guide the setting, design, and atmosphere: ${plot}. ${hook ? `Intro hook: ${hook}.` : ""} Make it an environment-only establishing image; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame with the setting. Do not render the movie title or any other text. No title band, black bar, banner, plaque, text panel, border, letters, logos, or watermark.`;
-}
 
 function storySceneCount(story: Record<string, unknown>): number {
   const analysis = object(story.movie_analysis) ? story.movie_analysis : null;
@@ -54,17 +52,12 @@ function storySceneCount(story: Record<string, unknown>): number {
 }
 
 async function analyzeMovie(key: string, storySeed: string, isFriendScene = false) {
-  const { outro_moral: _outroMoralSchema, ...scenePlanProperties } = MOVIE_ANALYSIS_SCHEMA.properties;
-  const scenePlanSchema = isFriendScene ? {
-    ...MOVIE_ANALYSIS_SCHEMA,
-    required: MOVIE_ANALYSIS_SCHEMA.required.filter((field) => field !== "outro_moral"),
-    properties: scenePlanProperties,
-  } : MOVIE_ANALYSIS_SCHEMA;
+  const scenePlanSchema = MOVIE_ANALYSIS_SCHEMA;
   const instruction = isFriendScene
     ? MOVIE_ANALYSIS_INSTRUCTION
         .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
         .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
-        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name, give them one simple action beat, and include exactly one short, natural English spoken sentence (about 4–8 words) from that same friend. Write dialogue in English regardless of the plot's language. No other character speaks. No narration or extra dialogue."
+        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name, give them one simple action beat, and include exactly one short, natural English spoken sentence (about 4–8 words) from that same friend. Write dialogue in English regardless of the plot's language. No other character speaks. No narration or extra dialogue. Also write outro_moral as one concise, complete lesson based only on the planned scenes, with no more than 10 whitespace-separated words. Count the words before returning the JSON."
     : `${MOVIE_ANALYSIS_INSTRUCTION}\nWrite outro_moral as one concise, complete movie lesson with no more than 10 whitespace-separated words. Count the words before returning the JSON and include the field in the supplied schema.`;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -81,6 +74,7 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
         { role: "user", content: isFriendScene
           ? `User Plot (create an original story from this premise): ${JSON.stringify(storySeed)}`
           : `Input Movie: ${JSON.stringify(storySeed)}` },
+        { role: "user", content: `${sceneBackgroundLock(storySeed)}\nApply this locked setting to every scene's visual_description and video_prompt. Only the camera directive may vary the view of this background; preserve each scene's own action and dialogue.` },
       ],
     }),
   });
@@ -89,63 +83,10 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
   const content = result.choices?.[0]?.message?.content;
   if (typeof content !== "string") throw new Error("Movie analysis returned no JSON");
   const parsed = JSON.parse(content);
-  if (!isFriendScene && object(parsed) && typeof parsed.outro_moral === "string") {
+  if (object(parsed) && typeof parsed.outro_moral === "string") {
     parsed.outro_moral = parsed.outro_moral.trim().split(/\s+/u).slice(0, 10).join(" ");
   }
-  const validated = validateMovieAnalysis(parsed, !isFriendScene);
-  if (isFriendScene) validated.outro_moral = "";
-  return validated;
-}
-
-async function generateLessonFromScenePlan(key: string, analysis: Record<string, any>) {
-  const scenePrompts = MOVIE_SCENE_KEYS.map((sceneKey, index) => {
-    const scene = analysis[sceneKey];
-    if (!object(scene) || typeof scene.video_prompt !== "string" || !scene.video_prompt.trim()) {
-      throw new Error(`Scene ${index + 1} prompt is unavailable for lesson generation`);
-    }
-    return [
-      `Scene ${index + 1}: ${typeof scene.title === "string" ? scene.title.trim() : ""}`,
-      typeof scene.visual_description === "string" ? `Visual: ${scene.visual_description.trim()}` : "",
-      `Video prompt: ${scene.video_prompt.trim()}`,
-    ].filter(Boolean).join("\n");
-  });
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "gpt-5.6-luna",
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "movie_lesson",
-          strict: true,
-          schema: {
-            type: "object",
-            additionalProperties: false,
-            required: ["lesson"],
-            properties: { lesson: { type: "string" } },
-          },
-        },
-      },
-      messages: [
-        {
-          role: "system",
-          content: "Write one concise, complete lesson that follows from the events and choices shown across these four scene prompts. Base it only on those scenes; do not introduce plot facts. Use no more than 10 words. Return only the requested JSON.",
-        },
-        { role: "user", content: scenePrompts.join("\n\n") },
-      ],
-    }),
-  });
-  if (!response.ok) throw new Error(`Movie lesson generation failed (${response.status})`);
-  const result = await response.json();
-  const content = result.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new Error("Movie lesson generation returned no text");
-  const parsed = JSON.parse(content);
-  if (!object(parsed) || typeof parsed.lesson !== "string" || !parsed.lesson.trim()) {
-    throw new Error("Movie lesson generation returned an empty lesson");
-  }
-  const lesson = parsed.lesson.trim().split(/\s+/u).slice(0, 10).join(" ");
-  return lesson;
+  return validateMovieAnalysis(parsed);
 }
 
 async function rewriteFriendScenePrompt(
@@ -182,20 +123,14 @@ async function rewriteFriendScenePrompt(
       messages: [
         {
           role: "system",
-          content: "Rewrite this saved Friend-Scene as one solo shot. The overall plot has four friends, but this scene must mention and show only one friend: the person who speaks in the saved prompt. Preserve that speaker's name, one action, and dialogue meaning. The attached intro photo is the exact setting for this scene. Describe and stage the action in that same setting, indoors or outdoors as shown, preserving its layout and details; do not move the scene elsewhere. Remove all other names, group references, and actions involving other people from both scene fields. The video prompt must include exactly one short natural English sentence spoken by the featured person and no other dialogue. Frame the person in a front-facing, eye-level medium close-up, directly facing the camera lens. Do not add characters, crowds, narration, or extra actions. Return concise text in the supplied JSON schema.",
+          content: "Rewrite this saved Friend-Scene as one solo shot. The overall plot has four friends, but this scene must mention and show only one friend: the person who speaks in the saved prompt. Preserve that speaker's name, one action, and dialogue meaning. Use the locked background from the intro picture prompt for this scene. Keep the same establishment, layout, props, colors, and lighting. Adapt conflicting scene locations to it. Change only the camera directive relative to the intro framing. Remove all other names, group references, and actions involving other people from both scene fields. The video prompt must include exactly one short natural English sentence spoken by the featured person and no other dialogue. Keep the featured person clearly visible; vary only the camera angle, framing, lens, or movement while keeping the locked background unchanged. Do not add characters, crowds, narration, or extra actions. Return concise text in the supplied JSON schema.",
         },
         {
           role: "user",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ plot: story.seed_text, scene: previousScene }),
-            },
-            {
-              type: "image_url",
-              image_url: { url: story.intro_image_url },
-            },
-          ],
+          content: JSON.stringify({
+            locked_background: sceneBackgroundLock(story.seed_text || ""),
+            scene: previousScene,
+          }),
         },
       ],
     }),
@@ -384,17 +319,15 @@ Deno.serve(async (req) => {
         return reply({ error: "Intro image retry is only available for Friend-Scene movies." }, 400);
       }
       if (existing.intro_image_url) return reply({ story: existing });
-      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : {};
-      const hook = typeof analysis.intro_hook === "string" ? analysis.intro_hook : "";
       const plot = typeof existing.seed_text === "string" ? existing.seed_text : "";
-      const moderationResponse = await checkText(`${hook}\n${plot}`);
+      const moderationResponse = await checkText(plot);
       if (moderationResponse) return moderationResponse;
       const introUrl = await generateCard(
         falKey,
         roomId,
         movieId,
         "intro",
-        introImagePrompt(hook, plot),
+        introImagePrompt(plot),
       );
       const { data: savedStory, error: saveError } = await admin.from("micro_scene_stories")
         .update({ intro_image_url: introUrl, updated_at: new Date().toISOString() })
@@ -468,11 +401,11 @@ Deno.serve(async (req) => {
     if (body.action === "retry_outro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       if (existing.outro_image_url) return reply({ story: existing });
-      const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
-      const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
-      const moralModerationResponse = await checkText(moral);
-      if (moralModerationResponse) return moralModerationResponse;
-      const outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(moral));
+      const plot = typeof existing.seed_text === "string" ? existing.seed_text.trim() : "";
+      if (!plot) return reply({ error: "The submitted plot is unavailable for the outro picture." }, 409);
+      const plotModerationResponse = await checkText(plot);
+      if (plotModerationResponse) return plotModerationResponse;
+      const outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(plot));
       const { data: story, error } = await admin.from("micro_scene_stories").update({
         outro_image_url: outroUrl,
         updated_at: new Date().toISOString(),
@@ -484,9 +417,6 @@ Deno.serve(async (req) => {
     if (body.action === "refresh_solo_scene") {
       if (!existing || existing.project_type !== "friend_scene") {
         return reply({ error: "Friend-Scene story not found" }, 404);
-      }
-      if (typeof existing.intro_image_url !== "string" || !existing.intro_image_url.startsWith("https://")) {
-        return reply({ error: "Friend-Scene intro image is unavailable" }, 409);
       }
       const scene = Number(body.scene);
       if (!Number.isInteger(scene) || scene < 1 || scene > 4) {
@@ -522,23 +452,42 @@ Deno.serve(async (req) => {
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
       const analysisModerationResponse = await checkText(JSON.stringify(analysis));
       if (analysisModerationResponse) return analysisModerationResponse;
-      analysis.outro_moral = await generateLessonFromScenePlan(openaiKey, analysis);
-      const lessonModerationResponse = await checkText(analysis.outro_moral);
-      if (lessonModerationResponse) return lessonModerationResponse;
-      const cards = body.deferImages === true ? [] : await Promise.allSettled([
-        generateCard(falKey, roomId, movieId, "intro",
-          introImagePrompt(analysis.intro_hook, storySeed)),
-        generateCard(falKey, roomId, movieId, "outro",
-          outroImagePrompt(analysis.outro_moral)),
-      ]);
-      for (const [index, card] of cards.entries()) {
-        if (card.status === "rejected") {
-          // Save the plan and successful artwork so either card can be retried.
-          console.error(`Initial ${index === 0 ? "intro" : "outro"} image generation failed:`, card.reason);
-        }
+
+      // Persist the complete story as soon as its single AI response is
+      // approved. The worker generates both pictures as retryable follow-up
+      // tasks, so the crew can view the movie while artwork is still running.
+      if (body.deferImages === true) {
+        const { data: story, error } = await admin.from("micro_scene_stories").insert({
+          room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
+          created_by: auth.user.id,
+          movie_analysis: analysis, epilogue: analysis.outro_moral,
+          intro_image_url: null, outro_image_url: null,
+        }).select().single();
+        if (error) throw error;
+        return reply({ story });
       }
-      const introUrl = cards[0]?.status === "fulfilled" ? cards[0].value : null;
-      const outroUrl = cards[1]?.status === "fulfilled" ? cards[1].value : null;
+
+      const introCardPromise = generateCard(falKey, roomId, movieId, "intro",
+        introImagePrompt(storySeed)).then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason) => ({ status: "rejected" as const, reason }),
+        );
+      const outroCardPromise = generateCard(falKey, roomId, movieId, "outro",
+        outroImagePrompt(storySeed)).then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason) => ({ status: "rejected" as const, reason }),
+        );
+      const [introCard, outroCard] = await Promise.all([introCardPromise, outroCardPromise]);
+      if (introCard.status === "rejected") {
+        // Save the plan so a failed intro image can be retried by the worker.
+        console.error("Initial intro image generation failed:", introCard.reason);
+      }
+      if (outroCard?.status === "rejected") {
+        // Save the plan and successful artwork so either card can be retried.
+        console.error("Initial outro image generation failed:", outroCard.reason);
+      }
+      const introUrl = introCard.status === "fulfilled" ? introCard.value : null;
+      const outroUrl = outroCard.status === "fulfilled" ? outroCard.value : null;
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
         created_by: auth.user.id,
@@ -567,12 +516,14 @@ Deno.serve(async (req) => {
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
       const legacy = object(existing.blueprint) ? existing.blueprint : {};
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
+      const plot = typeof existing.seed_text === "string" ? existing.seed_text.trim() : "";
       let outroUrl = existing.outro_image_url || null;
       if (scene === totalScenes && !outroUrl) {
-        const moralModerationResponse = await checkText(moral);
-        if (moralModerationResponse) return moralModerationResponse;
+        if (!plot) return reply({ error: "The submitted plot is unavailable for the outro picture." }, 409);
+        const plotModerationResponse = await checkText(plot);
+        if (plotModerationResponse) return plotModerationResponse;
         try {
-          outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(moral));
+          outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(plot));
         } catch (imageError) {
           // Saving the final scene must not depend on the optional carousel artwork.
           // Keep any prior outro image and allow scene video generation to run.

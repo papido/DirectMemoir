@@ -1,13 +1,10 @@
-import { Alert, Linking, Platform, Share, type AlertButton } from "react-native";
+import { Alert, Linking, Platform, Share } from "react-native";
 import * as LinkingExpo from "expo-linking";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library/legacy";
 import * as Sharing from "expo-sharing";
 import { StoryRoom } from "../types";
-import { useAuthStore } from "../stores/authStore";
-import { usePaywallStore } from "../stores/paywallStore";
-import { supabase } from "./supabase";
 
 export function getRoomInviteLink(roomId: string): string {
   try {
@@ -415,6 +412,39 @@ export async function saveVideoToDevice(
   }
 }
 
+/** Download a rendered video to a temporary file and open the native share sheet. */
+export async function shareVideoFromUrl(
+  videoUrl: string,
+  fileName = "DirectMemoir_Video",
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    if (!videoUrl) return { success: false, error: "No video URL available to share." };
+    if (!(await Sharing.isAvailableAsync())) {
+      return { success: false, error: "Sharing is not available on this device." };
+    }
+
+    const directory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+    if (!directory) return { success: false, error: "Temporary storage is unavailable." };
+    const sanitizedFileName = `${fileName.replace(/[^a-zA-Z0-9_-]/g, "_")}_${Date.now()}.mp4`;
+    const downloadResult = await FileSystem.downloadAsync(videoUrl, `${directory}${sanitizedFileName}`);
+    // Some video hosts answer a successful file transfer with 206 when they
+    // serve media through byte ranges. Treat all 2xx responses as success.
+    if (downloadResult.status < 200 || downloadResult.status >= 300) {
+      return { success: false, error: `Download failed with status ${downloadResult.status}` };
+    }
+
+    await Sharing.shareAsync(downloadResult.uri, {
+      mimeType: "video/mp4",
+      dialogTitle: "Share scene video",
+      UTI: "public.movie",
+    });
+    return { success: true };
+  } catch (error: any) {
+    console.error("shareVideoFromUrl error:", error);
+    return { success: false, error: error?.message || "Failed to share video." };
+  }
+}
+
 export interface PromptAndSaveVideoParams {
   videoUrl: string;
   watermarkedUrl?: string | null;
@@ -425,6 +455,7 @@ export interface PromptAndSaveVideoParams {
   clipUrls?: string[];
   audioUrl?: string | null;
   isWatermarked?: boolean;
+  exportAction?: "save" | "share";
   isFinalStitch?: boolean;
   autoWatermarked?: boolean;
   onPaywallRequired?: () => void;
@@ -434,281 +465,37 @@ export interface PromptAndSaveVideoParams {
   onError?: (error: string) => boolean | void;
 }
 
-/**
- * Export a copy through the metered Edge Function. Clean copies reserve one
- * server-side credit; watermarked copies are free.
- */
-export async function requestStitchedVideo({
-  clipUrls,
-  audioUrl,
-  roomId,
-  movieId,
-  projectType,
-  isWatermarked = true,
-}: {
-  clipUrls: string[];
-  audioUrl?: string | null;
-  roomId?: string;
-  movieId?: string;
-  projectType?: "friends_highlights" | "micro_scene" | "friend_scene";
-  isWatermarked?: boolean;
-}): Promise<string | null> {
-  const videoClips = (clipUrls || []).filter(Boolean);
-  if (videoClips.length === 0 || !roomId) return null;
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.access_token) return null;
-  const requestId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === "x" ? r : (r & 3) | 8).toString(16);
-  });
-  const body = {
-    requestId, roomId, movieId: movieId || roomId, projectType,
-    clipUrls: videoClips, audioUrl,
-    exportWatermarked: isWatermarked,
-    exportClean: !isWatermarked,
-  };
-  const deadline = Date.now() + 10 * 60 * 1000 + 15_000;
-
-  try {
-    while (true) {
-      const { data, error } = await supabase.functions.invoke("orchestrate-media", {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        body,
-      });
-
-      if (error) {
-        let message = data?.error || "Could not prepare the video.";
-        const context = (error as any)?.context;
-        if (context && typeof context.json === "function") {
-          const payload = await context.json().catch(() => null);
-          if (payload?.error) message = payload.error;
-        }
-        throw new Error(message);
-      }
-
-      if (data?.success === true && data?.exportUrl) {
-        return data.exportUrl;
-      }
-
-      // Metered exports may return HTTP 202 while the Edge Function finishes
-      // the FFmpeg render in the background. Repeating the same request ID is
-      // a status poll, so it cannot reserve another credit or start a duplicate.
-      if (data?.status === "in_progress") {
-        if (Date.now() >= deadline) {
-          throw new Error("Video export timed out. Please try saving again.");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 4_000));
-        continue;
-      }
-
-      throw new Error(data?.error || "Could not prepare the video.");
-    }
-  } finally {
-    await useAuthStore.getState().refreshProfile();
-  }
-}
-
-/**
- * Universal Save Prompt: Prompts user to save with watermark for free or remove watermark for 1 credit.
- * Applicable to Scene 1, 2, 3, final stitch master cut, and friends highlights.
- */
+/** Export the rendered scene or final cut directly, without another render or credit charge. */
 export function promptAndSaveVideo({
   videoUrl,
-  watermarkedUrl,
   title,
-  roomId,
-  movieId,
-  projectType,
-  clipUrls,
-  audioUrl,
-  isWatermarked,
-  isFinalStitch = false,
-  autoWatermarked = false,
-  onPaywallRequired,
+  isWatermarked = false,
+  exportAction = "save",
   onStartSaving,
   onFinishSaving,
   onSuccess,
   onError,
 }: PromptAndSaveVideoParams): void {
-  const targetUrl = videoUrl;
-  if (
-    !targetUrl ||
-    (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))
-  ) {
-    Alert.alert(
-      "Download Unavailable",
-      "No playable video URL is available to download.",
-    );
+  if (!videoUrl || !/^https?:\/\//.test(videoUrl)) {
+    Alert.alert("Download Unavailable", "No playable video URL is available to download.");
     return;
   }
 
-  const cleanTitle = (title || "DirectMemoir_Video").replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_",
-  );
-
-  const prepareWatermarkedVideo = async (): Promise<string> => {
-    const existingWatermarkedUrl =
-      watermarkedUrl ||
-      (isWatermarked || targetUrl.includes("_watermarked") ? targetUrl : null);
-    if (
-      existingWatermarkedUrl &&
-      existingWatermarkedUrl !== "master_stitched_playlist" &&
-      existingWatermarkedUrl.startsWith("http")
-    ) {
-      return existingWatermarkedUrl;
-    }
-
-    const generatedUrl = await requestStitchedVideo({
-      clipUrls: [targetUrl],
-      audioUrl,
-      roomId,
-      movieId,
-      projectType,
-      isWatermarked: true,
-    });
-    if (!generatedUrl) throw new Error("Could not prepare the watermarked video.");
-    return generatedUrl;
-  };
-
-  const executeSave = async (isWatermarkedChoice: boolean) => {
+  const exportVideo = async () => {
+    onStartSaving?.();
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== "granted") throw new Error("Photo library permission is required to save this video.");
-      onStartSaving?.();
-      let saveUrl = targetUrl;
-
-      if (isWatermarkedChoice) {
-        saveUrl = await prepareWatermarkedVideo();
-      } else {
-        if ((isWatermarked || targetUrl.includes("_watermarked")) &&
-            (!clipUrls || clipUrls.filter(Boolean).length === 0)) {
-          throw new Error("The original scene clips are no longer available for a clean save.");
-        }
-        const videoClips = clipUrls && clipUrls.length > 0
-          ? clipUrls.filter(Boolean) : [targetUrl];
-        const cleanUrl = await requestStitchedVideo({
-          clipUrls: videoClips, audioUrl, roomId, movieId, projectType, isWatermarked: false,
-        });
-        if (!cleanUrl) throw new Error("Could not prepare the clean video.");
-        saveUrl = cleanUrl;
-      }
-
-      const fileSuffix = isWatermarkedChoice
-        ? `${cleanTitle}_Preview`
-        : `${cleanTitle}_Clean_HD`;
-      const result = await saveVideoToDevice(saveUrl, fileSuffix);
-
-      if (result.success) {
-        // Scene clean exports should complete immediately and use the inline
-        // Saved state in the preview. Keep the confirmation for final stitches
-        // and free watermarked saves, where the resulting asset may differ.
-        if (isFinalStitch || (isWatermarkedChoice && !autoWatermarked)) {
-          Alert.alert(
-            "🎬 Saved to Camera Roll!",
-            isWatermarkedChoice
-              ? `Saved preview copy of "${title}" with DirectMemoir watermark to your photo gallery for free.`
-              : `Saved "${title}" in high definition without watermark to your photo gallery!\n\n(1 credit used)`,
-            [{ text: "Great" }],
-          );
-        }
-        onSuccess?.(isWatermarkedChoice);
-      } else {
-        Alert.alert(
-          "Download Failed",
-          result.error || "Could not save video to photo gallery.",
-        );
-        onError?.(result.error || "Could not save video to photo gallery.");
-      }
-    } catch (err: any) {
-      const message = err?.message || "Failed to save video.";
-      if (!isWatermarkedChoice && /credit|insufficient/i.test(message)) {
-        onPaywallRequired?.();
-        setTimeout(() => usePaywallStore.getState().openPaywall(), 0);
-        return;
-      }
-      const handledByCaller = onError?.(message) === true;
-      if (!handledByCaller) Alert.alert("Save Error", message);
+      const result = exportAction === "share"
+        ? await shareVideoFromUrl(videoUrl, title || "DirectMemoir_Video")
+        : await saveVideoToDevice(videoUrl, title || "DirectMemoir_Video");
+      if (!result.success) throw new Error(result.error || (exportAction === "share" ? "Could not share video." : "Could not save video to photo gallery."));
+      if (exportAction === "save") onSuccess?.(isWatermarked);
+    } catch (error: any) {
+      const message = error?.message || "Failed to save video.";
+      if (onError?.(message) !== true) Alert.alert(exportAction === "share" ? "Share Error" : "Save Error", message);
     } finally {
       onFinishSaving?.();
     }
   };
 
-  const executeShareWatermarked = async () => {
-    try {
-      onStartSaving?.();
-      const videoUrl = await prepareWatermarkedVideo();
-      if (!(await Sharing.isAvailableAsync())) {
-        throw new Error("Video sharing is unavailable on this device.");
-      }
-
-      const safeName = `${cleanTitle}_Preview_${Date.now()}.mp4`;
-      const baseDirectory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
-      if (!baseDirectory) throw new Error("Could not access temporary storage to share the video.");
-      const localUri = `${baseDirectory}${safeName}`;
-      const download = await FileSystem.downloadAsync(videoUrl, localUri);
-      if (download.status !== 200) {
-        throw new Error(`Could not download the watermarked video (${download.status}).`);
-      }
-
-      await Sharing.shareAsync(download.uri, {
-        mimeType: "video/mp4",
-        UTI: "public.movie",
-        dialogTitle: `Share ${title}`,
-      });
-    } catch (err: any) {
-      Alert.alert("Share Error", err?.message || "Could not share the watermarked video.");
-    } finally {
-      onFinishSaving?.();
-    }
-  };
-
-  const handleCleanCut = async () => {
-    const user = useAuthStore.getState().user;
-    const currentCredits = user?.credits_balance ?? 0;
-
-    if (currentCredits < 1) {
-      onPaywallRequired?.();
-      setTimeout(() => usePaywallStore.getState().openPaywall(), 0);
-      return;
-    }
-
-    await executeSave(false);
-  };
-
-  if (autoWatermarked) {
-    void executeSave(true);
-    return;
-  }
-
-  const saveOptions: AlertButton[] = [
-    {
-      text: "Share Watermarked",
-      onPress: () => void executeShareWatermarked(),
-    },
-    {
-      text: "Save Watermarked (Free)",
-      style: "default" as const,
-      onPress: () => executeSave(true),
-    },
-    {
-      text: "Remove Watermark (1 Credit)",
-      style: "default" as const,
-      onPress: handleCleanCut,
-    },
-  ];
-  if (Platform.OS !== "android") {
-    saveOptions.unshift({
-      text: "Cancel",
-      style: "cancel" as const,
-      onPress: () => undefined,
-    });
-  }
-
-  Alert.alert(
-    "🎬 Save Video",
-    `Share or save "${title}" with the DirectMemoir watermark, or remove the watermark for 1 credit?`,
-    saveOptions,
-    { cancelable: true },
-  );
+  void exportVideo();
 }

@@ -15,19 +15,13 @@ test("stitch worker normalizes 480p widescreen geometry and strips rotation meta
   assert.match(worker, /"-metadata:s:v:0", "rotate=0"/);
 });
 
-test("final stitches always receive a visible DirectMemoir watermark", () => {
-  assert.match(worker, /fonts-dejavu-core/);
-  assert.match(worker, /text='Made by DirectMemoir'/);
-  assert.match(worker, /if export_only\s+else True/);
-});
-
 test("final stitching preserves every source scene clip duration", () => {
   assert.match(worker, /Normalize geometry and encoding while preserving each complete/);
   assert.doesNotMatch(worker, /scene_duration =/);
   assert.doesNotMatch(worker, /concat_cmd\.extend\(\[\"-t\"/);
 });
 
-test("Friend-Scene stitches complete scene clips between two 2s cards in order", () => {
+test("Friend-Scene stitches one to four complete scene clips between two 2s cards without branding", () => {
   const result = spawnSync('python3', ['tests/media-worker-flow.py'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });

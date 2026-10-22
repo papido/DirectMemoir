@@ -153,7 +153,7 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
   const story = { created_by: creator, intro_title_edited_by: editor, project_type: 'friend_scene',
     intro_image_url: 'https://media.example/intro.png', outro_image_url: 'https://media.example/outro.png',
     movie_analysis: { intro_title: 'Edited title', outro_moral: 'Shared lesson.' }, scene_clips: {} };
-  let handler, workerPayload, savedFinalCut;
+  let handler, workerPayload, savedFinalCut, savedRoom;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: creator } } }) },
     rpc: async (name) => ({ data: name === 'get_hidden_crew_members' ? hidden
@@ -162,7 +162,11 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
       let update;
       const query = { select: () => query, eq: () => query,
         update: (values) => { update = values; return query; },
-        then: (resolve) => { if (table === 'micro_scene_stories' && update) savedFinalCut = update.final_cut; return Promise.resolve({ error: null }).then(resolve); },
+        then: (resolve) => {
+          if (table === 'micro_scene_stories' && update) savedFinalCut = update.final_cut;
+          if (table === 'story_rooms' && update) savedRoom = update;
+          return Promise.resolve({ error: null }).then(resolve);
+        },
         maybeSingle: async () => ({ data: table === 'story_rooms'
           ? { id: room, created_by: creator, project_type: 'friend_scene' } : story, error: null }) };
       return query;
@@ -183,13 +187,13 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
       : path.includes('movieAnalysis') || path.includes('friendScenePrompt') ? {}
       : { createClient: () => db },
   });
-  const send = async () => {
+  const send = async (sceneIndices = [1, 2, 3, 4], movieId = 'movie_1') => {
     const response = await handler(new Request('https://service.example', {
       method: 'POST', headers: { Authorization: 'Bearer session' },
-      body: JSON.stringify({ roomId: room, movieId: 'movie_1', isFinal: true,
+      body: JSON.stringify({ roomId: room, movieId, isFinal: true,
         requestId: '60000000-0000-4000-8000-000000000006',
-        turns: Array.from({ length: 4 }, (_, i) => ({ turn_index: i + 1, user_id: creator,
-          clip_video_url: `https://media.example/scene_${i + 1}.mp4` })) }),
+        turns: sceneIndices.map((index) => ({ turn_index: index, user_id: creator,
+          clip_video_url: `https://media.example/scene_${index}.mp4` })) }),
     }));
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
@@ -201,6 +205,22 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
   assert.equal(workerPayload.intro_image_url, null);
   assert.equal(workerPayload.outro_image_url, null);
   hidden = [];
+  for (const indices of [[1], [2, 1], [3, 1, 2], [4, 2, 1, 3], [4]]) {
+    const response = await send(indices);
+    const sorted = [...indices].sort((a, b) => a - b);
+    assert.deepEqual(JSON.parse(JSON.stringify(workerPayload.video_clip_urls)),
+      sorted.map((index) => `https://media.example/scene_${index}.mp4`));
+    assert.deepEqual(response.includedSceneIndices, sorted);
+    assert.deepEqual(JSON.parse(JSON.stringify(savedFinalCut.final_stitch_scene_indices)), sorted);
+    assert.equal(workerPayload.is_watermarked, false);
+    assert.equal(savedFinalCut.is_watermarked, false);
+    assert.equal(savedFinalCut.master_watermarked_url, null);
+  }
+  await send([4], room);
+  assert.deepEqual(JSON.parse(JSON.stringify(savedRoom.block_video_urls)),
+    ['', '', '', 'https://media.example/scene_4.mp4']);
+  assert.deepEqual(JSON.parse(JSON.stringify(savedRoom.final_stitch_scene_indices)), [4]);
+  assert.equal(savedRoom.master_watermarked_url, null);
   assert.equal((await send()).finalStitchIncludesStoryCards, true);
   assert.equal(workerPayload.intro_image_url, story.intro_image_url);
   assert.equal(workerPayload.outro_image_url, story.outro_image_url);

@@ -167,10 +167,10 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
 1. **Collaborative Turn-Based Writers Room**:
    - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
      25-second movie. The backend reserves each scene for a crew member when
-     the movie is created. Later scenes unlock after the previous scene is
-     generated. Each scene starts with one empty prompt field and optional **Fill Hint**. AI
-     adds filming direction while retaining the submitted prompt and dialogue
-     verbatim, with every character anchored to the same generated intro photo.
+     the movie is created. Reserved directors can render scenes independently,
+     in any order. Each scene starts with one empty prompt field and optional **Fill Hint**. AI
+     rewrites the prompt around one visible speaker, preserving the speaker's
+     action and dialogue meaning, with the setting anchored to the generated intro photo.
    - **Your Picture on iOS:** Render Scene extracts the selected person on the
      device and places them over the generated intro before uploading the combined
      reference. Photos containing several people open a person selector.
@@ -225,61 +225,32 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
 
 ---
 
-## On-device scene reference composition
-
-The local Expo module in `modules/scene-reference-composer` uses Apple Vision
-(`VNGeneratePersonInstanceMaskRequest`, iOS 17+) for person extraction and Core
-Image for compositing. It selects the Neural Engine for Vision stages that report
-support for it; other stages use Apple's default device selection. Processing
-runs off the UI thread. The visible cutout is centered near the bottom of the
-intro background, with its original pose and proportions preserved.
+## Scene picture and background consistency
 
 Your Picture is saved on this device, separately for each signed-in user and
-movie. Choosing or removing it requires no upload. Rendering reads the local
-original directly, downloads the generated intro background, and blends the
-selected person into it. Only the final combined reference passes moderation
-and uploads to the private `personal-scene-pictures` Supabase bucket for the
-video provider. Local file paths and signed download URLs stay out of shared
-movie records. Crew members still see generated scenes and the completed movie.
+movie. Choosing or removing it requires no upload. Every scene uses this original
+picture as its only visual reference. Rendering does not extract a person, blend
+pictures, use the generated intro as a starting image, or chain a prior video frame.
 
-Deploy `orchestrate-media` (`npm run deploy:media`) before reloading this client
-change; it supports the new local-source reference format and older clients.
-Pictures selected on one device are not synced to other devices.
+At render time, the original picture passes moderation and uploads to the private
+`personal-scene-pictures` bucket. The server checks the authenticated owner before
+signing it for the video provider. Local file paths, private storage paths, and
+signed download URLs stay out of saved shared scene records. Pictures selected on
+one device are not synced to other devices.
 
-Deploy `20261011101119_private_personal_scene_pictures.sql` and the
-`micro-scene-story`, `r2-upload-url`, and `orchestrate-media` functions together
-with the updated client. Old shared pictures are cleared; users must choose their
-own picture again because the previous record did not identify its owner.
-Previously public R2 files and already downloaded copies are not erased by this
-migration.
+The intro still and all scene prompts share the same plot-based establishment
+instructions. Each scene receives a background lock covering architecture, layout,
+furniture, fixed props, materials, colors, lighting, weather, and time of day.
+Only the camera directive may vary the view of that background; scene action and
+dialogue remain specific to each scene. The still image's no-people instructions
+are excluded from video prompts. This is a prompt constraint, so generated
+backgrounds can still differ between renders.
 
-Both source images remain unchanged during composition. Removing a picture or changing the intro invalidates the local
-composition cache. Preparation errors and cancellation stop before the metered
-render request is submitted. Source pictures already use the existing cloud
-upload flow; extraction and compositing themselves run locally.
-
-This feature requires a **new native app build**. Expo Go and older installed
-builds do not contain the module. Unsupported platforms, older iOS versions, and
-the simulator offer an explicit option to render with the generated intro only.
-Use a physical supported iPhone/iPad to check extraction quality and acceleration.
-
-For local iOS development:
-
-```sh
-npx expo prebuild --platform ios
-npx expo run:ios --device
-```
-
-For an EAS development build:
-
-```sh
-eas build --platform ios --profile development
-```
-
-App version `1.1.0` creates a separate runtime from the previous `1.0.0` binaries
-under the existing `appVersion` runtime policy. Deploy `orchestrate-media` together
-with the new client; its reference selection must support composite metadata.
-No database migration is needed for this feature.
+Deploy `micro-scene-story` and `orchestrate-media` with `npm run deploy:media`, then
+release the updated app JavaScript. No new database migration or native module is
+needed for this change. Existing installations still need the private picture
+bucket and moderation upload function from the previous release. Old clients
+that submit blended-reference metadata must update and select their picture again.
 
 The iOS build includes a version-specific compatibility patch for RevenueCat
 5.32.0 under newer Swift compilers. The Expo plugin applies RevenueCat's upstream
@@ -467,6 +438,12 @@ and confirm the saved photo/job appears once, including after a rejected photo
 or interrupted connection.
 
 Micro-Scene clips are generated and stitched at 480p in a 16:9 frame.
+Movies can be stitched as soon as any scene has finished rendering, including
+one-, two-, and three-scene cuts. Each rendered scene and the final cut can be
+exported directly without an additional credit charge. New final stitches have
+no DirectMemoir watermark. Older watermarked cuts can be re-stitched to produce
+a clean final cut while their source clips are available. Scene 1 must finish
+rendering before deleting a movie or creating the next one.
 
 New movies use Friend-Scene only. The New Movie modal accepts a plot, and one
 `gpt-5.6-luna` call returns an original title and four scene ideas. A second
@@ -479,7 +456,7 @@ image fails, it can be retried immediately; saving Scene 4 preserves an existing
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
 MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.
-Intro settings follow the plot and may be indoors or outdoors. Intro/outro images are removed by scheduled
+Intro pictures always show the inside of a physical establishment suited to the plot. Intro/outro images are removed by scheduled
 cleanup seven days after each image's upload, including unused retakes.
 Preview modals show independently scrollable prompts below their media.
 The FFmpeg worker includes both images as two-second title and lesson cards

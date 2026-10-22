@@ -19,13 +19,16 @@ for (const mode of ['ready', 'timeout']) test(mode === 'ready'
   const actorId = '10000000-0000-4000-8000-000000000001';
   const intro = 'https://media.example/intro.png';
   const original = 'The friend on the left says "Jom, kita pergi!"';
-  const story = { project_type: 'friend_scene', scene_clips: {}, intro_image_url: intro };
+  const story = { project_type: 'friend_scene', scene_clips: {}, intro_image_url: intro, seed_text: 'Four friends in a cafe.' };
+  const picture = 'https://private.example/person.jpg';
+  const privatePath = `${actorId}/${roomId}/40000000-0000-4000-8000-000000000004.jpg`;
   let falRequest;
   let clock = 0;
   let submissions = 0;
   let handler;
   const db = {
     auth: { getUser: async () => ({ data: { user: { id: actorId } } }) },
+    storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: picture } }) }) },
     rpc: async (name, args) => {
       if (name === 'get_hidden_crew_members') return { data: [], error: null };
       if (name === 'save_generated_movie_scene') story.scene_clips[String(args.p_scene_index)] = args.p_scene;
@@ -94,7 +97,7 @@ for (const mode of ['ready', 'timeout']) test(mode === 'ready'
     method: 'POST', headers: { Authorization: 'Bearer test-session' },
     body: JSON.stringify({ roomId, movieId: roomId, turnIndex: 4,
       room: { project_type: 'micro_scene', scene_count: 3, movie_id: roomId, character_a_url: 'https://media.example/old_frame.png' },
-      turns: [{ id: 'turn_four', turn_index: 4, user_id: actorId, scene_text: original }],
+      turns: [{ id: 'turn_four', turn_index: 4, user_id: actorId, scene_text: original, reference_picture_path: privatePath }],
     }),
   }));
   const body = await response.json();
@@ -110,13 +113,15 @@ for (const mode of ['ready', 'timeout']) test(mode === 'ready'
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.totalScenes, 4);
   assert.equal(falRequest.duration, 5);
-  assert.equal(falRequest.image_url, intro);
+  assert.equal(falRequest.image_url, picture);
   assert.equal(falRequest.prompt_expansion_mode, 'disabled');
   assert.ok(falRequest.prompt.includes(original));
   assert.match(falRequest.prompt, /spoken sentence in natural English/);
-  assert.match(falRequest.prompt, /same indoor or outdoor setting/);
+  assert.match(falRequest.prompt, /LOCKED BACKGROUND/);
+  assert.match(falRequest.prompt, /change only the camera directive/);
   assert.equal(story.scene_clips['4'].scene_text, original);
-  assert.equal(story.scene_clips['4'].reference_image_urls[0], intro);
+  assert.equal(story.scene_clips['4'].reference_image_urls.length, 0);
+  assert.equal(story.scene_clips['4'].reference_picture_path, undefined);
   assert.equal(story.scene_clips['4'].user_id, actorId);
   assert.match(story.scene_clips['4'].clip_video_url, /scene_4/);
   assert.equal(story.scene_clips['1'], undefined);

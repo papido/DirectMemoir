@@ -141,16 +141,19 @@ class BackgroundWorkerTests(unittest.TestCase):
 
     def test_story_plan_is_saved_before_both_independent_images(self):
         calls = []
+        progress = []
         def invoke(name, body):
             calls.append(body)
             if len(calls) == 1:
                 self.assertEqual(body["action"], "create")
                 self.assertTrue(body["deferImages"])
             return {}
-        result = worker.execute_background_job(self.job("story"), invoke, lambda: None, lambda _: None,
+        result = worker.execute_background_job(self.job("story"), invoke, lambda: None, progress.append,
             lambda: {"intro_image_url": "intro.jpg", "outro_image_url": "outro.jpg"})
         self.assertEqual({call["action"] for call in calls[1:]}, {"retry_intro", "retry_outro"})
         self.assertEqual(result["story"]["outro_image_url"], "outro.jpg")
+        self.assertTrue(any("Intro picture ready" in message for message in progress))
+        self.assertTrue(any("Outro picture ready" in message for message in progress))
 
     def test_one_failed_picture_does_not_prevent_the_other_from_finishing(self):
         calls = []

@@ -28,6 +28,7 @@ interface ScenePreviewModalProps {
   prompt?: string | null;
   watermarked?: boolean;
   canSave?: boolean;
+  isFinalStitch?: boolean;
   showSaveButton?: boolean;
   roomId?: string;
   movieId?: string;
@@ -46,6 +47,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
   prompt,
   watermarked = false,
   canSave = false,
+  isFinalStitch = false,
   showSaveButton = canSave,
   roomId,
   movieId,
@@ -134,7 +136,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
     onClose();
   };
 
-  const handleDownloadVideo = () => {
+  const handleDownloadVideo = (exportAction: "save" | "share") => {
     const targetUrl = activeVideoUrl;
     if (
       !targetUrl ||
@@ -155,18 +157,28 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
       roomId,
       movieId,
       projectType,
-      clipUrls: canSave ? clipUrls : [targetUrl],
+      clipUrls: isFinalStitch ? clipUrls : [targetUrl],
       audioUrl,
       isWatermarked: watermarked,
-      isFinalStitch: canSave,
+      exportAction,
+      isFinalStitch,
       onPaywallRequired: handleClose,
       onStartSaving: () => setIsSaving(true),
       onFinishSaving: () => setIsSaving(false),
       onSuccess: () => {
+        if (exportAction === "share") return;
         setSavedSuccess(true);
         setTimeout(() => setSavedSuccess(false), 3000);
       },
     });
+  };
+
+  const handleExportVideo = () => {
+    Alert.alert("Export Video", "Would you like to share or save this video?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Share", onPress: () => handleDownloadVideo("share") },
+      { text: "Save", onPress: () => handleDownloadVideo("save") },
+    ]);
   };
 
   if (isReporting && reportTarget) {
@@ -197,28 +209,28 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 <View
                   style={[
                     previewStyles.badgePill,
-                    canSave && {
+                    isFinalStitch && {
                       backgroundColor: "rgba(16, 185, 129, 0.15)",
                     },
                   ]}
                 >
                   <Play
                     size={12}
-                    color={canSave ? "#10B981" : "#8B5CF6"}
-                    fill={canSave ? "#10B981" : "#8B5CF6"}
+                    color={isFinalStitch ? "#10B981" : "#8B5CF6"}
+                    fill={isFinalStitch ? "#10B981" : "#8B5CF6"}
                   />
                   <Text
                     style={[
                       previewStyles.badgeText,
-                      canSave && { color: "#10B981" },
+                      isFinalStitch && { color: "#10B981" },
                     ]}
                   >
-                    {canSave ? "MASTER CUT" : "5-SECOND SCENE CUT"}
+                    {isFinalStitch ? "MASTER CUT" : "5-SECOND SCENE CUT"}
                   </Text>
                 </View>
                 {canSave && showSaveButton && (
                   <TouchableOpacity
-                    onPress={handleDownloadVideo}
+                    onPress={handleExportVideo}
                     style={[
                       previewStyles.downloadBtn,
                       savedSuccess && previewStyles.downloadBtnSuccess,
@@ -240,7 +252,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                         savedSuccess && { color: "#10B981" },
                       ]}
                     >
-                      {isSaving ? "Saving..." : savedSuccess ? "Saved" : "Save"}
+                      {isSaving ? "Exporting..." : savedSuccess ? "Saved" : "Export"}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -281,7 +293,7 @@ export const ScenePreviewModal: React.FC<ScenePreviewModalProps> = ({
                 <ScrollView
                   style={[
                     previewStyles.promptScroll,
-                    canSave && previewStyles.masterCutPromptScroll,
+                    isFinalStitch && previewStyles.masterCutPromptScroll,
                   ]}
                   nestedScrollEnabled
                   showsVerticalScrollIndicator
