@@ -2325,6 +2325,9 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </>
             )}
           </TouchableOpacity>
+          <Text style={{ color: THEME.colors.textMuted, fontSize: 12, textAlign: "center", marginTop: 10 }}>
+            Your scene includes AI-generated narration based on your prompt.
+          </Text>
           {referenceStage && (
             <TouchableOpacity
               onPress={cancelReferencePreparation}

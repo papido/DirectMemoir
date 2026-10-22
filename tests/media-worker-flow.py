@@ -34,6 +34,8 @@ playlist = []
 
 
 def record_command(command, **kwargs):
+    if command[0] == "ffprobe":
+        return types.SimpleNamespace(stdout='{"streams":[{"duration":"5"}]}')
     commands.append(command)
     if "concat" in command:
         playlist.extend(Path(command[command.index("-i") + 1]).read_text().splitlines())
@@ -52,12 +54,14 @@ for scene_count in range(1, 5):
             outro_image_url="https://media.example/outro.png",
             title_text="A Weekend Together", epilogue_text="Friendship makes every moment count.",
             intro_card_jpeg_base64="/9j/",
+            scene_audio_flags=[True] * scene_count,
         )
     assert result == "https://media.example/master.mp4"
     scenes = [command for command in commands if Path(command[-1]).name.startswith("norm_")]
     assert len(scenes) == scene_count
     assert all("-t" not in command and "-to" not in command for command in scenes)
     assert all("-ss" not in command for command in scenes)
+    assert all(command[command.index("-map", command.index("-map") + 1) + 1] == "0:a:0" for command in scenes)
     cards = [command for command in commands if "-loop" in command]
     assert len(cards) == 2
     assert all(command[command.index("-t") + 1] == "2" for command in cards)
@@ -69,7 +73,7 @@ for scene_count in range(1, 5):
     assert all(f"norm_{index}.mp4" in playlist[index + 1] for index in range(scene_count))
     concat = commands[-1]
     assert "-t" not in concat
-    assert concat.count("-i") == 1, "Keep generated dialogue audio rather than adding a soundtrack"
+    assert concat.count("-i") == 1, "Keep narrated scene audio without adding a soundtrack"
 
 # Exercise the real webhook body without Modal decorators or cloud services.
 source = ast.parse(Path("serverless-gpu/ffmpeg_pipeline_worker.py").read_text())
@@ -86,7 +90,9 @@ for requested_watermark in (True, False):
     response = namespace["webhook_stitch_film"]({
         "room_id": "test-room", "video_clip_urls": ["https://media.example/scene.mp4"],
         "is_watermarked": requested_watermark,
+        "scene_audio_flags": [True],
     })
     assert response["success"] is True
     assert response["is_watermarked"] is False
     assert renders[-1]["is_watermarked"] is False
+    assert renders[-1]["scene_audio_flags"] == [True]

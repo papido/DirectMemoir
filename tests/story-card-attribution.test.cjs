@@ -4,6 +4,10 @@ const fs = require('node:fs');
 const { PGlite } = require('@electric-sql/pglite');
 const vm = require('node:vm');
 const ts = require('typescript');
+const narrationHelpers = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('supabase/functions/_shared/sceneNarration.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: narrationHelpers });
 
 test('story card reports derive the current editor on the server and preserve earlier evidence', async () => {
   const db = new PGlite();
@@ -184,6 +188,7 @@ test('final stitches exclude story cards attributed to a hidden text editor', as
     require: (path) => path.includes('generationGuard') ? { handleMeteredGeneration: (req, _db, generate) => generate(req) }
       : path.includes('r2Storage') ? { getStitchDownloadUrl: async (url) => url, isR2PublicUrl: () => true }
       : path.includes('obscenity') ? { RegExpMatcher: class {}, englishDataset: { build: () => ({}) }, englishRecommendedTransformers: {} }
+      : path.includes('sceneNarration') ? narrationHelpers
       : path.includes('movieAnalysis') || path.includes('friendScenePrompt') ? {}
       : { createClient: () => db },
   });

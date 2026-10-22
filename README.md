@@ -403,11 +403,17 @@ npm run deploy:media
 ```
 
 The deploy script includes the new `background-jobs` Edge Function and the Modal
-`webhook_background_job` endpoint. They use the existing shared stitch secret
+`webhook_background_job` and `webhook_mute_video` endpoints. The scene-audio endpoint
+removes the video provider's audio and adds narration before the clip is saved.
+They use the existing shared stitch secret
 (`MODAL_STITCH_SHARED_SECRET`, with the existing R2 key fallback). The default
 worker endpoint uses the current `papido` Modal workspace. If deploying to another
-workspace, set `MODAL_BACKGROUND_JOB_URL` in Supabase to the HTTPS URL Modal prints
-for `webhook_background_job`. Release the updated app JavaScript after the backend.
+workspace, set `MODAL_BACKGROUND_JOB_URL` and `MODAL_FFMPEG_MUTE_VIDEO_WEBHOOK_URL`
+in Supabase to the HTTPS URLs Modal prints for `webhook_background_job` and
+`webhook_mute_video`. Release the updated app JavaScript after the backend.
+The existing Supabase `OPENAI_API_KEY` also needs access to `gpt-realtime-2.1-mini`.
+The Edge Function passes it only to the authenticated Modal scene-audio request;
+it is never included in saved scene data, background-job inputs, or app responses.
 The job inputs are readable only by the server; the app can read only its own
 job status/results while it still has crew access. User access tokens are passed
 to the worker during submission and are not saved in the database. Final-cut
@@ -456,6 +462,17 @@ image fails, it can be retried immediately; saving Scene 4 preserves an existing
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
 MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.
+Each newly rendered scene, from Scene 1 through Scene 4, includes a short English
+AI voiceover based on that scene's submitted prompt. Friend-Scene direction and
+the narration script are written together in the same `gpt-5.6-luna` request.
+Scripts are limited to ten words and 100 characters and moderated before rendering.
+The Modal worker uses the OpenAI Realtime WebSocket API with
+`gpt-realtime-2.1-mini` and the same `cedar` narrator voice for every scene.
+It removes the provider's soundtrack, fits the complete voiceover to the actual
+clip duration without cutting video, and embeds it in the saved MP4. Scene exports
+use that file directly. Final stitches preserve the voiceovers in scene order,
+with silent intro/outro cards; any separately selected soundtrack is mixed quietly
+under the narration. Existing scenes receive narration only when re-rendered.
 Intro pictures always show the inside of a physical establishment suited to the plot. Intro/outro images are removed by scheduled
 cleanup seven days after each image's upload, including unused retakes.
 Preview modals show independently scrollable prompts below their media.

@@ -11,7 +11,8 @@ const worker = fs.readFileSync(
 test("stitch worker normalizes 480p widescreen geometry and strips rotation metadata", () => {
   assert.match(worker, /pad=854:480/);
   assert.match(worker, /scale=854:480/);
-  assert.match(worker, /setsar=1,setdar=16\/9,fps=25/);
+  assert.match(worker, /setsar=1,setdar=16\/9/);
+  assert.match(worker, /"-r", "25"/);
   assert.match(worker, /"-metadata:s:v:0", "rotate=0"/);
 });
 

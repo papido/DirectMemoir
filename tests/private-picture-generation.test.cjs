@@ -76,7 +76,7 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
     if (url.endsWith('/chat/completions')) {
       const body = JSON.parse(init.body);
       const content = body.response_format.type === 'json_schema'
-        ? { scene: original, camera: 'Gentle push in' }
+        ? { scene: original, camera: 'Gentle push in', narration: 'One small invitation begins a lasting friendship.' }
         : { safe: true };
       return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     }
@@ -87,18 +87,25 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
     if (url.endsWith('/status')) return Response.json({ status: 'COMPLETED', response_url: 'https://render.example/result' });
     if (url.endsWith('/result')) return Response.json({ video: { url: 'https://render.example/video.mp4' } });
     if (url.endsWith('/video.mp4')) return new Response(new Uint8Array([1, 2, 3]));
+    if (url === 'test-config') {
+      assert.equal(JSON.parse(init.body).narration_text, 'One small invitation begins a lasting friendship.');
+      return Response.json({ success: true, video_url: `https://media.example/scene_${sceneIndex}.mp4`,
+        narration_model: 'gpt-realtime-2.1-mini', narration_voice: 'cedar' });
+    }
     throw new Error(`Unexpected provider call ${url}`);
   };
-  const expansion = evaluate('supabase/functions/_shared/friendScenePrompt.ts', { fetch: fakeFetch });
+  const narrator = evaluate('supabase/functions/_shared/sceneNarration.ts', { fetch: fakeFetch });
+  const expansion = evaluate('supabase/functions/_shared/friendScenePrompt.ts', { fetch: fakeFetch, require: () => narrator });
   evaluate('supabase/functions/orchestrate-media/index.ts', {
     Request, Response, fetch: fakeFetch, setTimeout: (callback) => { callback(); },
     console: { log() {}, warn() {}, error() {} },
     Deno: { env: { get: () => 'test-config' }, serve: (fn) => { handler = fn; } },
     require: (path) => {
       if (path.includes('friendScenePrompt')) return expansion;
+      if (path.includes('sceneNarration')) return narrator;
       if (path.includes('movieAnalysis')) return { MOVIE_SCENE_KEYS: ['scene_1_act1', 'scene_2_act2', 'scene_3_act2', 'scene_4_act3'] };
       if (path.includes('generationGuard')) return { handleMeteredGeneration: (req, _, generate) => generate(req) };
-      if (path.includes('r2Storage')) return { uploadToR2: async ({ key }) => `https://media.example/${key}` };
+      if (path.includes('r2Storage')) return { uploadToR2: async ({ key }) => `https://media.example/${key}`, isR2PublicUrl: (url) => url.startsWith('https://media.example/') };
       if (path.includes('obscenity')) return {
         RegExpMatcher: class { hasMatch() { return false; } }, englishDataset: { build: () => ({}) }, englishRecommendedTransformers: {},
       };
@@ -135,6 +142,8 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
   assert.ok(!JSON.stringify(story).includes('owner-only'));
   assert.ok(!JSON.stringify(story).includes(sourcePath));
   assert.equal(story.scene_clips[String(sceneIndex)].scene_text, original);
+  assert.equal(story.scene_clips[String(sceneIndex)].narration_text, 'One small invitation begins a lasting friendship.');
+  assert.equal(story.scene_clips[String(sceneIndex)].narration_model, 'gpt-realtime-2.1-mini');
   assert.equal(story.scene_clips[String(sceneIndex)].reference_image_urls.length, 0);
   assert.equal(story.scene_clips[String(sceneIndex)].reference_picture_path, undefined);
   assert.match(falRequest.prompt, /LOCKED BACKGROUND/);

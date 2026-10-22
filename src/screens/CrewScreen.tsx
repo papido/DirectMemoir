@@ -77,8 +77,7 @@ import {
 import {
   saveVideoToDevice,
   promptAndSaveVideo,
-  nudgeViaWhatsApp,
-  nudgeViaIMessage,
+  shareNudge,
 } from "../services/sharing";
 import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
@@ -318,6 +317,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   const { height: windowHeight } = useWindowDimensions();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const currentUser = useAuthStore((s) => s.user);
+  const signedInEmail = useAuthStore((s) => s.session?.user?.email);
+  const canRestitchAvailableScenes =
+    typeof signedInEmail === "string" &&
+    signedInEmail.trim().toLowerCase() === "fauzankamadev@gmail.com";
   const reportedMembers = useReportedMemberStore();
   const {
     userRooms,
@@ -2044,16 +2047,22 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
         ? !hiddenMemberIds.includes(turn.user_id)
         : hiddenMemberIds.length === 0),
   ).length;
+  const getMasterCutUiDuration = (sceneCount: number, includeStoryCards: boolean) =>
+    sceneCount === 4 && includeStoryCards
+      ? 19
+      : sceneCount * sceneSeconds + (includeStoryCards ? 4 : 0);
   const pendingMasterCutDuration =
-    stitchableSceneCount * sceneSeconds +
-    (hasStoryCards &&
+    getMasterCutUiDuration(
+      stitchableSceneCount,
+      hasStoryCards &&
     !hiddenMemberIds.includes(introAuthorId || "") &&
-    !hiddenMemberIds.includes(epilogueAuthorId || "")
-      ? 4
-      : 0);
+        !hiddenMemberIds.includes(epilogueAuthorId || ""),
+    );
   const masterCutDuration = currentMovie.final_stitch_scene_indices?.length
-    ? currentMovie.final_stitch_scene_indices.length * sceneSeconds +
-      (currentMovie.final_stitch_includes_story_cards ? 4 : 0)
+    ? getMasterCutUiDuration(
+        currentMovie.final_stitch_scene_indices.length,
+        Boolean(currentMovie.final_stitch_includes_story_cards),
+      )
     : pendingMasterCutDuration;
   const masterCutLabel = isFriendsHighlights
     ? "All Scenes Master Cut"
@@ -4008,17 +4017,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <View
                           style={[
                             styles.carouselSceneCard,
-                            {
-                              justifyContent: "flex-start",
-                              paddingTop: 0,
-                            },
+                            { justifyContent: "flex-start", paddingTop: 0 },
                           ]}
                         >
                           <View
-                            style={[
-                              styles.carouselCardHeader,
-                              { marginBottom: 0 },
-                            ]}
+                            style={[styles.carouselCardHeader, { marginTop: -3 }]}
                           >
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>INTRO</Text>
@@ -4039,21 +4042,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 />
                               )}
                           </View>
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 8,
-                              marginTop: 0,
-                              marginBottom: 4,
-                              transform: [{ translateY: 12 }],
-                            }}
-                          >
+                          <View style={styles.sceneTitleRow}>
                             <Text
                               style={[
                                 styles.carouselSceneTitle,
-                                { marginBottom: 0 },
+                                styles.sceneTitleRowText,
                               ]}
                               numberOfLines={1}
                             >
@@ -4170,15 +4163,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             </View>
                           )}
                           {introAuthorId && (
-                            <Text
-                              style={[
-                                styles.carouselSceneAuthor,
-                                {
-                                  marginBottom: 6,
-                                  transform: [{ translateY: 12 }],
-                                },
-                              ]}
-                            >
+                            <Text style={styles.carouselSceneAuthor}>
                               {currentMovie.story?.intro_title_edited_by
                                 ? "Edited by"
                                 : "Generated by"}{" "}
@@ -4187,13 +4172,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           )}
                           <View
                             style={{
-                              flex: 1,
                               width: "100%",
-                              justifyContent: "center",
                             }}
                           >
                             {isIntroImageGenerating ? (
-                              <View style={styles.carouselRenderingBox}>
+                              <View
+                                style={[
+                                  styles.carouselRenderingBox,
+                                  styles.sceneMediaTopSpacing,
+                                ]}
+                              >
                                 <ActivityIndicator
                                   size="large"
                                   color="#F59E0B"
@@ -4206,15 +4194,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               <TouchableOpacity
                                 ref={introStitchCardRef}
                                 style={{
+                                  ...styles.carouselThumbWrap,
                                   width: "100%",
-                                  aspectRatio: 16 / 9,
                                   borderRadius: isCapturingStoryCards
                                     ? 0
-                                    : THEME.radius.md,
+                                    : styles.carouselThumbWrap.borderRadius,
                                   borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
-                                  overflow: "hidden",
-                                  marginVertical: 8,
                                 }}
                                 activeOpacity={0.9}
                                 accessibilityRole="button"
@@ -4238,8 +4224,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   source={{
                                     uri: currentMovie.story.intro_image_url,
                                   }}
-                                  style={StyleSheet.absoluteFill}
-                                  resizeMode="contain"
+                                  style={[
+                                    StyleSheet.absoluteFill,
+                                    styles.carouselThumbImg,
+                                  ]}
+                                  resizeMode="cover"
                                 />
                                 <View
                                   pointerEvents="none"
@@ -4274,15 +4263,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             ) : (
                               <View
                                 style={{
+                                  ...styles.carouselLockedBox,
                                   width: "100%",
-                                  aspectRatio: 16 / 9,
-                                  borderRadius: THEME.radius.md,
-                                  borderWidth: 1,
-                                  borderColor: THEME.colors.border,
-                                  backgroundColor: THEME.colors.surfaceSubtle,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  padding: 14,
                                 }}
                               >
                                 <Text style={styles.carouselLockedText}>
@@ -4332,7 +4314,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               gap: 6,
                               marginTop: 6,
                               paddingHorizontal: 4,
-                              transform: [{ translateY: -10 }],
                             }}
                           >
                             <Cloud size={12} color="#94A3B8" />
@@ -4491,8 +4472,9 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               ? turn?.user_id || null
                               : null,
                         );
-                        const audio =
-                          turn?.audio_segment_url ||
+                        const audio = savedSceneClip?.narration_text
+                          ? resolvedClip
+                          : turn?.audio_segment_url ||
                           turn?.shot_1_audio_url ||
                           activeFinalSong ||
                           null;
@@ -5036,6 +5018,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 styles.sceneTitleRow,
                                 !hasClipVideo &&
                                   styles.sceneTitlePendingSpacing,
+                                isThisSceneGenerating &&
+                                  styles.sceneTitleRenderingSpacing,
                               ]}
                             >
                               <Text
@@ -5142,41 +5126,23 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   <TouchableOpacity
                                     style={styles.nudgeCardHeaderBtn}
                                     activeOpacity={0.75}
-                                    onPress={() =>
-                                      Alert.alert(
-                                        `Nudge @${reservedUsername}`,
-                                        "Choose how to send the scene reminder.",
-                                        [
-                                          { text: "Cancel", style: "cancel" },
-                                          {
-                                            text: "WhatsApp",
-                                            onPress: () =>
-                                              void nudgeViaWhatsApp(
-                                                selectedRoom,
-                                                sceneNum,
-                                                reservedUsername,
-                                                currentUser?.username,
-                                                currentMovie.title,
-                                                currentMovie.project_type ||
-                                                  selectedRoom.project_type,
-                                              ),
-                                          },
-                                          {
-                                            text: "iMessage",
-                                            onPress: () =>
-                                              void nudgeViaIMessage(
-                                                selectedRoom,
-                                                sceneNum,
-                                                reservedUsername,
-                                                currentUser?.username,
-                                                currentMovie.title,
-                                                currentMovie.project_type ||
-                                                  selectedRoom.project_type,
-                                              ),
-                                          },
-                                        ],
-                                      )
-                                    }
+                                    onPress={async () => {
+                                      const shared = await shareNudge(
+                                        selectedRoom,
+                                        sceneNum,
+                                        reservedUsername,
+                                        currentUser?.username,
+                                        currentMovie.title,
+                                        currentMovie.project_type ||
+                                          selectedRoom.project_type,
+                                      );
+                                      if (!shared) {
+                                        Alert.alert(
+                                          "Could not share nudge",
+                                          "Please try again.",
+                                        );
+                                      }
+                                    }}
                                   >
                                     <Bell size={11} color="#F59E0B" />
                                     <Text style={styles.nudgeCardHeaderBtnText}>
@@ -5229,6 +5195,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 style={[
                                   styles.carouselRenderingBox,
                                   styles.sceneMediaTopSpacing,
+                                  isThisSceneGenerating &&
+                                    styles.sceneRenderingMediaTopSpacing,
                                 ]}
                               >
                                 <ActivityIndicator
@@ -5434,17 +5402,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         <View
                           style={[
                             styles.carouselSceneCard,
-                            {
-                              justifyContent: "flex-start",
-                              paddingTop: 0,
-                            },
+                            { justifyContent: "flex-start", paddingTop: 0 },
                           ]}
                         >
                           <View
-                            style={[
-                              styles.carouselCardHeader,
-                              { marginBottom: 0 },
-                            ]}
+                            style={[styles.carouselCardHeader, { marginTop: 0 }]}
                           >
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>OUTRO</Text>
@@ -5465,21 +5427,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 />
                               )}
                           </View>
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 8,
-                              marginTop: 0,
-                              marginBottom: 4,
-                              transform: [{ translateY: 12 }],
-                            }}
-                          >
+                          <View style={styles.sceneTitleRow}>
                             <Text
                               style={[
                                 styles.carouselSceneTitle,
-                                { marginBottom: 0 },
+                                styles.sceneTitleRowText,
                               ]}
                               numberOfLines={1}
                             >
@@ -5523,15 +5475,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               )}
                           </View>
                           {epilogueAuthorId && (
-                            <Text
-                              style={[
-                                styles.carouselSceneAuthor,
-                                {
-                                  marginBottom: 6,
-                                  transform: [{ translateY: 12 }],
-                                },
-                              ]}
-                            >
+                            <Text style={styles.carouselSceneAuthor}>
                               {currentMovie.story?.epilogue_edited_by
                                 ? "Edited by"
                                 : "Generated by"}{" "}
@@ -5617,13 +5561,16 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                           )}
                           <View
                             style={{
-                              flex: 1,
                               width: "100%",
-                              justifyContent: "center",
                             }}
                           >
                             {isOutroImageGenerating ? (
-                              <View style={styles.carouselRenderingBox}>
+                              <View
+                                style={[
+                                  styles.carouselRenderingBox,
+                                  styles.sceneMediaTopSpacing,
+                                ]}
+                              >
                                 <ActivityIndicator
                                   size="large"
                                   color="#10B981"
@@ -5636,15 +5583,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                               <TouchableOpacity
                                 ref={outroStitchCardRef}
                                 style={{
+                                  ...styles.carouselThumbWrap,
                                   width: "100%",
-                                  aspectRatio: 16 / 9,
                                   borderRadius: isCapturingStoryCards
                                     ? 0
-                                    : THEME.radius.md,
+                                    : styles.carouselThumbWrap.borderRadius,
                                   borderWidth: isCapturingStoryCards ? 0 : 1,
                                   borderColor: THEME.colors.border,
-                                  overflow: "hidden",
-                                  marginVertical: 8,
                                 }}
                                 activeOpacity={0.9}
                                 accessibilityRole="button"
@@ -5663,8 +5608,11 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   source={{
                                     uri: currentMovie.story.outro_image_url,
                                   }}
-                                  style={StyleSheet.absoluteFill}
-                                  resizeMode="contain"
+                                  style={[
+                                    StyleSheet.absoluteFill,
+                                    styles.carouselThumbImg,
+                                  ]}
+                                  resizeMode="cover"
                                 />
                                 <View
                                   style={{
@@ -5712,15 +5660,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             ) : (
                               <View
                                 style={{
+                                  ...styles.carouselLockedBox,
                                   width: "100%",
-                                  aspectRatio: 16 / 9,
-                                  borderRadius: THEME.radius.md,
-                                  borderWidth: 1,
-                                  borderColor: THEME.colors.border,
-                                  backgroundColor: THEME.colors.surfaceSubtle,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  padding: 14,
                                 }}
                               >
                                 <Text
@@ -5791,7 +5732,6 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                 gap: 6,
                                 marginTop: 6,
                                 paddingHorizontal: 4,
-                                  transform: [{ translateY: -10 }],
                               }}
                             >
                               <Cloud size={12} color="#94A3B8" />
@@ -5840,7 +5780,8 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
 
                           setPreviewVideoUrl(candidateVideo);
 
-                          setPreviewAudioUrl(activeFinalSong || null);
+                          // The master already contains its narration and any mixed soundtrack.
+                          setPreviewAudioUrl(candidateVideo);
                           setPreviewTitle(
                             `${introTitle} (Final ${masterCutLabel})`,
                           );
@@ -6163,6 +6104,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             {(activeFinalVideo ||
                               storedStitchIncludesHiddenContent) &&
                               stitchableSceneCount > 0 &&
+                              canRestitchAvailableScenes &&
                               !isStitching && (
                                 <TouchableOpacity
                                   style={styles.startStitchBtn}
@@ -7581,6 +7523,9 @@ const styles = StyleSheet.create({
   sceneTitlePendingSpacing: {
     marginTop: 17,
   },
+  sceneTitleRenderingSpacing: {
+    marginTop: 5,
+  },
   sceneContentGroup: {
     width: "100%",
   },
@@ -7609,15 +7554,18 @@ const styles = StyleSheet.create({
     color: "#FBBF24",
     fontSize: 10,
     fontWeight: "700",
-    flex: 1,
+    flexShrink: 1,
   },
   carouselReservationRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 4,
   },
   sceneMediaTopSpacing: {
     marginTop: 8,
+  },
+  sceneRenderingMediaTopSpacing: {
+    marginTop: 4,
   },
   carouselSceneAuthor: {
     color: THEME.colors.textMuted,

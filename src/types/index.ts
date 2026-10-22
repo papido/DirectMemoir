@@ -180,6 +180,10 @@ export interface StoryTurn {
   turn_index: number;
   scene_text: string;
   generated_lyrics?: string | null;
+  /** Voiceover embedded in the scene MP4, including scene exports and stitches. */
+  narration_text?: string | null;
+  narration_model?: string | null;
+  narration_voice?: string | null;
   clip_video_url?: string | null;
   watermarked_clip_url?: string | null;
   last_frame_url?: string | null; // Extracted last frame of this clip

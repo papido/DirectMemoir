@@ -15,7 +15,8 @@ function loadTs(path, context = {}) {
 }
 const shared = loadTs('supabase/functions/_shared/movieAnalysis.ts');
 const client = loadTs('src/utils/movieAnalysis.ts');
-const promptTools = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch });
+const narrator = loadTs('supabase/functions/_shared/sceneNarration.ts', { fetch });
+const promptTools = loadTs('supabase/functions/_shared/friendScenePrompt.ts', { fetch, require: () => narrator });
 const movie = {
   movie_title: 'Interstellar', intro_hook: 'Humanity searches for a home beyond the stars.',
   scene_1_act1: { title: 'Wormhole', visual_description: 'A spacecraft approaches Saturn.', video_prompt: 'Track the spacecraft towards a glowing wormhole.' },
@@ -358,27 +359,28 @@ test('Friend-Scene saves any scene first and preserves simple input', async () =
   assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
 });
 
-test('Friend-Scene expansion preserves solo action and dialogue with a locked intro setting', async () => {
+test('Friend-Scene expansion writes a separate short voiceover while preserving the solo action and locked setting', async () => {
   const { expandFriendScenePrompt, sceneBackgroundLock } = promptTools;
   const original = 'C1, the friend on the left, says "Jom, kita pergi!" while C2 waves.';
   const soloScene = 'C1 faces the camera and says "Come on, let us go!"';
   const background = sceneBackgroundLock('Friends find a map in a cafe.');
   let request;
-  const prompt = await expandFriendScenePrompt('test-key', original, background, async (_, init) => {
+  const { videoPrompt: prompt, narrationText } = await expandFriendScenePrompt('test-key', original, background, async (_, init) => {
     request = JSON.parse(init.body);
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: soloScene, camera: 'Gentle push in' }) } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: soloScene, camera: 'Gentle push in', narration: 'An invitation turns an ordinary day into adventure.' }) } }] });
   });
   assert.ok(prompt.includes(soloScene));
   assert.ok(!prompt.includes(original));
   assert.doesNotMatch(prompt, /C2/);
   assert.match(prompt, /5-second/);
   assert.match(prompt, /Show exactly one person/);
-  assert.match(prompt, /spoken sentence in natural English/);
+  assert.equal(narrationText, 'An invitation turns an ordinary day into adventure.');
+  assert.ok(!prompt.includes(narrationText));
   assert.ok(prompt.endsWith(background));
-  assert.ok(request.messages[1].content.includes(background));
-  assert.ok(request.messages[1].content.endsWith(original));
+  assert.ok(request.messages.at(-1).content.includes(background));
+  assert.ok(request.messages.at(-1).content.endsWith(original));
   assert.doesNotMatch(JSON.stringify(request), /image_url/);
-  assert.deepEqual(request.response_format.json_schema.schema.required, ['scene', 'camera']);
+  assert.deepEqual(request.response_format.json_schema.schema.required, ['scene', 'camera', 'narration']);
   await assert.rejects(expandFriendScenePrompt('key', '', background), /Write a scene prompt/);
   await assert.rejects(expandFriendScenePrompt('key', original, '', fetch), /intro setting is unavailable/);
   await assert.rejects(expandFriendScenePrompt('key', original, background, async () => new Response('', { status: 500 })), /expansion failed/);
@@ -387,12 +389,14 @@ test('Friend-Scene expansion preserves solo action and dialogue with a locked in
   /invalid filming direction/);
 });
 
-test('intro and scene prompts share the setting, without the still image no-people constraint', () => {
-  const plot = 'Friends open an old map in a cafe.';
+test('intro and scene prompts share plot-led indoor or outdoor settings, without the still image no-people constraint', () => {
+  const plot = 'Friends open an old map beside a waterfall.';
   const background = promptTools.sceneBackgroundLock(plot);
   assert.match(background, /change only the camera directive/);
-  assert.match(background, /Lock its architecture, room layout, furniture positions/);
-  assert.match(background, /replace its background with this establishment/);
+  assert.match(background, /location and environment defined by the intro picture prompt/);
+  assert.match(background, /whether it is indoors, outdoors, natural, urban/);
+  assert.match(background, /replace its background with this setting/);
+  assert.doesNotMatch(background, /Always place the camera inside a physical establishment/);
   assert.doesNotMatch(background, /No humans or animals|environment-only|frame one|combined image/);
   assert.ok(promptTools.introImagePrompt(plot).includes(background.split('\n')[1]));
   assert.equal(client.introImageGenerationPrompt({ seed_text: plot }), promptTools.introImagePrompt(plot));

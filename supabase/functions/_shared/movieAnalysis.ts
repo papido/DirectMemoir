@@ -14,7 +14,7 @@ const sceneSchema = {
     },
     video_prompt: {
       type: "string",
-      description: "A concise prompt for one simple 5-second action beat with exactly one visible person and exactly one short English sentence spoken by that person. Identify the sole person by name; do not mention groups or other characters. Use no crowds, narration, or additional dialogue.",
+      description: "A concise prompt for one simple 5-second action beat with exactly one visible person. Identify the sole person by name; do not mention groups, other characters, or crowds. Use natural in-scene ambience and sound effects; no background music.",
     },
   },
 };
@@ -40,7 +40,7 @@ export const MOVIE_ANALYSIS_SCHEMA = {
 export const MOVIE_ANALYSIS_INSTRUCTION = `You are an expert film analyst and AI video director.
 Task:
 1. Deconstruct the input movie into 4 iconic, visually distinct scenes: Act 1 Setup, Act 2 Complication, Act 2 Turning Point, and Act 3 Climax/Resolution.
-2. Generate concise Image-to-Video prompts for each scene. FLUX.1 schnell creates the intro and outro still images. The scene video renderer is minimax/h3-max-turbo, so optimize each scene prompt for one coherent 5-second cinematic shot with exactly one visible person. Describe only that person in the scene fields; do not mention groups, additional characters, crowds, or bystanders. Give the sole person one clear action beat with simple motion that reads immediately from the starting frame, plus exactly one short, natural English spoken sentence (about 4–8 words). Write the line in English even if the input plot uses another language. No other character speaks. Do not add narration, rapid cuts, or instructions for other video models. Keep camera, composition, lighting, setting, and action details essential.
+2. Generate concise Image-to-Video prompts for each scene. FLUX.1 schnell creates the intro and outro still images. The scene video renderer is minimax/h3-max-turbo, so optimize each scene prompt for one coherent 5-second cinematic shot with exactly one visible person. Describe only that person in the scene fields; do not mention groups, additional characters, crowds, or bystanders. Give the sole person one clear action beat with simple motion that reads immediately from the starting frame. Use natural in-scene ambience and sound effects; do not include background music or a musical score. Do not add rapid cuts or instructions for other video models. Keep camera, composition, lighting, setting, and action details essential.
 Return strictly the supplied JSON schema: movie_title, intro_hook, scene_1_act1, scene_2_act2, scene_3_act2, and scene_4_act3. Each scene contains title, visual_description, and video_prompt. Use the movie's characters and settings. Do not cast the crew as characters or return a story blueprint, story state, or state delta.`;
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>

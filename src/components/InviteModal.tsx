@@ -8,11 +8,10 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Share,
 } from "react-native";
 import {
   X,
-  MessageSquare,
-  MessageCircle,
   Copy,
   Check,
   Share2,
@@ -22,12 +21,7 @@ import {
   Lock,
   RefreshCw,
 } from "lucide-react-native";
-import {
-  inviteViaWhatsApp,
-  inviteViaIMessage,
-  copyInviteLink,
-  copyRoomCode,
-} from "../services/sharing";
+import { formatInviteMessage, copyRoomCode } from "../services/sharing";
 import { useAuthStore } from "../stores/authStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
@@ -49,7 +43,6 @@ export const InviteModal: React.FC<InviteModalProps> = ({
   onClose,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isRefreshingCode, setIsRefreshingCode] = useState(false);
@@ -58,23 +51,21 @@ export const InviteModal: React.FC<InviteModalProps> = ({
 
   const roomCode = room.invite_code || room.id.slice(0, 8).toLowerCase();
 
-  const handleWhatsApp = async () => {
+  const handleInvite = async () => {
+    if (isSending) return;
     setIsSending(true);
-    await inviteViaWhatsApp(room, currentUser?.username);
-    setIsSending(false);
-  };
-
-  const handleIMessage = async () => {
-    setIsSending(true);
-    await inviteViaIMessage(room, currentUser?.username);
-    setIsSending(false);
-  };
-
-  const handleCopyLink = async () => {
-    const ok = await copyInviteLink(room);
-    if (ok) {
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+    try {
+      await Share.share({
+        title: `Join "${room.title}" on DirectMemoir`,
+        message: formatInviteMessage(room, currentUser?.username),
+      });
+    } catch {
+      Alert.alert(
+        "Invite failed",
+        "Could not open the share menu. Please try again.",
+      );
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -87,7 +78,8 @@ export const InviteModal: React.FC<InviteModalProps> = ({
   };
 
   const handleRefreshCode = async () => {
-    if (!currentUser || currentUser.id !== room.created_by || isRefreshingCode) return;
+    if (!currentUser || currentUser.id !== room.created_by || isRefreshingCode)
+      return;
     setIsRefreshingCode(true);
     try {
       const { data, error } = await supabase.rpc("refresh_crew_invite_code", {
@@ -100,7 +92,10 @@ export const InviteModal: React.FC<InviteModalProps> = ({
       await useRoomStore.getState().updateRoom(room.id, { invite_code: data });
       setCopiedCode(false);
     } catch (error: any) {
-      Alert.alert("Could not refresh code", error?.message || "Please try again.");
+      Alert.alert(
+        "Could not refresh code",
+        error?.message || "Please try again.",
+      );
     } finally {
       setIsRefreshingCode(false);
     }
@@ -160,9 +155,7 @@ export const InviteModal: React.FC<InviteModalProps> = ({
             >
               <View style={styles.codeTextGroup}>
                 <Text style={styles.codeLabel}>Room Code:</Text>
-                <Text style={styles.codeValue}>
-                  {roomCode}
-                </Text>
+                <Text style={styles.codeValue}>{roomCode}</Text>
               </View>
               <View style={styles.codeCopyBadge}>
                 {copiedCode ? (
@@ -344,68 +337,33 @@ export const InviteModal: React.FC<InviteModalProps> = ({
                 <Text style={styles.sectionSubtitle}>
                   {isCrewFull
                     ? "Invites are currently disabled because the crew is full:"
-                    : "Direct invites send friends the room code & project details:"}
+                    : "Choose where to send the room code invitation:"}
                 </Text>
 
-                {/* WhatsApp Button */}
+                {/* Native share sheet lets the inviter choose a messaging app. */}
                 <TouchableOpacity
-                  style={[styles.whatsAppBtn, isCrewFull && { opacity: 0.4 }]}
-                  onPress={handleWhatsApp}
+                  style={[styles.inviteBtn, isCrewFull && { opacity: 0.4 }]}
+                  onPress={handleInvite}
                   activeOpacity={0.8}
                   disabled={isSending || isCrewFull}
                 >
                   <View style={styles.btnIcon}>
-                    <MessageCircle size={22} color="#FFF" />
+                    {isSending ? (
+                      <ActivityIndicator size="small" color="#F59E0B" />
+                    ) : (
+                      <Share2 size={20} color="#F59E0B" />
+                    )}
                   </View>
                   <View style={styles.btnTextCol}>
-                    <Text style={styles.btnTitle}>Invite via WhatsApp</Text>
+                    <Text style={styles.btnTitle}>Invite</Text>
                     <Text style={styles.btnSub}>
-                      Opens chat with clean copyable room code
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                {/* iMessage Button */}
-                <TouchableOpacity
-                  style={[styles.iMessageBtn, isCrewFull && { opacity: 0.4 }]}
-                  onPress={handleIMessage}
-                  activeOpacity={0.8}
-                  disabled={isSending || isCrewFull}
-                >
-                  <View style={styles.btnIcon}>
-                    <MessageSquare size={22} color="#FFF" />
-                  </View>
-                  <View style={styles.btnTextCol}>
-                    <Text style={styles.btnTitle}>Invite via iMessage</Text>
-                    <Text style={styles.btnSub}>
-                      Send text message with room code
+                      Choose WhatsApp, Messages, or another app
                     </Text>
                   </View>
                 </TouchableOpacity>
               </>
             );
           })()}
-
-          {/* Copy Room Code Button */}
-          <TouchableOpacity
-            style={styles.copyBtn}
-            onPress={handleCopyCode}
-            activeOpacity={0.8}
-          >
-            {copiedCode ? (
-              <>
-                <Check size={18} color="#10B981" />
-                <Text style={[styles.copyBtnText, { color: "#10B981" }]}>
-                  Room Code Copied to Clipboard!
-                </Text>
-              </>
-            ) : (
-              <>
-                <Copy size={18} color="#A78BFA" />
-                <Text style={styles.copyBtnText}>Copy Room Code</Text>
-              </>
-            )}
-          </TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -547,18 +505,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginBottom: 14,
   },
-  whatsAppBtn: {
+  inviteBtn: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#25D366",
-    borderRadius: THEME.radius.md,
-    padding: 14,
-    marginBottom: 10,
-  },
-  iMessageBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#007AFF",
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
     borderRadius: THEME.radius.md,
     padding: 14,
     marginBottom: 12,
@@ -570,29 +520,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   btnTitle: {
-    color: "#FFF",
+    color: "#F59E0B",
     fontSize: 15,
     fontWeight: "700",
   },
   btnSub: {
-    color: "rgba(255, 255, 255, 0.85)",
+    color: "rgba(245, 158, 11, 0.85)",
     fontSize: 11,
     marginTop: 1,
-  },
-  copyBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: THEME.colors.surfaceHighlight,
-    borderRadius: THEME.radius.md,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "rgba(139, 92, 246, 0.3)",
-  },
-  copyBtnText: {
-    color: "#A78BFA",
-    fontSize: 13,
-    fontWeight: "600",
-    marginLeft: 8,
   },
 });

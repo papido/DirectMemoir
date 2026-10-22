@@ -24,7 +24,8 @@ export function formatInviteMessage(
   const modeDetails = isFriendsHighlights
     ? `⭐ Format: Friends Highlights Reel`
     : `🎬 Format: 30-Second Micro-Scene`;
-  const shortCode = room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
+  const shortCode =
+    room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
 
   return `🎬 *DirectMemoir Crew Invite!*
 
@@ -35,7 +36,7 @@ ${modeDetails}
 ${shortCode}
 
 👉 *How to join:*
-1. Open DirectMemoir
+1. Install or Open DirectMemoir
 2. Tap "Join Room" and enter or paste code: ${shortCode}`;
 }
 
@@ -151,7 +152,8 @@ export function formatNudgeMessage(
   const isFriendsHighlights = format === "friends_highlights";
   const isFriendScene = format === "friend_scene";
   const effectiveTitle = movieTitle?.trim() || room.title;
-  const shortCode = room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
+  const shortCode =
+    room.invite_code || (room.id || "").slice(0, 8).toLowerCase();
   const formatName = isFriendsHighlights
     ? "Friends Highlights Reel"
     : isFriendScene
@@ -175,7 +177,7 @@ The director's chair is waiting — jump in now to write your script & render yo
 ${shortCode}
 
 👉 *How to join & direct:*
-1. Open DirectMemoir
+1. Install or Open DirectMemoir
 2. Enter room code: *${shortCode}*
 3. Tap "Direct Scene ${sceneNum}" to bring your vision to life! 🚀`;
 }
@@ -418,19 +420,30 @@ export async function shareVideoFromUrl(
   fileName = "DirectMemoir_Video",
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    if (!videoUrl) return { success: false, error: "No video URL available to share." };
+    if (!videoUrl)
+      return { success: false, error: "No video URL available to share." };
     if (!(await Sharing.isAvailableAsync())) {
-      return { success: false, error: "Sharing is not available on this device." };
+      return {
+        success: false,
+        error: "Sharing is not available on this device.",
+      };
     }
 
     const directory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
-    if (!directory) return { success: false, error: "Temporary storage is unavailable." };
+    if (!directory)
+      return { success: false, error: "Temporary storage is unavailable." };
     const sanitizedFileName = `${fileName.replace(/[^a-zA-Z0-9_-]/g, "_")}_${Date.now()}.mp4`;
-    const downloadResult = await FileSystem.downloadAsync(videoUrl, `${directory}${sanitizedFileName}`);
+    const downloadResult = await FileSystem.downloadAsync(
+      videoUrl,
+      `${directory}${sanitizedFileName}`,
+    );
     // Some video hosts answer a successful file transfer with 206 when they
     // serve media through byte ranges. Treat all 2xx responses as success.
     if (downloadResult.status < 200 || downloadResult.status >= 300) {
-      return { success: false, error: `Download failed with status ${downloadResult.status}` };
+      return {
+        success: false,
+        error: `Download failed with status ${downloadResult.status}`,
+      };
     }
 
     await Sharing.shareAsync(downloadResult.uri, {
@@ -441,7 +454,10 @@ export async function shareVideoFromUrl(
     return { success: true };
   } catch (error: any) {
     console.error("shareVideoFromUrl error:", error);
-    return { success: false, error: error?.message || "Failed to share video." };
+    return {
+      success: false,
+      error: error?.message || "Failed to share video.",
+    };
   }
 }
 
@@ -477,21 +493,35 @@ export function promptAndSaveVideo({
   onError,
 }: PromptAndSaveVideoParams): void {
   if (!videoUrl || !/^https?:\/\//.test(videoUrl)) {
-    Alert.alert("Download Unavailable", "No playable video URL is available to download.");
+    Alert.alert(
+      "Download Unavailable",
+      "No playable video URL is available to download.",
+    );
     return;
   }
 
   const exportVideo = async () => {
     onStartSaving?.();
     try {
-      const result = exportAction === "share"
-        ? await shareVideoFromUrl(videoUrl, title || "DirectMemoir_Video")
-        : await saveVideoToDevice(videoUrl, title || "DirectMemoir_Video");
-      if (!result.success) throw new Error(result.error || (exportAction === "share" ? "Could not share video." : "Could not save video to photo gallery."));
+      const result =
+        exportAction === "share"
+          ? await shareVideoFromUrl(videoUrl, title || "DirectMemoir_Video")
+          : await saveVideoToDevice(videoUrl, title || "DirectMemoir_Video");
+      if (!result.success)
+        throw new Error(
+          result.error ||
+            (exportAction === "share"
+              ? "Could not share video."
+              : "Could not save video to photo gallery."),
+        );
       if (exportAction === "save") onSuccess?.(isWatermarked);
     } catch (error: any) {
       const message = error?.message || "Failed to save video.";
-      if (onError?.(message) !== true) Alert.alert(exportAction === "share" ? "Share Error" : "Save Error", message);
+      if (onError?.(message) !== true)
+        Alert.alert(
+          exportAction === "share" ? "Share Error" : "Save Error",
+          message,
+        );
     } finally {
       onFinishSaving?.();
     }

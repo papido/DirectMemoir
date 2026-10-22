@@ -1,6 +1,7 @@
 import { expandFriendScenePrompt, sceneBackgroundLock } from "../_shared/friendScenePrompt.ts";
 /// <reference path="../deno.d.ts" />
 import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
+import { generateSceneNarration, sceneAudioFlags, SCENE_NARRATION_MODEL, SCENE_NARRATION_VOICE } from "../_shared/sceneNarration.ts";
 
 import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
 
@@ -21,6 +22,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };
+
+const NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE =
+  "Do not generate background music or a musical score. Use natural in-scene ambience and sound effects.";
 
 export interface ReferenceComposition {
   kind: "person_composite";
@@ -51,6 +55,9 @@ interface TurnData {
   shot_2_audio_url?: string;
   shot_2_video_url?: string;
   clip_video_url?: string;
+  narration_text?: string;
+  narration_model?: string;
+  narration_voice?: string;
   last_frame_url?: string;
   reference_image_urls?: string[];
   reference_composition?: ReferenceComposition;
@@ -308,6 +315,9 @@ async function generateMedia(req: Request): Promise<Response> {
     const modalFfmpegWebhook =
       Deno.env.get("MODAL_FFMPEG_STITCH_WEBHOOK_URL") ||
       "https://papido--cinerelay-ffmpeg-worker-webhook-stitch-film.modal.run";
+    const modalMuteVideoWebhook =
+      Deno.env.get("MODAL_FFMPEG_MUTE_VIDEO_WEBHOOK_URL") ||
+      "https://papido--cinerelay-ffmpeg-worker-webhook-mute-video.modal.run";
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -610,6 +620,7 @@ async function generateMedia(req: Request): Promise<Response> {
           room_id: roomId, movie_id: movieId,
           project_type: room.project_type || "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
+          scene_audio_flags: sceneAudioFlags(clips, exportStory?.scene_clips),
           intro_image_url: !hiddenMemberIds.has(exportStory?.intro_title_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.intro_image_url
             ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
           outro_image_url: !hiddenMemberIds.has(exportStory?.epilogue_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
@@ -809,6 +820,7 @@ async function generateMedia(req: Request): Promise<Response> {
               movie_id: targetMovieId || room?.movie_id || roomId,
               project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
+              scene_audio_flags: sceneAudioFlags(allClipUrls, savedMovieFormat?.scene_clips),
               intro_image_url: introImageUrl,
               outro_image_url: outroImageUrl,
               intro_card_jpeg_base64: includeStoryCards
@@ -1216,6 +1228,7 @@ async function generateMedia(req: Request): Promise<Response> {
     const lastFrameUrls: string[] = [];
     let shot1RenderedUrl: string | null = null;
     let shot2RenderedUrl: string | null = null;
+    let sceneNarrationText: string | null = null;
 
     let previousLastFrameUrl: string | null = null;
 
@@ -1251,13 +1264,13 @@ async function generateMedia(req: Request): Promise<Response> {
             image_url: imageUrl,
             duration,
             resolution: "480P",
-            prompt_expansion_mode: backgroundLock ? "disabled" : "balanced",
+            prompt_expansion_mode: "disabled",
           }
         : {
             prompt,
             duration,
             resolution: "480P",
-            prompt_expansion_mode: backgroundLock ? "disabled" : "balanced",
+            prompt_expansion_mode: "disabled",
           };
 
       console.log(
@@ -1380,14 +1393,25 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneAction =
           t.shot_1_action ||
           "Engages naturally in the scene with expressive movement and presence";
-        const sceneDialogue = t.shot_1_dialogue || "";
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
-        const basePrompt = isFriendScene
+        const friendDirection = isFriendScene
           ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch)
+          : null;
+        sceneNarrationText = friendDirection?.narrationText || await generateSceneNarration(
+          openAiKey,
+          t.scene_text || [t.shot_1_subject, t.shot_1_action, t.shot_1_dialogue].filter(Boolean).join(". ") || movieScene?.video_prompt || "",
+          fetch,
+        );
+        const narrationSafety = await checkLayer2OpenAiModeration(sceneNarrationText, openAiKey);
+        if (!narrationSafety.passed) {
+          throw new Error("The generated scene narration did not pass the content check. Please try again.");
+        }
+        const basePrompt = friendDirection
+          ? friendDirection.videoPrompt
           : movieAnalysis
-          ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Dialogue must be spoken in natural English, translating any source line as needed. That person speaks one short sentence; no other speaker, narration, or extra dialogue. Avoid multi-step action.`.trim()
-          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneDialogue ? ` One speaker only; say this line in natural English, translating if needed: ${expandShorthand(sceneDialogue)}.` : ""}${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat. Any dialogue must be in English; only the visible person speaks and all others stay silent.`.trim();
+          ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Avoid multi-step action.`.trim()
+          : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat.`.trim();
 
         // Keep every clip to one readable action beat without a forced ending pose.
         const scenePrompt = isFriendScene || !backgroundLock
@@ -1402,12 +1426,37 @@ async function generateMedia(req: Request): Promise<Response> {
         );
 
         clipUrl = await renderFalMinimaxClip({
-          prompt: scenePrompt,
+          prompt: `${scenePrompt}\n\n${NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE}`,
           imageUrl: sceneStartingImage,
           requireImage: true,
           duration: sceneSeconds,
           label: `Scene ${overallSceneIdx} (${sceneSeconds}s Cut)`,
         });
+        if (clipUrl) {
+          const muteResponse = await fetch(modalMuteVideoWebhook, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              video_url: clipUrl,
+              narration_text: sceneNarrationText,
+              openai_api_key: openAiKey,
+              scene_index: targetTurnNumber,
+              room_id: roomId,
+              movie_id: targetMovieId || room.movie_id || roomId,
+              supabase_url: supabaseUrl,
+              service_role_key: supabaseServiceKey,
+              access_token: accessToken,
+              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
+            }),
+          });
+          const muteResult = await muteResponse.json().catch(() => ({}));
+          if (!muteResponse.ok || muteResult.success !== true || typeof muteResult.video_url !== "string" ||
+              !isR2PublicUrl(muteResult.video_url) || muteResult.narration_model !== SCENE_NARRATION_MODEL ||
+              muteResult.narration_voice !== SCENE_NARRATION_VOICE) {
+            throw new Error(muteResult.error || `Could not add scene narration (${muteResponse.status}).`);
+          }
+          clipUrl = muteResult.video_url;
+        }
       }
 
       // If no video clip was produced, cancel generation immediately (no fallback)
@@ -1480,16 +1529,18 @@ async function generateMedia(req: Request): Promise<Response> {
     const isRealAiVideo = !forceMock && Boolean(clipVideoUrls[0]);
     if (isRealAiVideo) {
       try {
-        const videoRes = await fetch(newlyRenderedUrl);
-        if (!videoRes.ok) throw new Error(`Generated clip download failed (${videoRes.status}).`);
-        const videoBuffer = await videoRes.arrayBuffer();
-        const movieId = targetMovieId || room.movie_id || roomId;
-        const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
-        storedVideoUrl = await uploadToR2({
-          key: storagePath,
-          data: videoBuffer,
-          contentType: "video/mp4",
-        });
+        if (!isR2PublicUrl(newlyRenderedUrl)) {
+          const videoRes = await fetch(newlyRenderedUrl);
+          if (!videoRes.ok) throw new Error(`Generated clip download failed (${videoRes.status}).`);
+          const videoBuffer = await videoRes.arrayBuffer();
+          const movieId = targetMovieId || room.movie_id || roomId;
+          const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
+          storedVideoUrl = await uploadToR2({
+            key: storagePath,
+            data: videoBuffer,
+            contentType: "video/mp4",
+          });
+        }
       } catch (err) {
         console.error("Video upload to R2 failed:", err);
         throw err;
@@ -1501,6 +1552,9 @@ async function generateMedia(req: Request): Promise<Response> {
       turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
       shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
       last_frame_url: null, generated_at: generatedAt,
+      narration_text: sceneNarrationText,
+      narration_model: sceneNarrationText ? SCENE_NARRATION_MODEL : null,
+      narration_voice: sceneNarrationText ? SCENE_NARRATION_VOICE : null,
       reference_image_urls: privateReferenceUrl ? [] : targetTurn.reference_image_urls,
       reference_picture_path: undefined,
       reference_composition: undefined,
@@ -1650,6 +1704,9 @@ async function generateMedia(req: Request): Promise<Response> {
               movie_id: targetMovieId,
               project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
+              scene_audio_flags: sceneAudioFlags(allClipUrls, {
+                ...savedMovieFormat?.scene_clips, [targetTurnNumber]: savedScene,
+              }),
               master_audio_url: isFriendScene ? "" : finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
