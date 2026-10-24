@@ -62,6 +62,7 @@ interface TurnData {
   reference_image_urls?: string[];
   reference_composition?: ReferenceComposition;
   reference_picture_path?: string;
+  generation_mode?: "image_to_video" | "text_to_video";
 }
 
 // -----------------------------------------------------------------------------
@@ -1016,7 +1017,7 @@ async function generateMedia(req: Request): Promise<Response> {
       throw new Error("Update the app and choose your picture again. Combined intro references are no longer used.");
     }
     let privateReferenceUrl: string | null = null;
-    if (!isFriendsHighlights) {
+    if (!isFriendsHighlights && targetTurn.generation_mode !== "text_to_video") {
       let privatePath = targetTurn.reference_picture_path;
       if (!privatePath) {
         const personal = await supabase.from("personal_scene_pictures").select("storage_path")
@@ -1024,16 +1025,20 @@ async function generateMedia(req: Request): Promise<Response> {
         if (personal.error) throw personal.error;
         privatePath = personal.data?.storage_path;
       }
-      const ownerPrefix = `${actor.user.id}/${roomId}/`;
-      if (typeof privatePath !== "string" || !privatePath.startsWith(ownerPrefix) ||
-          !/^[0-9a-f-]{36}\.jpg$/i.test(privatePath.slice(ownerPrefix.length))) {
-        throw new Error("Add your own private picture before rendering.");
+      if (privatePath != null) {
+        const ownerPrefix = `${actor.user.id}/${roomId}/`;
+        if (typeof privatePath !== "string" || !privatePath.startsWith(ownerPrefix) ||
+            !/^[0-9a-f-]{36}\.jpg$/i.test(privatePath.slice(ownerPrefix.length))) {
+          throw new Error("Add your own private picture before rendering.");
+        }
+        const signed = await supabase.storage.from("personal-scene-pictures").createSignedUrl(privatePath, 3600);
+        if (signed.error) throw signed.error;
+        privateReferenceUrl = signed.data.signedUrl;
+      } else if (targetTurn.generation_mode === "image_to_video") {
+        throw new Error("The selected picture is unavailable. Choose it again or remove it to use an AI character.");
       }
-      const signed = await supabase.storage.from("personal-scene-pictures").createSignedUrl(privatePath, 3600);
-      if (signed.error) throw signed.error;
-      privateReferenceUrl = signed.data.signedUrl;
     }
-    const backgroundLock = !isFriendsHighlights ? sceneBackgroundLock(sceneStory?.seed_text || "") : "";
+    const backgroundLock = !isFriendsHighlights ? sceneBackgroundLock(sceneStory?.seed_text || "", Boolean(privateReferenceUrl)) : "";
     const storyContext = movieAnalysis ? [
       `Movie: ${movieAnalysis.movie_title}`,
       `Intro hook: ${movieAnalysis.intro_hook}`,
@@ -1193,9 +1198,9 @@ async function generateMedia(req: Request): Promise<Response> {
     };
 
     const characterA = isFriendsHighlights ? friendsScenePhoto : privateReferenceUrl;
-    if (!isRealPhotoUrl(characterA)) throw new Error("Add your picture before rendering.");
+    if ((isFriendsHighlights || characterA !== null) && !isRealPhotoUrl(characterA)) throw new Error("Add your picture before rendering.");
 
-    for (const referenceUrl of [characterA]) {
+    for (const referenceUrl of characterA ? [characterA] : []) {
       // This exact URL was signed above from the authenticated owner's private
       // upload. Private originals are moderated on upload and
       // their rotating signed URLs must never enter the public-image registry.
@@ -1269,6 +1274,7 @@ async function generateMedia(req: Request): Promise<Response> {
         : {
             prompt,
             duration,
+            aspect_ratio: "16:9",
             resolution: "480P",
             prompt_expansion_mode: "disabled",
           };
@@ -1381,6 +1387,8 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneStartingImage = characterA;
         const charAnchor = isFriendsHighlights
           ? "The person in the supplied picture is the featured character. Preserve their facial features, hairstyle, skin tone, clothing, and identity throughout the scene."
+          : !sceneStartingImage
+          ? "Create an original AI-generated fictional character using the appearance described in the scene prompt and movie context. If no appearance is described, choose one appropriate to the story. Keep their face, hairstyle, skin tone, and clothing consistent throughout this clip."
           : "Use the supplied user's picture only for the featured person's recognizable face, hairstyle, skin tone, clothing, and identity. Generate a natural moving scene in the described setting. Replace the picture's background with the locked movie background; do not paste the person onto an intro image.";
 
         const sceneSubject =
@@ -1396,7 +1404,7 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
         const friendDirection = isFriendScene
-          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch)
+          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch, Boolean(sceneStartingImage))
           : null;
         sceneNarrationText = friendDirection?.narrationText || await generateSceneNarration(
           openAiKey,
@@ -1428,7 +1436,7 @@ async function generateMedia(req: Request): Promise<Response> {
         clipUrl = await renderFalMinimaxClip({
           prompt: `${scenePrompt}\n\n${NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE}`,
           imageUrl: sceneStartingImage,
-          requireImage: true,
+          requireImage: isFriendsHighlights || Boolean(sceneStartingImage),
           duration: sceneSeconds,
           label: `Scene ${overallSceneIdx} (${sceneSeconds}s Cut)`,
         });
@@ -1555,7 +1563,8 @@ async function generateMedia(req: Request): Promise<Response> {
       narration_text: sceneNarrationText,
       narration_model: sceneNarrationText ? SCENE_NARRATION_MODEL : null,
       narration_voice: sceneNarrationText ? SCENE_NARRATION_VOICE : null,
-      reference_image_urls: privateReferenceUrl ? [] : targetTurn.reference_image_urls,
+      reference_image_urls: !isFriendsHighlights ? [] : targetTurn.reference_image_urls,
+      generation_mode: characterA ? "image_to_video" : "text_to_video",
       reference_picture_path: undefined,
       reference_composition: undefined,
     };

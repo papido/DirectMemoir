@@ -180,6 +180,7 @@ export interface StoryTurn {
   reference_image_urls?: string[]; // Reference images used for this turn
   /** Owner-bound private original picture; never a signed URL. */
   reference_picture_path?: string;
+  generation_mode?: "image_to_video" | "text_to_video";
   audio_segment_url?: string | null; // Audio segment for this scene
   shot_1_subject?: string | null;
   shot_1_camera?: string | null;

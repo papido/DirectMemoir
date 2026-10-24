@@ -13,13 +13,16 @@ function evaluate(path, context) {
 }
 
 for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).concat(
-  ['forged', 'missing', 'legacy-composite', 'cloud-original', 'invalid-path'].map(mode => [mode, 4]),
-  [['micro', 3]],
+  ['forged', 'missing', 'legacy-composite', 'cloud-original', 'invalid-path', 'ai-character', 'image-required'].map(mode => [mode, 4]),
+  [['micro', 3], ['micro-ai', 2]],
 )) test(({
   micro: 'legacy Micro-Scene uses the owner picture and locked intro setting without frame chaining',
   private: 'every scene uses the owner original picture and never a generated intro or prior frame',
   forged: 'rendering rejects another account’s private original picture',
-  missing: 'rendering requires an original picture rather than falling back to the intro or shared references',
+  missing: 'rendering without a picture generates an AI character without shared references',
+  'ai-character': 'explicit AI character mode ignores an older saved private picture',
+  'micro-ai': 'Micro-Scene can render an AI character without a picture',
+  'image-required': 'a missing selected image fails rather than silently switching to an AI character',
   'legacy-composite': 'rendering rejects old blended reference metadata',
   'cloud-original': 'legacy saved owner pictures are signed as originals without composition',
   'invalid-path': 'private picture metadata cannot contain a device file path',
@@ -30,11 +33,13 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
   const actorId = '10000000-0000-4000-8000-000000000001';
   const intro = 'https://media.example/intro.png';
   const original = 'The friend on the left says "Jom, kita pergi!"';
-  const story = { project_type: mode === 'micro' ? 'micro_scene' : 'friend_scene', scene_clips: {}, intro_image_url: intro };
+  const story = { project_type: ['micro', 'micro-ai'].includes(mode) ? 'micro_scene' : 'friend_scene', scene_clips: {}, intro_image_url: intro };
   const sourcePath = `${actorId}/${roomId}/40000000-0000-4000-8000-000000000004.jpg`;
   const privatePath = `${forged ? '20000000-0000-4000-8000-000000000002' : actorId}/${roomId}/50000000-0000-4000-8000-000000000005.jpg`;
   const signedOriginal = 'https://storage.example/private.jpg?token=owner-only';
   const targetPath = mode === 'cloud-original' ? sourcePath : privatePath;
+  const textOnly = ['missing', 'ai-character', 'micro-ai'].includes(mode);
+  let falEndpoint;
   let falRequest;
   let handler;
   const db = {
@@ -53,7 +58,7 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
       let update;
       const result = () => {
         if (table === 'personal_scene_pictures') {
-          return {data: mode === 'cloud-original' ? {storage_path: sourcePath} : null};
+          return {data: ['cloud-original', 'ai-character'].includes(mode) ? {storage_path: sourcePath} : null};
         }
         if (table === 'micro_scene_stories') {
           if (update) Object.assign(story, update);
@@ -81,6 +86,7 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
       return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     }
     if (url.startsWith('https://queue.fal.run/')) {
+      falEndpoint = url;
       falRequest = JSON.parse(init.body);
       return Response.json({ status_url: 'https://render.example/status', response_url: 'https://render.example/result' });
     }
@@ -119,23 +125,31 @@ for (const [mode, sceneIndex] of [1, 2, 3, 4].map(index => ['private', index]).c
         character_b_url: 'https://unapproved.example/photo.jpg' },
       turns: [{ id: 'turn_four', turn_index: sceneIndex, user_id: actorId, scene_text: original,
         reference_image_urls: [intro], last_frame_url: 'https://media.example/prior-frame.jpg',
-        reference_picture_path: ['missing', 'cloud-original', 'legacy-composite'].includes(mode) ? undefined
+        generation_mode: mode === 'ai-character' ? 'text_to_video' : mode === 'image-required' ? 'image_to_video' : undefined,
+        reference_picture_path: ['missing', 'cloud-original', 'legacy-composite', 'image-required', 'micro-ai', 'ai-character'].includes(mode) ? undefined
           : mode === 'invalid-path' ? 'file:///documents/person.jpg' : privatePath,
         reference_composition: mode === 'legacy-composite' ? { kind: 'person_composite' } : undefined }],
     }),
   }));
   const body = await response.json();
-  if (['forged', 'missing', 'invalid-path', 'legacy-composite'].includes(mode)) {
+  if (['forged', 'image-required', 'invalid-path', 'legacy-composite'].includes(mode)) {
     assert.equal(response.status, 500);
-    assert.match(body.error, mode === 'legacy-composite' ? /Combined intro references are no longer used/ : /own private picture/);
+    assert.match(body.error, mode === 'legacy-composite' ? /Combined intro references are no longer used/ : mode === 'image-required' ? /selected picture is unavailable/ : /own private picture/);
     assert.equal(falRequest, undefined);
     return;
   }
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.ok(!publicationChecks.includes(signedOriginal), 'private signed URLs must not be looked up as public uploads');
-  assert.equal(body.totalScenes, mode === 'micro' ? 3 : 4);
+  assert.equal(body.totalScenes, ['micro', 'micro-ai'].includes(mode) ? 3 : 4);
   assert.equal(falRequest.duration, 5);
-  assert.equal(falRequest.image_url, signedOriginal);
+  assert.equal(falRequest.image_url, textOnly ? undefined : signedOriginal);
+  assert.ok(falEndpoint.endsWith(textOnly ? '/text-to-video' : '/image-to-video'));
+  if (textOnly) {
+    assert.equal(falRequest.aspect_ratio, '16:9');
+    assert.match(falRequest.prompt, /AI-generated fictional character/);
+    assert.ok(!falRequest.prompt.includes("supplied user's picture"));
+  }
+  assert.equal(story.scene_clips[String(sceneIndex)].generation_mode, textOnly ? 'text_to_video' : 'image_to_video');
   assert.equal(falRequest.prompt_expansion_mode, 'disabled');
   assert.ok(falRequest.prompt.includes(original));
   assert.equal(story.scene_clips[String(sceneIndex)].reference_composition, undefined);

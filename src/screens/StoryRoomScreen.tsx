@@ -1125,14 +1125,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     try {
       if (submissionCancelled()) return;
       const photoForScene = leadPhoto;
-      if (!photoForScene) {
+      if (isFriendsHighlights && !photoForScene) {
         Alert.alert(
           "Photo Required",
           "Add your picture before rendering this scene.",
         );
         return;
       }
-      if (!(await hasReadableImage(photoForScene))) {
+      if (photoForScene && !(await hasReadableImage(photoForScene))) {
         Alert.alert(
           "Invalid Photo",
           "The selected photo cannot be opened. Choose another photo before rendering.",
@@ -1141,7 +1141,11 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       }
 
       let finalCharA: string | null = photoForScene;
-      if (!isFriendsHighlights) {
+      shotData = {
+        ...shotData,
+        generation_mode: photoForScene ? "image_to_video" : "text_to_video",
+      };
+      if (!isFriendsHighlights && photoForScene) {
         setReferenceStage("Uploading your picture…");
         const uploaded = await uploadPrivateSceneReference(
           supabase,
@@ -1155,7 +1159,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
         };
         // Keep signed private picture URLs out of shared room and turn caches.
         finalCharA = null;
-      } else if (!photoForScene.startsWith("https://")) {
+      } else if (photoForScene && !photoForScene.startsWith("https://")) {
         finalCharA = await uploadReferenceImage(room.id, photoForScene, 10);
         if (mountedRef.current) setCharA(finalCharA);
       }
@@ -1763,7 +1767,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
       return;
     Alert.alert(
       "Remove Your Picture?",
-      "Add another picture before rendering your next scene.",
+      "Without a picture, AI will create a character from your scene prompt. Their appearance may vary between scenes.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -1886,7 +1890,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               <Text style={styles.charSectionTitle}>
                 {isFriendsHighlights
                   ? `Friend ${currentTurnIndex} Photo (Required)`
-                  : "Your Picture (Required)"}
+                  : "Your Picture (Optional)"}
               </Text>
             </View>
           </View>
@@ -1987,6 +1991,12 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             )
           ) : (
             <View style={styles.singleLeadCharCard}>
+              <Text style={[styles.modalSelectedSubText, { margin: 10 }]}>
+                Add a picture to use your likeness, or leave it empty and AI will
+                create a character from your scene prompt. Describe their
+                appearance in your prompt. AI characters may look different
+                between scenes.
+              </Text>
               {customIntroImage ? (
                 <View style={[styles.leadCharActiveRow, styles.ownPictureRow]}>
                   <Image
@@ -2051,7 +2061,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
                   <Text style={styles.modalPhotoActionTitle}>
                     {isSavingCustomIntroImage
                       ? "Saving picture..."
-                      : "Add Your Picture 16:9"}
+                      : "Add Your Picture 16:9 (Optional)"}
                   </Text>
                 </TouchableOpacity>
               )}

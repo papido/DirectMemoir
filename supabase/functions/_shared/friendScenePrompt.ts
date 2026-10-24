@@ -9,11 +9,11 @@ export function introImagePrompt(plot: string) {
   return `Create a cinematic widescreen 16:9 opening still. ${introSettingPrompt(plot)} Make it an environment-only establishing image; do not illustrate people or story actions. No humans or animals of any kind, including people, faces, bodies, silhouettes, reflections, hands, birds, insects, pets, wildlife, or creatures. Fill the frame with the setting. Do not render the movie title or any other text. No title band, black bar, banner, plaque, text panel, border, letters, logos, or watermark.`;
 }
 
-export function sceneBackgroundLock(plot: string): string {
+export function sceneBackgroundLock(plot: string, usePicture = true): string {
   return [
     "LOCKED BACKGROUND — use the same location and environment defined by the intro picture prompt:",
     introSettingPrompt(plot),
-    "Keep the same location and environment in every scene. Do not choose another place or redesign its stable background features. Preserve the appropriate features of that setting, such as its geography, architecture, layout, vegetation, fixed props, materials, colors, time of day, weather, lighting direction, intensity, and color grade. Within this background, change only the camera directive: camera position, angle, lens, framing, and movement may vary. Stage the current scene's action in this setting, adapting conflicting location or lighting directions to this locked background. The user's picture supplies character identity only; replace its background with this setting. Never preserve the user's photo background or show an intro/person collage.",
+    "Keep the same location and environment in every scene. Do not choose another place or redesign its stable background features. Preserve the appropriate features of that setting, such as its geography, architecture, layout, vegetation, fixed props, materials, colors, time of day, weather, lighting direction, intensity, and color grade. Within this background, change only the camera directive: camera position, angle, lens, framing, and movement may vary. Stage the current scene's action in this setting, adapting conflicting location or lighting directions to this locked background." + (usePicture ? " The user's picture supplies character identity only; replace its background with this setting. Never preserve the user's photo background or show an intro/person collage." : " Create the AI character naturally in this setting; no reference picture is supplied."),
   ].join("\n");
 }
 
@@ -23,6 +23,7 @@ export async function expandFriendScenePrompt(
   userPrompt: string,
   backgroundLock: string,
   request: typeof fetch = fetch,
+  usePicture = true,
 ): Promise<{ videoPrompt: string; narrationText: string }> {
   if (!userPrompt.trim()) throw new Error("Write a scene prompt or fill hints first.");
   if (!backgroundLock.trim()) throw new Error("The movie's intro setting is unavailable.");
@@ -57,7 +58,9 @@ export async function expandFriendScenePrompt(
   }
   const narrationText = validateSceneNarration(directions.narration);
   const videoPrompt = [
-    "Use the supplied user's picture for the featured person's identity only: preserve their recognizable face, hairstyle, skin tone, and clothing. Generate a new scene in the locked setting; integrate the person naturally with one clear physical action and visible movement. Show exactly one person, with no crowds, bystanders, reflections, or background people. Use one continuous 5-second shot without cuts or a forced ending pose.",
+    (usePicture
+      ? "Use the supplied user's picture for the featured person's identity only: preserve their recognizable face, hairstyle, skin tone, and clothing."
+      : "Create an original AI-generated fictional character using the appearance in the scene instructions. If none is described, choose an appearance fitting the story. Keep their face, hairstyle, skin tone, and clothing consistent throughout this clip.") + " Generate a new scene in the locked setting; integrate the person naturally with one clear physical action and visible movement. Show exactly one person, with no crowds, bystanders, reflections, or background people. Use one continuous 5-second shot without cuts or a forced ending pose.",
     `Camera directive: ${directions.camera}`,
     `Solo scene instructions:\n${directions.scene}`,
     "Do not generate background music or a musical score. Keep ambience and sound effects natural to the scene.",
