@@ -1,7 +1,0 @@
-{
-  "name": "scene-reference-composer",
-  "version": "1.0.0",
-  "description": "On-device person extraction and scene reference compositing for DirectMemoir",
-  "private": true,
-  "main": "index.ts"
-}

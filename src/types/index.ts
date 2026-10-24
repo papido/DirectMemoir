@@ -163,16 +163,6 @@ export interface ShortMovieItem {
   empty_since_at?: string | null;
 }
 
-export interface SceneReferenceComposition {
-  kind: "person_composite";
-  intro_image_url: string;
-  person_image_url: string;
-  pipeline_version: 1 | 2;
-  instance_id: number;
-  /** Private storage path; never persist its signed download URL in crew data. */
-  reference_path?: string;
-}
-
 export interface StoryTurn {
   id: string;
   room_id: string;
@@ -188,7 +178,6 @@ export interface StoryTurn {
   watermarked_clip_url?: string | null;
   last_frame_url?: string | null; // Extracted last frame of this clip
   reference_image_urls?: string[]; // Reference images used for this turn
-  reference_composition?: SceneReferenceComposition;
   /** Owner-bound private original picture; never a signed URL. */
   reference_picture_path?: string;
   audio_segment_url?: string | null; // Audio segment for this scene

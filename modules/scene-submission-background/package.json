@@ -1,0 +1,7 @@
+{
+  "name": "scene-submission-background",
+  "version": "1.0.0",
+  "description": "Extends iOS background time while a scene render is submitted",
+  "private": true,
+  "main": "index.ts"
+}

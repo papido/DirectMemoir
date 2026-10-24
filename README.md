@@ -171,9 +171,8 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
      in any order. Each scene starts with one empty prompt field and optional **Fill Hint**. AI
      rewrites the prompt around one visible speaker, preserving the speaker's
      action and dialogue meaning, with the setting anchored to the generated intro photo.
-   - **Your Picture on iOS:** Render Scene extracts the selected person on the
-     device and places them over the generated intro before uploading the combined
-     reference. Photos containing several people open a person selector.
+   - **Your Picture:** Each scene uses the original picture selected on this
+     device as its visual reference.
    - **Crew capacity:** Up to four members, including the host. Every scene card
      shows its reserved director; reservations rotate through the crew.
    - Real-time turn notifications & lock: Live updates on who is writing, scene

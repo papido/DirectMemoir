@@ -1,5 +1,5 @@
 import { AppState, Platform } from "react-native";
-import NativeComposer from "../../modules/scene-reference-composer";
+import NativeBackgroundExecution from "../../modules/scene-submission-background";
 
 let holders = 0;
 let starting: Promise<void> = Promise.resolve();
@@ -8,8 +8,8 @@ let warnedAboutOldBuild = false;
 
 /** Keep preparation alive until the server accepts the render, then release iOS time. */
 export async function acquireBackgroundExecution(): Promise<() => void> {
-  const begin = NativeComposer?.beginBackgroundExecution;
-  const end = NativeComposer?.endBackgroundExecution;
+  const begin = NativeBackgroundExecution?.beginBackgroundExecution;
+  const end = NativeBackgroundExecution?.endBackgroundExecution;
   if (Platform.OS !== "ios") return () => {};
   if (!begin || !end) {
     if (!warnedAboutOldBuild) {

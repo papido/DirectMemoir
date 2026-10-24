@@ -55,6 +55,7 @@
     "plugins": [
       "./plugins/withRevenueCatSwiftFix",
       "./plugins/withExpoSceneLifecycle",
+      "./plugins/withAndroidR8",
       [
         "expo-audio",
         {
