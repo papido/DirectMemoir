@@ -726,10 +726,10 @@ export const StoryRoomScreen: React.FC<StoryRoomScreenProps> = ({
         return;
       }
       const hints = [
-        'Front-facing, eye-level medium close-up of one friend smiling and saying, "We finally made it!"',
-        'Front-facing, eye-level medium close-up of one friend raising a hand and saying, "We did it together!"',
-        'Front-facing, eye-level medium close-up of one friend pointing aside and saying, "Look, it is just over there!"',
-        'Front-facing, eye-level medium close-up of one friend waving and saying, "See you on our next adventure!"',
+        'Eye-level medium close-up of one friend smiling and saying, "We finally made it!"',
+        'Eye-level medium close-up of one friend raising a hand and saying, "We did it together!"',
+        'Eye-level medium close-up of one friend pointing aside and saying, "Look, it is just over there!"',
+        'Eye-level medium close-up of one friend waving and saying, "See you on our next adventure!"',
       ];
       setSceneText(hints[currentTurnIndex - 1]);
       return;
@@ -1086,16 +1086,6 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
     } else {
       if (!sceneText.trim()) return;
       let text = expandCharacterShorthand(sceneText.trim());
-      const isFinalScene = currentTurnIndex >= maxTurns;
-      if (
-        !isFriendsHighlights &&
-        !isFinalScene &&
-        !text.toLowerCase().includes("freeze in place") &&
-        !text.toLowerCase().includes("look straight into the camera") &&
-        !text.toLowerCase().includes("look directly at the camera")
-      ) {
-        text = `${text}\nIn the final second, all characters stop moving, freeze in place, and look straight into the camera with full body visible, without any sound.`;
-      }
       finalPrompt = text;
     }
 

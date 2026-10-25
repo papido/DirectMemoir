@@ -158,9 +158,7 @@ export function formatNudgeMessage(
     ? "Friends Highlights Reel"
     : isFriendScene
       ? "25s Friend-Scene"
-      : room.scene_count === 4
-        ? "25s Micro-Scene"
-        : "19s Micro-Scene";
+      : "25s Micro-Scene";
   const sceneSeconds = 5;
   const greeting = targetMemberName ? `Hey @${targetMemberName}!` : "Hey Crew!";
   const senderCallout = senderName

@@ -17,8 +17,9 @@ test("stitch worker normalizes 480p widescreen geometry and strips rotation meta
 });
 
 test("final stitching preserves every source scene clip duration", () => {
-  assert.match(worker, /Normalize geometry and encoding while preserving each complete/);
-  assert.doesNotMatch(worker, /scene_duration =/);
+  assert.match(worker, /stitched_duration = clip_duration/);
+  assert.doesNotMatch(worker, /FINAL_STITCH_SCENE_HEAD_TRIM_SECONDS/);
+  assert.doesNotMatch(worker, /trim=start=/);
   assert.doesNotMatch(worker, /concat_cmd\.extend\(\[\"-t\"/);
 });
 

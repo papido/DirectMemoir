@@ -1,9 +1,10 @@
 # Matches RevenueCat's upstream fix: put the existing designated initializer in
 # the struct body to suppress Swift's conflicting synthesized memberwise one.
 # https://github.com/RevenueCat/purchases-ios/commit/870899891ac9a05118ae6ee16d4ae189b2c1eac2
-# Scope this workaround to the pinned native SDK; newer versions are untouched.
+# Scope this workaround to native SDK versions affected by Swift 6.4's
+# synthesized memberwise initializer; newer fixed versions are untouched.
 def patch_revenuecat_swift!(pods_root, version)
-  return unless version == '5.32.0'
+  return unless %w[5.32.0 5.38.2].include?(version)
 
   path = File.join(pods_root, 'RevenueCat', 'Sources', 'Paywalls', 'PaywallColor.swift')
   contents = File.read(path)

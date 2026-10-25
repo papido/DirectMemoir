@@ -33,7 +33,6 @@ except ImportError:
 SCENE_NARRATION_MODEL = "gpt-realtime-2.1-mini"
 SCENE_NARRATION_VOICE = "cedar"
 NARRATION_SAMPLE_RATE = 24000
-FINAL_STITCH_SCENE_HEAD_TRIM_SECONDS = 1.5
 
 
 def generate_scene_narration(api_key: str, text: str, output_path: str, connect=None) -> float:
@@ -411,13 +410,11 @@ def stitch_master_film(
 
             norm_path = os.path.join(tmp_dir, f"norm_{idx}.mp4")
             clip_duration = probe_video_duration(clip_path)
-            stitched_duration = clip_duration - FINAL_STITCH_SCENE_HEAD_TRIM_SECONDS
-            if stitched_duration <= 0:
-                raise RuntimeError(f"Scene {idx + 1} is too short to trim for the final stitch")
-            # Remove the first 1.5 seconds from each scene in the final stitch;
-            # narration already starts at that source-video offset.
+            stitched_duration = clip_duration
+            # Keep every scene from its first frame. Narration intentionally
+            # retains its opening delay inside the source clip.
             geometry_filter = (
-                f"trim=start={FINAL_STITCH_SCENE_HEAD_TRIM_SECONDS:.3f},setpts=PTS-STARTPTS,"
+                "setpts=PTS-STARTPTS,"
                 "scale=854:480:force_original_aspect_ratio=decrease,"
                 "pad=854:480:(ow-iw)/2:(oh-ih)/2,"
                 "setsar=1,setdar=16/9"
@@ -431,7 +428,7 @@ def stitch_master_film(
             ]
             audio_mapping = ["-map", "0:v:0", "-map", "0:a:0" if scene_audio_flags[idx] else "1:a:0"]
             audio_filter = (
-                f"atrim=start={FINAL_STITCH_SCENE_HEAD_TRIM_SECONDS:.3f},asetpts=PTS-STARTPTS,"
+                "asetpts=PTS-STARTPTS,"
                 if scene_audio_flags[idx] else ""
             ) + f"apad=whole_dur={stitched_duration:.6f},atrim=duration={stitched_duration:.6f}"
             audio_encoding = [

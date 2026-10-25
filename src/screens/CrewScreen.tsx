@@ -2049,7 +2049,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   ).length;
   const getMasterCutUiDuration = (sceneCount: number, includeStoryCards: boolean) =>
     sceneCount === 4 && includeStoryCards
-      ? 19
+      ? 25
       : sceneCount * sceneSeconds + (includeStoryCards ? 4 : 0);
   const pendingMasterCutDuration =
     getMasterCutUiDuration(
@@ -4888,10 +4888,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         >
                           {/* Top Header */}
                           <View
-                            style={[
-                              styles.carouselCardHeader,
-                              isCompleted && styles.carouselCardHeaderAtCardTop,
-                            ]}
+                            style={styles.carouselCardHeader}
                           >
                             <View style={styles.sceneNumberBadge}>
                               <Text style={styles.sceneNumberText}>
@@ -4976,7 +4973,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                                   label: sceneTitleDisplay,
                                 }}
                                 additionalTargets={
-                                  turn?.reference_image_urls?.length &&
+                                  (turn?.reference_image_urls?.length ?? 0) > 0 &&
                                   referencePhotoReportUserId
                                     ? [
                                         {
@@ -4995,7 +4992,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                             )}
                             {selectedRoom &&
                               !sceneReportUserId &&
-                              turn?.reference_image_urls?.length &&
+                              (turn?.reference_image_urls?.length ?? 0) > 0 &&
                               referencePhotoReportUserId && (
                                 <ReportButton
                                   target={{
@@ -7490,7 +7487,7 @@ const styles = StyleSheet.create({
     minHeight: 255,
     backgroundColor: THEME.colors.surfaceSubtle,
     borderRadius: THEME.radius.lg,
-    paddingTop: 10,
+    paddingTop: 0,
     paddingHorizontal: 10,
     paddingBottom: 6,
     borderWidth: 1,
@@ -7502,9 +7499,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 6,
-  },
-  carouselCardHeaderAtCardTop: {
-    marginTop: -12,
   },
   carouselSceneTitle: {
     color: "#FFF",
