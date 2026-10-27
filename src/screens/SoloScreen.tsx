@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import {
   AppState,
+  ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
@@ -39,6 +40,7 @@ export const SoloScreen: React.FC<SoloScreenProps> = ({
   const user = useAuthStore((state) => state.user);
   const savedScenes = useSoloStore((state) => state.scenes);
   const ownerId = useSoloStore((state) => state.ownerId);
+  const hasLoaded = useSoloStore((state) => state.hasLoaded);
   const isLoading = useSoloStore((state) => state.isLoading);
   const error = useSoloStore((state) => state.error);
   const refresh = useSoloStore((state) => state.refresh);
@@ -169,7 +171,15 @@ export const SoloScreen: React.FC<SoloScreenProps> = ({
           ) : null
         }
         ListEmptyComponent={
-          isLoading || ownerId !== user?.id ? null : (
+          ownerId !== user?.id ? null : isLoading && !hasLoaded ? (
+            <View style={styles.firstLoad}>
+              <ActivityIndicator
+                size="large"
+                color={THEME.colors.primaryLight}
+              />
+              <Text style={styles.firstLoadText}>Loading your scenes…</Text>
+            </View>
+          ) : (
             <View style={styles.emptyState}>
               <View style={styles.emptyIcon}>
                 <Clapperboard size={34} color={THEME.colors.primaryLight} />
@@ -273,6 +283,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     paddingBottom: 14,
+  },
+  firstLoad: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 72,
+    gap: 12,
+  },
+  firstLoadText: {
+    color: THEME.colors.textMuted,
+    fontSize: 13,
   },
   emptyState: {
     alignItems: "center",

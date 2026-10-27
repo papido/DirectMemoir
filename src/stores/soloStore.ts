@@ -6,6 +6,7 @@ import type { SoloScene, SoloSceneDraft } from "../types/solo";
 interface SoloState {
   ownerId: string | null;
   scenes: SoloScene[];
+  hasLoaded: boolean;
   isLoading: boolean;
   error: string | null;
   refresh: (userId: string, silent?: boolean) => Promise<void>;
@@ -17,6 +18,7 @@ let version = 0;
 export const useSoloStore = create<SoloState>((set, get) => ({
   ownerId: null,
   scenes: [],
+  hasLoaded: false,
   isLoading: false,
   error: null,
   refresh: async (userId, silent = false) => {
@@ -24,9 +26,13 @@ export const useSoloStore = create<SoloState>((set, get) => ({
     const isCurrent = () =>
       current === version && useAuthStore.getState().user?.id === userId;
     if (!isCurrent()) return;
-    if (get().ownerId !== userId)
-      set({ ownerId: userId, scenes: [], error: null });
-    if (!silent) set({ isLoading: true });
+    const ownerChanged = get().ownerId !== userId;
+    if (ownerChanged || !silent)
+      set({
+        ownerId: userId,
+        ...(ownerChanged ? { scenes: [], error: null, hasLoaded: false } : {}),
+        ...(!silent ? { isLoading: true } : {}),
+      });
     try {
       const result = await listSoloScenes();
       if (isCurrent()) {
@@ -37,7 +43,7 @@ export const useSoloStore = create<SoloState>((set, get) => ({
             previous.find((item) => item.id === scene.id)?.status !==
               scene.status,
         );
-        set({ scenes: result.scenes, error: null });
+        set({ scenes: result.scenes, error: null, hasLoaded: true });
         if (creditStatusChanged)
           void useAuthStore
             .getState()
@@ -47,6 +53,7 @@ export const useSoloStore = create<SoloState>((set, get) => ({
     } catch (error) {
       if (isCurrent())
         set({
+          hasLoaded: true,
           error:
             error instanceof Error
               ? error.message
@@ -78,6 +85,7 @@ export const useSoloStore = create<SoloState>((set, get) => ({
     ++version;
     set((state) => ({
       ownerId: userId,
+      hasLoaded: true,
       isLoading: false,
       error: null,
       scenes: [
