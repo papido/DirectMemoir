@@ -45,6 +45,7 @@ export interface MicroSceneStory {
   epilogue_edited_by?: string | null;
   epilogue_editor_username?: string | null;
   project_type?: 'micro_scene' | 'friend_scene';
+  include_story_cards?: boolean | null;
   scene_clips?: Record<string, StoryTurn>;
   room_id: string;
   movie_id: string;

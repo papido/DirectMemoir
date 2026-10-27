@@ -141,3 +141,40 @@ test("retention migration preserves the master while clearing expired scenes", a
     await db.close();
   }
 });
+
+
+test("story pictures expire seven days after their own upload, including retakes", () => {
+  const uploadedAt = Date.parse("2026-10-27T12:00:00Z");
+  const url = `https://media.example/rooms/crew/movies/movie/intro_${uploadedAt}_abc.jpg`;
+  assert.equal(exportsObject.storyPictureExpirationTime(url), uploadedAt + 7 * 86400000);
+  assert.equal(exportsObject.storyPictureExpirationTime(url.replace("intro_", "outro_")), uploadedAt + 7 * 86400000);
+  assert.equal(exportsObject.storyPictureExpirationTime("https://media.example/intro_legacy.jpg"), null);
+  assert.equal(exportsObject.storyPictureExpirationTime(null), null);
+});
+
+test("a live master keeps a movie after its scene videos expire", () => {
+  const now = Date.parse("2026-10-27T12:00:00Z");
+  assert.equal(exportsObject.allMovieVideosExpired(now - 1, now + 1, now), false);
+  assert.equal(exportsObject.allMovieVideosExpired(now - 1, now, now), true);
+});
+
+test("master cuts expire 30 days after stitching", () => {
+  const stitchedAt = "2026-10-01T12:00:00Z";
+  const stitchedAtMs = Date.parse(stitchedAt);
+  assert.equal(
+    exportsObject.masterVideoExpirationTime(stitchedAt),
+    stitchedAtMs + 30 * 24 * 60 * 60 * 1000,
+  );
+  assert.equal(
+    exportsObject.masterStorageLabel(null),
+    "Stored for 30 days after stitching",
+  );
+});
+
+test("scene-only movies expire immediately with their last video, while new movies stay", () => {
+  const now = Date.parse("2026-10-27T12:00:00Z");
+  assert.equal(exportsObject.allMovieVideosExpired(now, null, now), true);
+  assert.equal(exportsObject.allMovieVideosExpired(null, now, now), true);
+  assert.equal(exportsObject.allMovieVideosExpired(now + 1, null, now), false);
+  assert.equal(exportsObject.allMovieVideosExpired(null, null, now), false);
+});

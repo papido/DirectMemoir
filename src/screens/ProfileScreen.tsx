@@ -165,6 +165,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const handleOpenAccountDeletionRequest = async () => {
+    const url = "https://recipeflow.top/delete-account/";
+    try {
+      await WebBrowser.openBrowserAsync(url);
+    } catch {
+      await Linking.openURL(url).catch(() =>
+        Alert.alert("Account Deletion", `Visit ${url} to request deletion.`),
+      );
+    }
+  };
+
   const getAuthProvider = (): "google" | "apple" | "email" | "guest" => {
     if (!session?.user || session.user.is_anonymous) return "guest";
     const identities = session.user.identities || [];
@@ -597,6 +608,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             Permanently erases all your director records, rooms, and credits.
             This action cannot be undone.
           </Text>
+          <TouchableOpacity
+            style={styles.deleteAccountRequestLink}
+            onPress={() => void handleOpenAccountDeletionRequest()}
+            activeOpacity={0.7}
+            accessibilityRole="link"
+            accessibilityLabel="Request account deletion online"
+          >
+            <Text style={styles.deleteAccountRequestText}>
+              Can’t access the app? Request deletion online
+            </Text>
+          </TouchableOpacity>
         </View>
 
         <View style={{ height: 40 }} />
@@ -1107,6 +1129,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: "center",
     lineHeight: 15,
+  },
+  deleteAccountRequestLink: {
+    marginTop: 12,
+    paddingVertical: 4,
+  },
+  deleteAccountRequestText: {
+    color: THEME.colors.primaryLight,
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
+    textDecorationLine: "underline",
   },
   modalOverlay: {
     flex: 1,

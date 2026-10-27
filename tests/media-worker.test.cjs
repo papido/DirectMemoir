@@ -23,7 +23,7 @@ test("final stitching preserves every source scene clip duration", () => {
   assert.doesNotMatch(worker, /concat_cmd\.extend\(\[\"-t\"/);
 });
 
-test("Friend-Scene stitches one to four complete scene clips between two 2s cards without branding", () => {
+test("Crew-Scene stitches one to four complete scene clips between two 2s cards without branding", () => {
   const result = spawnSync('python3', ['tests/media-worker-flow.py'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });

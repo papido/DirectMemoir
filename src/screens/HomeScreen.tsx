@@ -53,7 +53,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const { userRooms, joinRoomById } = useRoomStore();
   const [joinCode, setJoinCode] = useState("");
   const [isJoining, setIsJoining] = useState(false);
-  const [pendingJoinRoomId, setPendingJoinRoomId] = useState<string | null>(null);
+  const [pendingJoinRoomId, setPendingJoinRoomId] = useState<string | null>(
+    null,
+  );
   useEffect(() => {
     if (!pendingJoinRoomId || !user?.id) return;
     let cancelled = false;
@@ -62,11 +64,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       if (checking) return;
       checking = true;
       try {
-        const { data, error } = await supabase.rpc("get_my_crew_join_status", { p_room_id: pendingJoinRoomId });
+        const { data, error } = await supabase.rpc("get_my_crew_join_status", {
+          p_room_id: pendingJoinRoomId,
+        });
         if (cancelled || error) return;
         if (data === "rejected") {
           setPendingJoinRoomId(null);
-          Alert.alert("Join request declined", "A crew member declined your request.");
+          Alert.alert(
+            "Join request declined",
+            "A crew member declined your request.",
+          );
         } else if (data === "approved") {
           const joined = await joinRoomById(pendingJoinRoomId);
           if (cancelled || !joined) return;
@@ -87,8 +94,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     };
     void check();
     const interval = setInterval(() => void check(), 5000);
-    return () => { cancelled = true; clearInterval(interval); };
-  }, [pendingJoinRoomId, user?.id, joinRoomById, onOpenCrewRoom, onOpenCrew, onOpenRoom]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [
+    pendingJoinRoomId,
+    user?.id,
+    joinRoomById,
+    onOpenCrewRoom,
+    onOpenCrew,
+    onOpenRoom,
+  ]);
 
   // Identify latest active room if user is already participating in one
   const activeRoom = userRooms.find((r) => r.status !== "completed");
@@ -172,7 +189,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       const joinError = useRoomStore.getState().error;
       if (joinError?.startsWith("JOIN_REQUEST_PENDING:")) {
         setPendingJoinRoomId(joinError.split(":")[1]);
-        Alert.alert("Join request sent", "An existing crew member needs to approve your request before you can join.");
+        Alert.alert(
+          "Join request sent",
+          "An existing crew member needs to approve your request before you can join.",
+        );
         return;
       }
       if (joinError === "ROOM_NOT_FOUND") {
@@ -184,7 +204,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         const title =
           joinError === "This crew is unavailable to your account."
             ? "Crew unavailable"
-            : joinError?.includes("maximum limit") || joinError?.includes("Room is full")
+            : joinError?.includes("maximum limit") ||
+                joinError?.includes("Room is full")
               ? "Crew Full"
               : "Unable to Join Room";
         Alert.alert(title, joinError || "Unable to join this crew right now.");
@@ -225,9 +246,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         >
           <Image
             source={{
-              uri:
-                user?.avatar_url ||
-                defaultDirectorAvatarUrl(user?.id),
+              uri: user?.avatar_url || defaultDirectorAvatarUrl(user?.id),
             }}
             style={styles.avatar}
           />
@@ -260,19 +279,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         >
           {/* Create Room Hero Banner */}
           <View style={styles.welcomeHeader}>
-            <View style={styles.welcomeEyebrow}>
-              <Clapperboard size={13} color="#FBBF24" />
-              <Text style={styles.welcomeEyebrowText}>
-                YOUR CREW'S MOVIE STUDIO
-              </Text>
-              <Sparkles size={13} color="#A78BFA" />
-            </View>
             <Text style={styles.welcomeTitle}>
               Direct<Text style={styles.welcomeTitleAccent}>Memoir</Text>
               <Text style={styles.welcomeTitleEmoji}> 🎬</Text>
             </Text>
             <Text style={styles.welcomeSubtitle}>
-              Lights, friends, action. Make a movie together. 🍿
+              Lights, friends, action. Make a movie solo or together. 🍿
             </Text>
           </View>
 
@@ -288,24 +300,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <Clapperboard size={16} color="#FFF" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Text style={[styles.modeToggleTabText, styles.modeToggleTabTextActive]}>
-                      Friend-Scene
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.modeToggleTabText,
+                        styles.modeToggleTabTextActive,
+                      ]}
+                    >
+                      Crew-Scene
                     </Text>
                     <View style={styles.durationBadge}>
                       <Text style={styles.durationBadgeText}>25s</Text>
                     </View>
                   </View>
                   <Text style={styles.modeToggleSubText}>
-                    Create an intro, four 5-second scenes, and an outro with your friends.
+                    Create an intro, four 5-second scenes, and an outro with
+                    your friends.
                   </Text>
                 </View>
               </View>
             </View>
 
-            <Text style={styles.heroTitle}>Direct a Friend-Scene With Friends</Text>
+            <Text style={styles.heroTitle}>
+              Direct a Crew-Scene With Friends
+            </Text>
             <Text style={styles.heroDesc}>
-              Make a 25-second movie with friends. Choose a scene and direct it with a simple prompt.
+              Make a 25-second movie with friends. Choose a scene and direct it
+              with a simple prompt.
             </Text>
 
             <TouchableOpacity
@@ -320,9 +347,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               activeOpacity={0.8}
             >
               <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>
-                Start Friend-Scene (25s)
-              </Text>
+              <Text style={styles.createBtnText}>Start Crew-Scene (25s)</Text>
             </TouchableOpacity>
           </View>
 

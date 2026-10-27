@@ -1,5 +1,5 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const MASTER_VIDEO_LIFETIME_MS = 90 * DAY_MS;
+export const MASTER_VIDEO_LIFETIME_MS = 30 * DAY_MS;
 
 function remainingLabel(expiresAt: number, now: number): string {
   const remaining = expiresAt - now;
@@ -83,6 +83,24 @@ export function masterVideoExpirationTime(finalStitchAt?: string | null): number
 export function masterStorageLabel(finalStitchAt?: string | null, now = Date.now()): string {
   const expiresAt = masterVideoExpirationTime(finalStitchAt);
   return expiresAt === null
-    ? "Stored for 90 days after stitching"
+    ? "Stored for 30 days after stitching"
     : remainingLabel(expiresAt, now);
+}
+
+/** New story pictures carry their upload time in their storage key. */
+export function storyPictureExpirationTime(url?: string | null): number | null {
+  if (!url) return null;
+  const timestamp = url.match(/\/(?:intro|outro)_(\d{13})_[^/?]+/);
+  return timestamp ? Number(timestamp[1]) + 7 * DAY_MS : null;
+}
+
+export function allMovieVideosExpired(
+  sceneExpiresAt: number | null,
+  masterExpiresAt: number | null,
+  now = Date.now(),
+): boolean {
+  const expiries = [sceneExpiresAt, masterExpiresAt].filter(
+    (value): value is number => value !== null,
+  );
+  return expiries.length > 0 && expiries.every((value) => value <= now);
 }

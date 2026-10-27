@@ -57,7 +57,7 @@ async function analyzeMovie(key: string, storySeed: string, isFriendScene = fals
     ? MOVIE_ANALYSIS_INSTRUCTION
         .replace("Deconstruct the input movie into", "Turn the user's plot into an original story with")
         .replace("Use the movie's characters and settings.", "Create original characters and settings that fit the user's plot.")
-        + " This is an original Friend-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Choose framing, camera angle, and character gaze naturally to suit each moment; do not make the featured friend face or look at the camera by default. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name and give them one simple action beat. Do not include background music or a musical score; allow only natural in-scene ambience or sound effects. Also write outro_moral as one concise, complete lesson based only on the planned scenes, with no more than 10 whitespace-separated words. Count the words before returning the JSON."
+        + " This is an original Crew-Scene based on the user's plot. Create an original movie title and story inspired by that plot; do not treat it as a request to recreate a named existing movie. The story has exactly four distinct friends as its recurring cast, with consistent names and appearances. Plan four independent 5-second moments, featuring a different friend alone in each scene. In each scene's visual_description and video_prompt, describe only that scene's featured friend by name; never describe or mention a group or any other character. The video shows exactly one person, with no crowds, bystanders, or background people. Choose framing, camera angle, and character gaze naturally to suit each moment; do not make the featured friend face or look at the camera by default. Each scene must make sense on its own and scenes can be directed in any order. Keep each video_prompt concise: identify the featured friend by name and give them one simple action beat. Do not include background music or a musical score; allow only natural in-scene ambience or sound effects. Also write outro_moral as one concise, complete lesson based only on the planned scenes, with no more than 10 whitespace-separated words. Count the words before returning the JSON."
     : `${MOVIE_ANALYSIS_INSTRUCTION}\nWrite outro_moral as one concise, complete movie lesson with no more than 10 whitespace-separated words. Count the words before returning the JSON and include the field in the supplied schema.`;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -123,7 +123,7 @@ async function rewriteFriendScenePrompt(
       messages: [
         {
           role: "system",
-          content: "Rewrite this saved Friend-Scene as one solo shot. The overall plot has four friends, but this scene must mention and show only the featured friend by name. Preserve that friend's identity and one action. Use the locked background from the intro picture prompt for this scene. Keep the same establishment, layout, props, colors, and lighting. Adapt conflicting scene locations to it. Change only the camera directive relative to the intro framing. Remove all other names, group references, and actions involving other people from both scene fields. Keep the featured person clearly visible; vary only the camera angle, framing, lens, or movement while keeping the locked background unchanged. Do not include background music or a musical score; allow only natural in-scene ambience or sound effects. Do not add characters, crowds, or extra actions. Return concise text in the supplied JSON schema.",
+          content: "Rewrite this saved Crew-Scene as one solo shot. The overall plot has four friends, but this scene must mention and show only the featured friend by name. Preserve that friend's identity and one action. Use the locked background from the intro picture prompt for this scene. Keep the same establishment, layout, props, colors, and lighting. Adapt conflicting scene locations to it. Change only the camera directive relative to the intro framing. Remove all other names, group references, and actions involving other people from both scene fields. Keep the featured person clearly visible; vary only the camera angle, framing, lens, or movement while keeping the locked background unchanged. Do not include background music or a musical score; allow only natural in-scene ambience or sound effects. Do not add characters, crowds, or extra actions. Return concise text in the supplied JSON schema.",
         },
         {
           role: "user",
@@ -178,7 +178,7 @@ async function generateCard(falKey: string, roomId: string, movieId: string, kin
   const bytes = new Uint8Array(await imageResponse.arrayBuffer());
   const extension = contentType === "image/jpeg" ? "jpg" : contentType === "image/webp" ? "webp" : "png";
   return uploadToR2({
-    key: `rooms/${roomId}/movies/${movieId}/${kind}_${crypto.randomUUID()}.${extension}`,
+    key: `rooms/${roomId}/movies/${movieId}/${kind}_${Date.now()}_${crypto.randomUUID()}.${extension}`,
     data: bytes,
     contentType,
   });
@@ -313,10 +313,19 @@ Deno.serve(async (req) => {
       return reply({ picture: { imageUrl: signed.data.signedUrl, referenceId: personal.data.storage_path } });
     }
 
+    if (body.action === "retry_intro" || body.action === "retry_outro") {
+      if (!existing) return reply({ error: "Movie story not found" }, 404);
+      if (existing.include_story_cards === false) return reply({ story: existing });
+      const hasRenderedScene = Object.values(existing.scene_clips || {}).some(
+        (clip: any) => typeof clip?.clip_video_url === "string" && Boolean(clip.clip_video_url),
+      );
+      if (!hasRenderedScene) return reply({ error: "Render one scene before generating intro and outro pictures." }, 409);
+    }
+
     if (body.action === "retry_intro") {
       if (!existing) return reply({ error: "Movie story not found" }, 404);
       if (existing.project_type !== "friend_scene") {
-        return reply({ error: "Intro image retry is only available for Friend-Scene movies." }, 400);
+        return reply({ error: "Intro image retry is only available for Crew-Scene movies." }, 400);
       }
       if (existing.intro_image_url) return reply({ story: existing });
       const plot = typeof existing.seed_text === "string" ? existing.seed_text : "";
@@ -416,7 +425,7 @@ Deno.serve(async (req) => {
 
     if (body.action === "refresh_solo_scene") {
       if (!existing || existing.project_type !== "friend_scene") {
-        return reply({ error: "Friend-Scene story not found" }, 404);
+        return reply({ error: "Crew-Scene story not found" }, 404);
       }
       const scene = Number(body.scene);
       if (!Number.isInteger(scene) || scene < 1 || scene > 4) {
@@ -443,10 +452,11 @@ Deno.serve(async (req) => {
     if (body.action === "create") {
       if (existing) return reply({ story: existing });
       if (body.projectType !== "friend_scene") {
-        return reply({ error: "New movies must use Friend-Scene. Update DirectMemoir to continue." }, 400);
+        return reply({ error: "New movies must use Crew-Scene. Update DirectMemoir to continue." }, 400);
       }
       const storySeed = typeof body.storyPlot === "string" ? body.storyPlot.trim().slice(0, 1000) : "";
-      if (!storySeed) return reply({ error: "Describe a plot for your Friend-Scene" }, 400);
+      if (!storySeed) return reply({ error: "Describe a plot for your Crew-Scene" }, 400);
+      const includeStoryCards = body.includeStoryCards !== false;
       const inputModerationResponse = await checkText(storySeed);
       if (inputModerationResponse) return inputModerationResponse;
       const analysis = await analyzeMovie(openaiKey, storySeed, true);
@@ -454,45 +464,13 @@ Deno.serve(async (req) => {
       if (analysisModerationResponse) return analysisModerationResponse;
 
       // Persist the complete story as soon as its single AI response is
-      // approved. The worker generates both pictures as retryable follow-up
-      // tasks, so the crew can view the movie while artwork is still running.
-      if (body.deferImages === true) {
-        const { data: story, error } = await admin.from("micro_scene_stories").insert({
-          room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
-          created_by: auth.user.id,
-          movie_analysis: analysis, epilogue: analysis.outro_moral,
-          intro_image_url: null, outro_image_url: null,
-        }).select().single();
-        if (error) throw error;
-        return reply({ story });
-      }
-
-      const introCardPromise = generateCard(falKey, roomId, movieId, "intro",
-        introImagePrompt(storySeed)).then(
-          (value) => ({ status: "fulfilled" as const, value }),
-          (reason) => ({ status: "rejected" as const, reason }),
-        );
-      const outroCardPromise = generateCard(falKey, roomId, movieId, "outro",
-        outroImagePrompt(storySeed)).then(
-          (value) => ({ status: "fulfilled" as const, value }),
-          (reason) => ({ status: "rejected" as const, reason }),
-        );
-      const [introCard, outroCard] = await Promise.all([introCardPromise, outroCardPromise]);
-      if (introCard.status === "rejected") {
-        // Save the plan so a failed intro image can be retried by the worker.
-        console.error("Initial intro image generation failed:", introCard.reason);
-      }
-      if (outroCard?.status === "rejected") {
-        // Save the plan and successful artwork so either card can be retried.
-        console.error("Initial outro image generation failed:", outroCard.reason);
-      }
-      const introUrl = introCard.status === "fulfilled" ? introCard.value : null;
-      const outroUrl = outroCard.status === "fulfilled" ? outroCard.value : null;
+      // approved. Picture jobs are deferred until a scene video succeeds.
       const { data: story, error } = await admin.from("micro_scene_stories").insert({
         room_id: roomId, movie_id: movieId, seed_text: storySeed, project_type: "friend_scene",
+        include_story_cards: includeStoryCards,
         created_by: auth.user.id,
         movie_analysis: analysis, epilogue: analysis.outro_moral,
-        intro_image_url: introUrl, outro_image_url: outroUrl,
+        intro_image_url: null, outro_image_url: null,
       }).select().single();
       if (error) throw error;
       return reply({ story });
@@ -509,27 +487,13 @@ Deno.serve(async (req) => {
       const isFriendScene = existing.project_type === "friend_scene";
       const inputs = object(existing.scene_inputs) ? { ...existing.scene_inputs } : {};
       if (!isFriendScene && scene > 1 && !inputs[String(scene - 1)]) return reply({ error: "Finish the previous scene first" }, 409);
-      if (inputs[String(scene)] === prompt && (scene !== totalScenes || existing.outro_image_url)) {
+      if (inputs[String(scene)] === prompt) {
         return reply({ story: existing });
       }
       inputs[String(scene)] = prompt;
       const analysis = object(existing.movie_analysis) ? existing.movie_analysis : null;
-      const legacy = object(existing.blueprint) ? existing.blueprint : {};
       const moral = analysis?.outro_moral || existing.epilogue || "Every choice shapes the ending.";
-      const plot = typeof existing.seed_text === "string" ? existing.seed_text.trim() : "";
-      let outroUrl = existing.outro_image_url || null;
-      if (scene === totalScenes && !outroUrl) {
-        if (!plot) return reply({ error: "The submitted plot is unavailable for the outro picture." }, 409);
-        const plotModerationResponse = await checkText(plot);
-        if (plotModerationResponse) return plotModerationResponse;
-        try {
-          outroUrl = await generateCard(falKey, roomId, movieId, "outro", outroImagePrompt(plot));
-        } catch (imageError) {
-          // Saving the final scene must not depend on the optional carousel artwork.
-          // Keep any prior outro image and allow scene video generation to run.
-          console.error(`Scene ${scene} outro image generation failed:`, imageError);
-        }
-      }
+      const outroUrl = existing.outro_image_url || null;
       const { data: story, error } = await admin.from("micro_scene_stories").update({
         scene_inputs: inputs, epilogue: moral, outro_image_url: outroUrl,
         updated_at: new Date().toISOString(),

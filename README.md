@@ -1,7 +1,7 @@
 # DirectMemoir 🎬🍿
 
 **DirectMemoir** is a collaborative turn-based mobile application where friends
-make short films together. New Friend-Scenes include an intro card, four generated
+make short films together. New Crew-Scenes include an intro card, four generated
 5-second scenes, and an epilogue card; friends can join the writers' room through
 **WhatsApp** or **iMessage**.
 
@@ -27,9 +27,12 @@ act on repeat infringement; policy text does not perform those tasks automatical
 
 Edit `src/constants/legalDocuments.json` and run `npm run legal:build` to rebuild
 the matching public pages at `privacy-policy/terms/index.html` and
-`privacy-policy/copyright/index.html`. Deploy the `privacy-policy` folder to the
-existing website so `/terms/` and `/copyright/` are publicly reachable. Bump
-`LEGAL_VERSION` in `src/stores/legalAgreementStore.ts` for material changes that
+`privacy-policy/copyright/index.html`. The account-deletion request page is at
+`privacy-policy/delete-account/index.html` and is linked from the Profile screen.
+Deploy the `privacy-policy` folder to the existing website so `/terms/`,
+`/copyright/`, and `/delete-account/` are publicly reachable. Use
+`https://recipeflow.top/delete-account/` as the Google Play account deletion URL.
+Bump `LEGAL_VERSION` in `src/stores/legalAgreementStore.ts` for material changes that
 require renewed acknowledgment. See [the release checks](docs/content-rights-release.md)
 for provider licenses, hosting, and App Store Connect settings still requiring review.
 
@@ -165,7 +168,7 @@ approval to rejoin. Apply `20261014074008_require_crew_join_approval.sql` with
 `supabase db push --linked` before using this flow.
 
 1. **Collaborative Turn-Based Writers Room**:
-   - **Friend-Scene:** An intro, four 5-second scenes, and an outro make a
+   - **Crew-Scene:** An intro, four 5-second scenes, and an outro make a
      25-second movie. The backend reserves each scene for a crew member when
      the movie is created. Reserved directors can render scenes independently,
      in any order. Each scene starts with one empty prompt field and optional **Fill Hint**. AI
@@ -391,7 +394,7 @@ persistent `background_jobs` records and a Modal worker. Once the crew page show
 Processing, users can switch apps or close DirectMemoir. Modal monitors the work
 and saves the results without the phone. Returning to the app refreshes the
 story, artwork, scene clips, and final cut from Supabase. Movie setup saves its
-story plan first, then generates the intro/outro JPEGs in parallel. Failures
+story plan first, then queues the intro/outro JPEGs after the first successful scene render. Failures
 remain visible in the crew page, with retries for story setup and pictures.
 
 Apply `20261017092303_persistent_background_jobs.sql` before deploying this release:
@@ -447,35 +450,36 @@ Movies can be stitched as soon as any scene has finished rendering, including
 one-, two-, and three-scene cuts. Each rendered scene and the final cut can be
 exported directly without an additional credit charge. New final stitches have
 no DirectMemoir watermark. Older watermarked cuts can be re-stitched to produce
-a clean final cut while their source clips are available. Scene 1 must finish
-rendering before deleting a movie or creating the next one.
+a clean final cut while their source clips are available. Empty short movies can be deleted before rendering a scene. Scene 1 must finish
+rendering before creating the next movie.
 
-New movies use Friend-Scene only. The New Movie modal accepts a plot, and one
+New movies use Crew-Scene only. The New Movie modal accepts a plot, and one
 `gpt-5.6-luna` call returns an original title and four scene ideas. A second
 call derives a short outro lesson from those scenes during movie creation. The `micro_scene_stories.movie_analysis` JSON stores this response
 per movie. Existing Micro-Scene records remain readable.
 
-Fal.ai's `fal-ai/flux/schnell` generates a 16:9 scenery-only intro image and
-an outro image from the saved lesson together during movie creation. If either
-image fails, it can be retried immediately; saving Scene 4 preserves an existing outro. Each scene editor starts
+When “Include Intro and Outro pictures” is checked, Fal.ai's
+`fal-ai/flux/schnell` generates a 16:9 scenery-only intro image and an outro
+image from the saved lesson after the first successful scene render. Movie creation
+saves the story without generating pictures. Unchecked movies skip both image jobs. If either requested image fails, it can be retried; saving Scene 4 preserves an existing outro. Each scene editor starts
 with one empty prompt field and can fill it with hints. Scene videos use Fal.ai
 MiniMax H3 Max Turbo image-to-video for a 5-second shot, referencing the intro
 image. FLUX.1 schnell generates the intro and outro still images.
 Each newly rendered scene, from Scene 1 through Scene 4, includes a short English
-AI voiceover based on that scene's submitted prompt. Friend-Scene direction and
+AI voiceover based on that scene's submitted prompt. Crew-Scene direction and
 the narration script are written together in the same `gpt-5.6-luna` request.
 Scripts are limited to ten words and 100 characters and moderated before rendering.
 The Modal worker uses the OpenAI Realtime WebSocket API with
 `gpt-realtime-2.1-mini` and the same `cedar` narrator voice for every scene.
 It removes the provider's soundtrack, fits the complete voiceover to the actual
 clip duration without cutting video, and embeds it in the saved MP4. Scene exports
-use that file directly. Final stitches preserve the voiceovers in scene order,
-with silent intro/outro cards; any separately selected soundtrack is mixed quietly
+use that file directly. Final stitches preserve the voiceovers in scene order;
+when selected, silent intro/outro cards are added. Any separately selected soundtrack is mixed quietly
 under the narration. Existing scenes receive narration only when re-rendered.
 Intro pictures always show the inside of a physical establishment suited to the plot. Intro/outro images are removed by scheduled
 cleanup seven days after each image's upload, including unused retakes.
 Preview modals show independently scrollable prompts below their media.
-The FFmpeg worker includes both images as two-second title and lesson cards
+When selected, the FFmpeg worker includes both images as two-second title and lesson cards
 in the final cut. Configure `OPENAI_API_KEY`, `FAL_KEY`, and the R2 secrets for
 `micro-scene-story`. Run `supabase db push` before deploying the updated
 functions to apply the movie analysis migration.
@@ -529,7 +533,7 @@ table.
   with the same invite message.
 - Clicking the deep link opens CineRelay directly to that room's lobby.
 
-## Friend-Scene rollout
+## Crew-Scene rollout
 
 Apply the migrations through
 `20261008150000_auto_reserve_movie_scenes.sql`, then deploy
@@ -538,5 +542,14 @@ The database assigns Scene 1 to the movie creator and rotates the remaining
 scenes through current crew members. Deleting a movie clears its reservations;
 when a member leaves, their unfinished scenes move to the remaining crew.
 Existing Micro-Scenes and saved Friends Highlights remain readable.
-Friend-Scene uses the existing OpenAI and Fal credentials and one credit per
+Crew-Scene uses the existing OpenAI and Fal credentials and one credit per
 scene render or retake.
+
+
+Carousel retention follows each media expiry: expired scene and final-cut cards
+are hidden, and picture cards disappear when their images expire. New picture
+storage keys record the upload time so retakes get their own seven-day lifetime.
+The short movie list refreshes at expiry and every minute; movies with only
+expired videos are removed from the list and local cache, while a live final
+cut keeps its movie available. Movies without any renders keep their existing
+empty-movie retention period.

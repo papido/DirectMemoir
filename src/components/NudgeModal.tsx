@@ -75,7 +75,7 @@ export const NudgeModal: React.FC<NudgeModalProps> = ({
   const effectiveTitle = movieTitle?.trim() || room.title;
   const effectiveProjectType = projectType || room.project_type || 'friend_scene';
   const sceneSeconds = 5;
-  const formatLabel = effectiveProjectType === 'friend_scene' ? 'Friend-Scene' :
+  const formatLabel = effectiveProjectType === 'friend_scene' ? 'Crew-Scene' :
     effectiveProjectType === 'friends_highlights' ? 'Friends Highlights' : 'Micro-Scene';
   const targetName = selectedMember?.profile?.username;
   const senderName = currentUser?.username;

@@ -143,11 +143,11 @@ RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.project_type NOT IN ('micro_scene', 'friend_scene') THEN
-      RAISE EXCEPTION 'Choose Micro-Scene or Friend-Scene' USING ERRCODE = '23514';
+      RAISE EXCEPTION 'Choose Micro-Scene or Crew-Scene' USING ERRCODE = '23514';
     END IF;
   ELSIF OLD.project_type IS DISTINCT FROM NEW.project_type
     AND NEW.project_type NOT IN ('micro_scene', 'friend_scene') THEN
-    RAISE EXCEPTION 'Choose Micro-Scene or Friend-Scene' USING ERRCODE = '23514';
+    RAISE EXCEPTION 'Choose Micro-Scene or Crew-Scene' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END;

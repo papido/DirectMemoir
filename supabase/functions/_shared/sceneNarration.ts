@@ -13,7 +13,7 @@ export function validateSceneNarration(value: unknown): string {
   return text;
 }
 
-/** Legacy scene formats do not have the combined Friend-Scene direction call. */
+/** Legacy scene formats do not have the combined Crew-Scene direction call. */
 export async function generateSceneNarration(
   key: string,
   scenePrompt: string,

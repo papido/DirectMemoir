@@ -76,9 +76,12 @@ test('logging out cancels deferred purchase identity syncing', async () => {
 const pack = { identifier: '4cred', credits: 4 };
 test('iOS credit packs prefer the App Store IDs used by current purchases', async () => {
   const f = client();
-  assert.equal(f.store.CREDIT_PACKAGES[0].identifier, 'directmemoir_4_credits');
-  assert.equal(f.store.CREDIT_PACKAGES[1].identifier, 'directmemoir_7_credits');
-  assert.equal(f.store.CREDIT_PACKAGES[2].identifier, 'directmemoir_16_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[0].identifier, 'directmemoir_2_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[0].credits, 2);
+  assert.equal(f.store.CREDIT_PACKAGES[0].priceString, '$0.99');
+  assert.equal(f.store.CREDIT_PACKAGES[1].identifier, 'directmemoir_4_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[2].identifier, 'directmemoir_7_credits');
+  assert.equal(f.store.CREDIT_PACKAGES[3].identifier, 'directmemoir_16_credits');
   let purchasedId;
   f.purchases.getOfferings = async () => ({ current: { availablePackages: [
     { product: { identifier: '4cred' } },
@@ -89,14 +92,21 @@ test('iOS credit packs prefer the App Store IDs used by current purchases', asyn
     return { transaction: { transactionIdentifier: 'tx-1' } };
   };
   await f.store.setupRevenueCat();
-  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[0])).success, true);
+  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[1])).success, true);
   assert.equal(purchasedId, 'directmemoir_4_credits');
 
   f.purchases.getOfferings = async () => ({ current: { availablePackages: [
     { product: { identifier: '4cred' } },
   ] } });
-  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[0])).success, true);
+  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[1])).success, true);
   assert.equal(purchasedId, '4cred');
+
+  f.purchases.getOfferings = async () => ({ current: { availablePackages: [
+    { product: { identifier: 'directmemoir_2_credits' } },
+  ] } });
+  await f.store.setupRevenueCat();
+  assert.equal((await f.store.purchaseCreditPackage(f.store.CREDIT_PACKAGES[0])).credits, 2);
+  assert.equal(purchasedId, 'directmemoir_2_credits');
 });
 test('missing/test/wrong-platform keys disable release purchases', async () => {
   for (const key of ['', 'test_fake', 'goog_wrong']) {
@@ -145,6 +155,9 @@ test('webhook fails closed and filters unpaid, unknown, and sandbox events', asy
   assert.equal((await f.send(event)).status, 200);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0][0], 'grant_revenuecat_purchase');
+  assert.equal((await f.send({ ...event, product_id: 'directmemoir_2_credits', transaction_id: 'tx-2' })).status, 200);
+  assert.equal((await f.send({ ...event, product_id: '2cred', transaction_id: 'tx-3' })).status, 200);
+  assert.equal(f.calls.length, 3);
 });
 test('sandbox backend accepts sandbox and ignores production', async () => {
   const f = webhook({ REVENUECAT_PURCHASE_ENVIRONMENT: 'SANDBOX' });

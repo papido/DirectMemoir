@@ -1806,7 +1806,7 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
             {currentProjectType === "friends_highlights"
               ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • Friends Highlights`
               : currentProjectType === "friend_scene"
-                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 5}s Friend-Scene`
+                ? `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 5}s Crew-Scene`
                 : `Scene ${Math.min(maxTurns, currentTurnIndex)} of ${maxTurns} • ${maxTurns * sceneSeconds + 5}s Micro-Scene`}
           </Text>
         </View>

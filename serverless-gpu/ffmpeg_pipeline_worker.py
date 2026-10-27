@@ -797,35 +797,38 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
     payload = job["payload"]
     kind = job["kind"]
     if kind in ("story", "intro", "outro"):
-        from concurrent.futures import ThreadPoolExecutor, as_completed
         base = {"roomId": job["room_id"], "movieId": job["movie_id"]}
         if kind == "story":
             save_progress("Writing your story…")
             invoke("micro-scene-story", {**payload, **base, "action": "create", "deferImages": True})
-            # The plan is now saved. Each image is a separate, retryable request.
-            save_progress("Generating intro and epilogue pictures…")
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = {
-                    pool.submit(invoke, "micro-scene-story", {**base, "action": action}): action
-                    for action in ("retry_intro", "retry_outro")
-                }
-                failures = []
-                for future in as_completed(futures):
-                    action = futures[future]
-                    try:
-                        future.result()
-                    except Exception as error:
-                        failures.append(str(error))
-                        save_progress(f"{action.removeprefix('retry_').capitalize()} picture failed; finishing the other picture…")
-                    else:
-                        other = "outro" if action == "retry_intro" else "intro"
-                        save_progress(f"{action.removeprefix('retry_').capitalize()} picture ready; finishing the {other} picture…")
-            if failures:
-                raise BackgroundJobFailure("Your story is saved, but a picture could not finish. " + failures[0])
+            save_progress("Story ready; pictures skipped." if payload.get("includeStoryCards") is False
+                          else "Story ready; pictures will start after the first scene render.")
         else:
             save_progress("Generating intro picture…" if kind == "intro" else "Generating epilogue picture…")
             invoke("micro-scene-story", {**base, "action": "retry_intro" if kind == "intro" else "retry_outro"})
         return {"story": read_story(), "success": True}
+
+    def finish_generation(response):
+        if kind == "scene":
+            # Image jobs have their own durable status/retry path. A picture
+            # admission failure must never turn a saved scene into a failed render.
+            try:
+                story = read_story()
+                if story and story.get("include_story_cards") is not False:
+                    from uuid import uuid4
+                    for image_kind in ("intro", "outro"):
+                        if story.get(f"{image_kind}_image_url"):
+                            continue
+                        try:
+                            invoke("background-jobs", {
+                                "requestId": str(uuid4()), "kind": image_kind,
+                                "payload": {"roomId": job["room_id"], "movieId": job["movie_id"]},
+                            })
+                        except Exception as error:
+                            print(f"Could not queue {image_kind} picture after scene render: {error}")
+            except Exception as error:
+                print(f"Could not check story pictures after scene render: {error}")
+        return response
 
     save_progress("Stitching your final movie…" if kind == "stitch" else f"Rendering Scene {job['scene_index']}…")
     deadline = time.monotonic() + 12 * 60
@@ -833,7 +836,7 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
     while time.monotonic() < deadline:
         record = read_generation()
         if record and record["status"] == "succeeded":
-            return record["response"]
+            return finish_generation(record["response"])
         if record and record["status"] == "refunded":
             result = record.get("response") or {}
             raise BackgroundJobFailure(result.get("error", "Generation failed. Please retry."), result)
@@ -845,7 +848,7 @@ def execute_background_job(job, invoke, read_generation, save_progress, read_sto
             try:
                 response = invoke("orchestrate-media", {**payload, "requestId": job["id"]})
                 if response.get("success") is True:
-                    return response
+                    return finish_generation(response)
             except BackgroundJobFailure:
                 raise
             except Exception:

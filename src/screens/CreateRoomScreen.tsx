@@ -186,7 +186,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           <View style={styles.iconWrap}>
             <Film size={16} color="#8B5CF6" />
           </View>
-          <Text style={styles.headerTitle}>New Friend-Scene Crew</Text>
+          <Text style={styles.headerTitle}>New Crew-Scene Crew</Text>
         </View>
       </View>
 
@@ -204,7 +204,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
               style={[styles.projectTypeBadge, styles.badgeMicroScene]}
             >
               <Film size={14} color="#FFF" />
-              <Text style={styles.projectTypeBadgeText}>Friend-Scene Mode</Text>
+              <Text style={styles.projectTypeBadgeText}>Crew-Scene Mode</Text>
             </View>
           </View>
 
@@ -499,7 +499,7 @@ export const CreateRoomScreen: React.FC<CreateRoomScreenProps> = ({
           {isLoading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={styles.submitBtnText}>Create Friend-Scene Crew</Text>
+            <Text style={styles.submitBtnText}>Create Crew-Scene Crew</Text>
           )}
         </TouchableOpacity>
       </ScrollView>

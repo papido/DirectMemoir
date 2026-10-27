@@ -48,7 +48,7 @@ test('four crew members can join; the fifth is rejected by RPC and direct writes
   } finally { await db.close(); }
 });
 
-test('Friend-Scene persists its format and clips; any card requires an authenticated crew claim', async () => {
+test('Crew-Scene persists its format and clips; any card requires an authenticated crew claim', async () => {
   const db = await database();
   try {
     await db.query("insert into story_rooms(id,created_by,project_type) values($1,$2,'friend_scene')", [room, people[0]]);
@@ -57,7 +57,7 @@ test('Friend-Scene persists its format and clips; any card requires an authentic
     await db.query("insert into micro_scene_stories(room_id,movie_id) values($1,'legacy')", [room]);
     assert.equal((await db.query("select project_type from micro_scene_stories where movie_id='legacy'")).rows[0].project_type, 'micro_scene');
     await assert.rejects(db.query("update micro_scene_stories set project_type='invalid'"), /check constraint/);
-    await assert.rejects(db.query("update story_rooms set project_type='friends_highlights'"), /Choose Micro-Scene or Friend-Scene/);
+    await assert.rejects(db.query("update story_rooms set project_type='friends_highlights'"), /Choose Micro-Scene or Crew-Scene/);
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [people[1]]);
     assert.equal((await db.query("select claim_scene($1,4,$2,'Friend') as result", [room, people[1]])).rows[0].result.success, true);
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [people[0]]);

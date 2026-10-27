@@ -139,32 +139,50 @@ class BackgroundWorkerTests(unittest.TestCase):
                 lambda: {"status": "refunded", "response": {"error": "Timed out", "code": "generation_timeout_refunded"}}, lambda _: None, lambda: None)
         self.assertEqual(error.exception.result["code"], "generation_timeout_refunded")
 
-    def test_story_plan_is_saved_before_both_independent_images(self):
+    def test_story_creation_defers_all_pictures_until_a_scene_succeeds(self):
         calls = []
-        progress = []
-        def invoke(name, body):
-            calls.append(body)
-            if len(calls) == 1:
-                self.assertEqual(body["action"], "create")
-                self.assertTrue(body["deferImages"])
-            return {}
-        result = worker.execute_background_job(self.job("story"), invoke, lambda: None, progress.append,
-            lambda: {"intro_image_url": "intro.jpg", "outro_image_url": "outro.jpg"})
-        self.assertEqual({call["action"] for call in calls[1:]}, {"retry_intro", "retry_outro"})
-        self.assertEqual(result["story"]["outro_image_url"], "outro.jpg")
-        self.assertTrue(any("Intro picture ready" in message for message in progress))
-        self.assertTrue(any("Outro picture ready" in message for message in progress))
+        result = worker.execute_background_job(self.job("story"),
+            lambda name, body: calls.append((name, body)) or {}, lambda: None, lambda _: None,
+            lambda: {"include_story_cards": True, "intro_image_url": None, "outro_image_url": None})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["action"], "create")
+        self.assertTrue(calls[0][1]["deferImages"])
+        self.assertTrue(result["success"])
 
-    def test_one_failed_picture_does_not_prevent_the_other_from_finishing(self):
+    def test_successful_scene_queues_both_pictures_as_independent_jobs(self):
+        calls = []
+        result = worker.execute_background_job(self.job(),
+            lambda name, body: calls.append((name, body)) or {"success": True},
+            lambda: {"status": "succeeded", "response": {"success": True, "blockVideoUrl": "scene.mp4"}},
+            lambda _: None, lambda: {"include_story_cards": True})
+        self.assertEqual({body["kind"] for _, body in calls}, {"intro", "outro"})
+        self.assertTrue(all(name == "background-jobs" for name, _ in calls))
+        self.assertEqual(result["blockVideoUrl"], "scene.mp4")
+
+    def test_unchecked_movies_never_queue_pictures_after_success(self):
+        calls = []
+        worker.execute_background_job(self.job(), lambda *args: calls.append(args),
+            lambda: {"status": "succeeded", "response": {"success": True}}, lambda _: None,
+            lambda: {"include_story_cards": False})
+        self.assertEqual(calls, [])
+
+    def test_existing_picture_is_not_queued_again(self):
+        calls = []
+        worker.execute_background_job(self.job(), lambda name, body: calls.append(body) or {},
+            lambda: {"status": "succeeded", "response": {"success": True}}, lambda _: None,
+            lambda: {"include_story_cards": True, "intro_image_url": "intro.jpg"})
+        self.assertEqual([body["kind"] for body in calls], ["outro"])
+
+    def test_picture_admission_failure_preserves_successful_scene(self):
         calls = []
         def invoke(name, body):
-            calls.append(body["action"])
-            if body["action"] == "retry_intro":
-                raise worker.BackgroundJobFailure("Image provider unavailable")
-            return {}
-        with self.assertRaisesRegex(worker.BackgroundJobFailure, "story is saved"):
-            worker.execute_background_job(self.job("story"), invoke, lambda: None, lambda _: None, lambda: None)
-        self.assertIn("retry_outro", calls)
+            calls.append(body["kind"])
+            raise worker.BackgroundJobFailure("Image queue unavailable")
+        result = worker.execute_background_job(self.job(), invoke,
+            lambda: {"status": "succeeded", "response": {"success": True, "blockVideoUrl": "scene.mp4"}},
+            lambda _: None, lambda: {"include_story_cards": True})
+        self.assertEqual(calls, ["intro", "outro"])
+        self.assertEqual(result["blockVideoUrl"], "scene.mp4")
 
 
 if __name__ == "__main__":

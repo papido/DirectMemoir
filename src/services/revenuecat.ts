@@ -41,7 +41,8 @@ function hasValidPurchaseKey(): boolean {
 let isConfigured = false;
 let configuredUserId: string | null = null;
 let deferredUserId: string | null = null;
-let identitySubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+let identitySubscription: ReturnType<typeof AppState.addEventListener> | null =
+  null;
 
 function clearDeferredIdentity() {
   deferredUserId = null;
@@ -51,6 +52,7 @@ function clearDeferredIdentity() {
 
 const CREDIT_PRODUCT_IDS: Record<number, { appStore: string; other: string }> =
   {
+    2: { appStore: "directmemoir_2_credits", other: "2cred" },
     4: { appStore: "directmemoir_4_credits", other: "4cred" },
     7: { appStore: "directmemoir_7_credits", other: "7cred" },
     16: { appStore: "directmemoir_16_credits", other: "16cred" },
@@ -64,10 +66,19 @@ const preferredCreditProductId = (credits: number): string => {
 // Pre-defined credit packages for consumable in-app purchases
 export const CREDIT_PACKAGES: CreditPackage[] = [
   {
+    id: "pack_mini",
+    identifier: preferredCreditProductId(2),
+    title: "Mini Pack (2 Credits)",
+    subtitle: "2 Scenes",
+    credits: 2,
+    priceString: "$0.99",
+    popular: false,
+  },
+  {
     id: "pack_pocket",
     identifier: preferredCreditProductId(4),
     title: "Pocket Pack (4 Credits)",
-    subtitle: "1 Full Film",
+    subtitle: "1 Full Film (4 scenes)",
     credits: 4,
     priceString: "$1.99",
     popular: false,

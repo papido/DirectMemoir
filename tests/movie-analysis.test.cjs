@@ -72,7 +72,7 @@ function storyService() {
         return { data: saved };
       };
       const query = {
-        select: () => query, eq: () => query,
+        select: () => query, eq: () => query, is: () => query,
         insert: (value) => { operation = 'insert'; payload = value; return query; },
         update: (value) => { operation = 'update'; payload = value; return query; },
         single: run, maybeSingle: run,
@@ -120,7 +120,7 @@ function storyService() {
   };
 }
 
-test('one Friend-Scene analysis supplies four scenes and the lesson; intro and outro are generated at creation', async () => {
+test('one Crew-Scene analysis saves the plan and defers pictures until a rendered scene', async () => {
   const service = storyService();
   const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn together.' };
   assert.equal((await service.send(create)).status, 200);
@@ -135,6 +135,13 @@ test('one Friend-Scene analysis supplies four scenes and the lesson; intro and o
   assert.match(request.messages[1].content, /Four friends explore Saturn/);
   assert.deepEqual(JSON.parse(JSON.stringify(service.saved().movie_analysis)), movie);
   assert.equal(service.saved().created_by, owner);
+  assert.equal(service.saved().intro_image_url, null);
+  assert.equal(service.saved().outro_image_url, null);
+  assert.equal(service.calls.fal.length, 0);
+  assert.equal((await service.send({ action: 'retry_intro' })).status, 409);
+  service.saved().scene_clips = { 2: { clip_video_url: 'scene2.mp4' } };
+  assert.equal((await service.send({ action: 'retry_intro' })).status, 200);
+  assert.equal((await service.send({ action: 'retry_outro' })).status, 200);
   assert.ok(service.saved().intro_image_url);
   assert.ok(service.saved().outro_image_url);
   assert.equal(service.saved().epilogue, movie.outro_moral);
@@ -146,10 +153,8 @@ test('one Friend-Scene analysis supplies four scenes and the lesson; intro and o
   }
   assert.equal(service.calls.fal[0].image_size, 'landscape_16_9');
   assert.match(service.calls.fal[0].prompt, /environment-only/);
-  assert.match(service.calls.fal[0].prompt, /inside a physical establishment/);
-  assert.match(service.calls.fal[0].prompt, /visible walls, a ceiling/);
+  assert.match(service.calls.fal[0].prompt, /Four friends explore Saturn/);
   assert.doesNotMatch(service.calls.fal[0].prompt, /Intro hook/);
-  assert.equal(client.introImageGenerationPrompt(service.saved()), service.calls.fal[0].prompt);
   assert.equal(client.outroImageGenerationPrompt(service.saved()), service.calls.fal[1].prompt);
   assert.equal((await service.send(create)).status, 200);
   assert.equal(service.calls.openai.length, 1);
@@ -184,6 +189,8 @@ test('background movie setup persists the complete story before requesting artwo
   assert.equal(service.saved().intro_image_url, null);
   assert.equal(service.saved().outro_image_url, null);
   assert.equal(service.calls.fal.length, 0);
+  assert.equal((await service.send({ action: 'retry_outro' })).status, 409);
+  service.saved().scene_clips = { 4: { clip_video_url: 'scene4.mp4' } };
   await service.send({ action: 'retry_outro' });
   assert.ok(service.saved().outro_image_url);
   assert.equal(service.saved().intro_image_url, null);
@@ -192,11 +199,14 @@ test('background movie setup persists the complete story before requesting artwo
   assert.doesNotMatch(service.calls.fal[0].prompt, /Love transcends time and space/);
 });
 
-test('a failed initial outro preserves the intro and lesson and can be retried before any scene', async () => {
+test('a failed outro after a rendered scene preserves the intro and can be retried', async () => {
   const service = storyService();
   service.failOutro(true);
   const created = await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends explore Saturn.' });
   assert.equal(created.status, 200);
+  service.saved().scene_clips = { 1: { clip_video_url: 'scene1.mp4' } };
+  assert.equal((await service.send({ action: 'retry_intro' })).status, 200);
+  assert.equal((await service.send({ action: 'retry_outro' })).status, 502);
   assert.ok(service.saved().intro_image_url);
   assert.equal(service.saved().outro_image_url, null);
   assert.equal(service.saved().epilogue, movie.outro_moral);
@@ -208,6 +218,15 @@ test('a failed initial outro preserves the intro and lesson and can be retried b
   assert.equal(service.calls.fal.length, 3);
 });
 
+
+test('unchecked movies skip picture providers even after a scene render', async () => {
+  const service = storyService();
+  await service.send({ action: 'create', projectType: 'friend_scene', storyPlot: 'A journey.', includeStoryCards: false });
+  service.saved().scene_clips = { 1: { clip_video_url: 'scene1.mp4' } };
+  assert.equal((await service.send({ action: 'retry_intro' })).status, 200);
+  assert.equal((await service.send({ action: 'retry_outro' })).status, 200);
+  assert.equal(service.calls.fal.length, 0);
+});
 
 test('card edits record the authenticated editor independently and cannot forge or reclaim attribution', async () => {
   const service = storyService();
@@ -249,7 +268,7 @@ test('micro-scene count preserves legacy movies and enables four scenes for new 
   assert.equal(movieSceneCount('friends_highlights', 6), 6);
 });
 
-test('new movies require a crew session and a Friend-Scene plot', async () => {
+test('new movies require a crew session and a Crew-Scene plot', async () => {
   const service = storyService();
   const create = { action: 'create', projectType: 'friend_scene', storyPlot: 'Four friends go on a trip.' };
   assert.equal((await service.send(create, false)).status, 401);
@@ -342,24 +361,25 @@ test('four-scene migration snapshots scene count and completes the primary turn 
 });
 
 
-test('Friend-Scene saves any scene first and preserves simple input', async () => {
+test('Crew-Scene saves any scene first and preserves simple input', async () => {
   const service = storyService();
   const create = await service.send({ action: 'create', storyPlot: 'A weekend together', projectType: 'friend_scene' });
   assert.equal(create.status, 200);
   assert.equal(service.saved().project_type, 'friend_scene');
-  assert.match(service.calls.fal[0].prompt, /No humans or animals/);
+  assert.equal(service.calls.fal.length, 0);
   const prompt = 'The friend on the left says, "Jom, kita pergi!"';
   const scene4 = await service.send({ action: 'scene', scene: 4, prompt });
   assert.equal(scene4.status, 200);
   assert.equal(service.saved().scene_inputs['4'], prompt);
-  assert.ok(service.saved().outro_image_url);
+  assert.equal(service.saved().outro_image_url, null);
+  assert.equal(service.calls.fal.length, 0);
   assert.equal((await service.send({ action: 'scene', scene: 2, prompt: 'The friends laugh.' })).status, 200);
   assert.equal(service.saved().scene_inputs['1'], undefined);
   assert.equal(service.calls.openai.length, 1);
   assert.equal(loadTs('src/utils/movieScenes.ts').movieSceneCount('friend_scene'), 4);
 });
 
-test('Friend-Scene expansion writes a separate short voiceover while preserving the solo action and locked setting', async () => {
+test('Crew-Scene expansion writes a separate short voiceover while preserving the solo action and locked setting', async () => {
   const { expandFriendScenePrompt, sceneBackgroundLock } = promptTools;
   const original = 'C1, the friend on the left, says "Jom, kita pergi!" while C2 waves.';
   const soloScene = 'C1 faces the camera and says "Come on, let us go!"';

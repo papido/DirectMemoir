@@ -23,9 +23,11 @@ approval.
 ## Before submission
 
 1. Publish the entire `privacy-policy` folder to the existing Cloudflare Pages
-   website. Verify the homepage, `/terms/`, and `/copyright/` without login on a
-   physical phone. Regenerate the two pages with `npm run legal:build` after each
-   content edit. The implementation does not deploy these files automatically.
+   website. Verify the homepage, `/terms/`, `/copyright/`, and `/delete-account/`
+   without login on a physical phone. Use
+   `https://recipeflow.top/delete-account/` as the Google Play account deletion
+   URL. Regenerate the Terms and Copyright pages with `npm run legal:build` after
+   content edits. The implementation does not deploy these files automatically.
 2. Put the public Privacy Policy URL in App Store Connect, complete truthful App
    Privacy disclosures, and review the Content Rights answer against actual
    licenses. Service terms do not replace Apple's standard app EULA unless you

@@ -2,8 +2,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 const products = new Set([
-  "4cred", "7cred", "16cred",
-  "directmemoir_4_credits", "directmemoir_7_credits", "directmemoir_16_credits",
+  "2cred", "4cred", "7cred", "16cred",
+  "directmemoir_2_credits", "directmemoir_4_credits", "directmemoir_7_credits", "directmemoir_16_credits",
   "cinerelay_1_film", "cinerelay_5_films", "cinerelay_15_films",
 ]);
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), {

@@ -366,7 +366,7 @@ export async function deleteSceneClips(params: StorageDeletePrefixParams): Promi
   return deletedCount;
 }
 
-/** Delete stitched master files 90 days after upload, including non-primary movies. */
+/** Delete stitched master files 30 days after upload, including non-primary movies. */
 export async function deleteExpiredMasterCuts(
   cutoff: Date,
   protectedKeys: ReadonlySet<string> = new Set(),

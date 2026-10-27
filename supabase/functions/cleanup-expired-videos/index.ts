@@ -3,7 +3,7 @@
 // Supabase Deno Edge Function: cleanup-expired-videos
 // Enforces lifecycle policies across Cloudflare R2 and Supabase Storage:
 // 1. Source scene clips in both modes: deleted 7 days after the latest generation.
-// 2. Stitched master cuts expire 90 days after stitching.
+// 2. Stitched master cuts expire 30 days after stitching.
 // 3. Deletes expired media from Cloudflare R2 and Supabase Storage.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
@@ -15,7 +15,7 @@ import {
   isR2Configured,
 } from "../_shared/r2Storage.ts";
 
-const MASTER_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+const MASTER_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
 function masterKeyFromUrl(value: unknown, roomId: string): string | null {
   if (typeof value !== "string" || !/^https?:\/\//.test(value)) return null;
@@ -169,7 +169,7 @@ Deno.serve(async (req: Request) => {
         })
         .eq("id", room.id);
       if (clearError) throw clearError;
-      deletedPaths.push(`rooms/${room.id} (90-day master)`);
+      deletedPaths.push(`rooms/${room.id} (30-day master)`);
     }
 
     return new Response(
