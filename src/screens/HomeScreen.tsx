@@ -33,6 +33,7 @@ import { defaultDirectorAvatarUrl } from "../constants/avatar";
 
 interface HomeScreenProps {
   onOpenCreate: () => void;
+  onOpenDirectScene: () => void;
   onOpenCrew?: (openCreate?: boolean) => void;
   onOpenCrewRoom?: (roomId: string) => void;
   onOpenRoom: (room: StoryRoom) => void;
@@ -42,6 +43,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCreate,
+  onOpenDirectScene,
   onOpenCrew,
   onOpenCrewRoom,
   onOpenRoom,
@@ -294,10 +296,58 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Text style={styles.heroBadgeText}>AI CINEMA STUDIO</Text>
             </View>
 
+            <TouchableOpacity
+              style={[styles.modeToggleTab, styles.soloSceneOption]}
+              onPress={onOpenDirectScene}
+              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityLabel="Open Solo-Scene to direct one scene on your own"
+            >
+              <View style={[styles.modeIconWrap, styles.soloSceneIconWrap]}>
+                <Sparkles size={16} color={THEME.colors.background} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <Text
+                    style={[styles.modeToggleTabText, styles.soloSceneTitle]}
+                  >
+                    Solo-Scene
+                  </Text>
+                  <View style={styles.durationBadge}>
+                    <Text style={styles.durationBadgeText}>5s</Text>
+                  </View>
+                </View>
+                <Text
+                  style={[styles.modeToggleSubText, styles.soloSceneSubText]}
+                >
+                  Direct one scene on your own.
+                </Text>
+              </View>
+              <ArrowRight size={17} color={THEME.colors.background} />
+            </TouchableOpacity>
+
             <View style={styles.modeToggleCol}>
-              <View style={[styles.modeToggleTab, styles.modeToggleTabActive]}>
-                <View style={[styles.modeIconWrap, styles.modeIconWrapActive]}>
-                  <Clapperboard size={16} color="#FFF" />
+              <TouchableOpacity
+                style={[styles.modeToggleTab, styles.crewSceneOption]}
+                onPress={() => {
+                  if (onOpenCrew) {
+                    onOpenCrew(userRooms.length === 0);
+                  } else {
+                    onOpenCreate();
+                  }
+                }}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel="Open Crew-Scene creation with friends"
+              >
+                <View style={[styles.modeIconWrap, styles.crewSceneIconWrap]}>
+                  <Clapperboard size={16} color={THEME.colors.background} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <View
@@ -308,10 +358,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     }}
                   >
                     <Text
-                      style={[
-                        styles.modeToggleTabText,
-                        styles.modeToggleTabTextActive,
-                      ]}
+                      style={[styles.modeToggleTabText, styles.crewSceneTitle]}
                     >
                       Crew-Scene
                     </Text>
@@ -319,12 +366,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <Text style={styles.durationBadgeText}>25s</Text>
                     </View>
                   </View>
-                  <Text style={styles.modeToggleSubText}>
+                  <Text
+                    style={[styles.modeToggleSubText, styles.crewSceneSubText]}
+                  >
                     Create an intro, four 5-second scenes, and an outro with
                     your friends.
                   </Text>
                 </View>
-              </View>
+                <ArrowRight size={17} color={THEME.colors.background} />
+              </TouchableOpacity>
             </View>
 
             <Text style={styles.heroTitle}>
@@ -334,21 +384,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               Make a 25-second movie with friends. Choose a scene and direct it
               with a simple prompt.
             </Text>
-
-            <TouchableOpacity
-              style={styles.createBtn}
-              onPress={() => {
-                if (onOpenCrew) {
-                  onOpenCrew(userRooms.length === 0);
-                } else {
-                  onOpenCreate();
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <Users size={18} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.createBtnText}>Start Crew-Scene (25s)</Text>
-            </TouchableOpacity>
           </View>
 
           {/* Crew Dispatch: Join Room & Assemble Crew */}
@@ -543,6 +578,21 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(139, 92, 246, 0.12)",
     borderColor: "#8B5CF6",
   },
+  soloSceneOption: {
+    marginBottom: 8,
+    backgroundColor: "#FDBA8C",
+    borderColor: "#FDBA8C",
+  },
+  soloSceneIconWrap: { backgroundColor: "rgba(11, 13, 19, 0.12)" },
+  soloSceneTitle: { color: THEME.colors.background },
+  soloSceneSubText: { color: "rgba(11, 13, 19, 0.72)" },
+  crewSceneOption: {
+    backgroundColor: "#A7F3D0",
+    borderColor: "#A7F3D0",
+  },
+  crewSceneIconWrap: { backgroundColor: "rgba(11, 13, 19, 0.12)" },
+  crewSceneTitle: { color: THEME.colors.background },
+  crewSceneSubText: { color: "rgba(11, 13, 19, 0.72)" },
   modeIconWrap: {
     width: 34,
     height: 34,
@@ -574,7 +624,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   durationBadgeText: {
-    color: "#A78BFA",
+    color: "#000000",
     fontSize: 10,
     fontWeight: "700",
   },

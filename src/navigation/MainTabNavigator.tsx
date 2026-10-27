@@ -99,6 +99,7 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
         {({ navigation }) => (
           <HomeScreen
             onOpenCreate={onOpenCreate}
+            onOpenDirectScene={() => onOpenDirectScene()}
             onOpenCrew={(openCreate) => {
               navigation.navigate("CrewTab", {
                 openCreate,
