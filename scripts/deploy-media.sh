@@ -36,6 +36,9 @@ npx --yes supabase functions deploy micro-scene-story --use-api --yes
 echo "Deploying durable background job admission..."
 npx --yes supabase functions deploy background-jobs --use-api --yes
 
+echo "Deploying Solo scene admission and feed..."
+npx --yes supabase functions deploy solo-scenes --use-api --yes
+
 echo "Deploying Supabase delete-short-movie function..."
 npx --yes supabase functions deploy delete-short-movie --use-api --yes
 

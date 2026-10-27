@@ -1982,13 +1982,13 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
           ) : (
             <View style={styles.singleLeadCharCard}>
               <Text style={[styles.modalSelectedSubText, { margin: 10 }]}>
-                Add a picture to use your likeness, or leave it empty and AI will
-                create a character from your scene prompt. Describe their
+                Add a picture to use your likeness, or leave it empty and AI
+                will create a character from your scene prompt. Describe their
                 appearance in your prompt. AI characters may look different
                 between scenes.
               </Text>
               {customIntroImage ? (
-                <View style={[styles.leadCharActiveRow, styles.ownPictureRow]}>
+                <View style={styles.leadCharActiveRow}>
                   <Image
                     source={{ uri: customIntroImage }}
                     style={styles.leadCharActiveThumb}
@@ -2325,7 +2325,14 @@ ${sDialogue ? `Dialogue (English, one speaker; translate if needed): "${sDialogu
               </>
             )}
           </TouchableOpacity>
-          <Text style={{ color: THEME.colors.textMuted, fontSize: 12, textAlign: "center", marginTop: 10 }}>
+          <Text
+            style={{
+              color: THEME.colors.textMuted,
+              fontSize: 12,
+              textAlign: "center",
+              marginTop: 10,
+            }}
+          >
             Your scene includes AI-generated narration based on your prompt.
           </Text>
           {referenceStage && (
@@ -2622,9 +2629,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-  },
-  ownPictureRow: {
-    marginTop: 10,
   },
   leadCharActiveThumb: {
     width: 64,

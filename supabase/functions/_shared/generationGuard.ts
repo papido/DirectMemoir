@@ -50,6 +50,16 @@ export async function handleMeteredGeneration(req: Request, db: any,
     body.exportWatermarked = body.exportWatermarked === true;
     if (body.exportClean && body.exportWatermarked) return reply(400, { error: "Choose one export type" });
     if (body.isFinal && (body.exportClean || body.exportWatermarked)) return reply(400, { error: "Invalid stitch request" });
+    if (room.is_solo === true) {
+      const { data: solo, error: soloError } = await db.from("solo_scenes").select("*")
+        .eq("id", room.id).eq("user_id", auth.user.id).maybeSingle();
+      if (soloError) throw soloError;
+      if (!solo || solo.generation_request_id !== body.requestId || body.isFinal || body.exportClean || body.exportWatermarked ||
+        body.movieId !== room.id || body.turnIndex !== 1) {
+        return reply(400, { error: "Solo generation must target its saved single scene." });
+      }
+      // The renderer reloads the saved Solo inputs after this admission check.
+    }
     const cost = body.isFinal || body.exportWatermarked ? 0 : 1;
     const admissionArgs = {
       p_request_id: body.requestId, p_user_id: auth.user.id, p_room_id: room.id, p_cost: cost,

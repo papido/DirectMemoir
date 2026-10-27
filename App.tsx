@@ -22,6 +22,7 @@ import { HomeScreen } from "./src/screens/HomeScreen";
 import { CreateRoomScreen } from "./src/screens/CreateRoomScreen";
 import { LobbyScreen } from "./src/screens/LobbyScreen";
 import { StoryRoomScreen } from "./src/screens/StoryRoomScreen";
+import { DirectSceneScreen } from "./src/screens/DirectSceneScreen";
 import { FilmPremiereScreen } from "./src/screens/FilmPremiereScreen";
 import { MainTabNavigator } from "./src/navigation/MainTabNavigator";
 import { DirectorProfileModal } from "./src/components/DirectorProfileModal";
@@ -29,11 +30,13 @@ import { PaywallModal } from "./src/components/PaywallModal";
 import { usePaywallStore } from "./src/stores/paywallStore";
 import { StoryRoom } from "./src/types";
 import { THEME } from "./src/constants/theme";
+import type { SoloSceneDraft } from "./src/types/solo";
 
 export type RootStackParamList = {
   MainTabs: undefined;
   Home: undefined;
   CreateRoom: undefined;
+  DirectScene: { draft?: SoloSceneDraft } | undefined;
   Lobby: { room: StoryRoom; openCheckInOnLoad?: boolean };
   StoryRoom: { room: StoryRoom; originTab?: "HomeTab" | "CrewTab" };
   FilmPremiere: { room: StoryRoom };
@@ -204,6 +207,9 @@ export default function App() {
               {({ navigation }) => (
                 <MainTabNavigator
                   onOpenCreate={() => navigation.navigate("CreateRoom")}
+                  onOpenDirectScene={(draft) =>
+                    navigation.navigate("DirectScene", { draft })
+                  }
                   onOpenRoom={(room, directToStory, originTab) => {
                     if (directToStory) {
                       navigation.navigate("StoryRoom", { room, originTab });
@@ -226,6 +232,19 @@ export default function App() {
                   onOpenProfileModal={() => {
                     setIsProfileOpen(true);
                   }}
+                />
+              )}
+            </Stack.Screen>
+
+            <Stack.Screen name="DirectScene">
+              {({
+                route,
+                navigation,
+              }: NativeStackScreenProps<RootStackParamList, "DirectScene">) => (
+                <DirectSceneScreen
+                  initialDraft={route.params?.draft}
+                  onBack={() => navigation.goBack()}
+                  onSceneSubmitted={() => navigation.goBack()}
                 />
               )}
             </Stack.Screen>

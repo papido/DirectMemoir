@@ -1,9 +1,10 @@
 import React, { useEffect } from "react";
-import { View, Text, StyleSheet, Platform } from "react-native";
+import { View, StyleSheet, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Home, Users, User, Flag, Laugh } from "lucide-react-native";
 import { HomeScreen } from "../screens/HomeScreen";
+import { SoloScreen } from "../screens/SoloScreen";
 import { CrewScreen } from "../screens/CrewScreen";
 import { ProfileScreen } from "../screens/ProfileScreen";
 import { ReportsScreen } from "../screens/ReportsScreen";
@@ -11,6 +12,7 @@ import { useAuthStore } from "../stores/authStore";
 import { useReportAdminStore } from "../stores/reportAdminStore";
 import { StoryRoom } from "../types";
 import { THEME } from "../constants/theme";
+import type { SoloSceneDraft } from "../types/solo";
 
 export type MainTabParamList = {
   HomeTab: undefined;
@@ -30,6 +32,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 interface MainTabNavigatorProps {
   onOpenCreate: () => void;
+  onOpenDirectScene: (draft?: SoloSceneDraft) => void;
   onOpenRoom: (
     room: StoryRoom,
     directToStory?: boolean,
@@ -41,6 +44,7 @@ interface MainTabNavigatorProps {
 
 export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
   onOpenCreate,
+  onOpenDirectScene,
   onOpenRoom,
   onOpenPremiere,
   onOpenProfileModal,
@@ -127,7 +131,12 @@ export const MainTabNavigator: React.FC<MainTabNavigatorProps> = ({
           ),
         }}
       >
-        {() => <View />}
+        {() => (
+          <SoloScreen
+            onOpenProfile={onOpenProfileModal}
+            onOpenDirectScene={onOpenDirectScene}
+          />
+        )}
       </Tab.Screen>
 
       <Tab.Screen

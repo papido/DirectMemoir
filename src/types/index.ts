@@ -80,6 +80,7 @@ export interface UserProfile {
 
 export interface StoryRoom {
   id: string;
+  is_solo?: boolean;
   invite_code?: string | null;
   title: string;
   story?: MicroSceneStory | null;

@@ -182,7 +182,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
         const stored = await AsyncStorage.getItem(storageKey);
         if (!isCurrentFetch()) return;
         if (stored) {
-          cachedRooms = JSON.parse(stored);
+          cachedRooms = (JSON.parse(stored) as StoryRoom[]).filter((room) => !room.is_solo);
           if (
             roomsCacheHydratedForUserId !== user.id &&
             Array.isArray(cachedRooms) &&
@@ -231,6 +231,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
             let query = supabase
               .from("story_rooms")
               .select("*")
+              .eq("is_solo", false)
               .order("created_at", { ascending: false });
 
             if (memberRoomIds.length > 0) {
@@ -316,7 +317,7 @@ export const useRoomStore = create<RoomState>((set, get) => {
           }
         });
 
-        const mergedRooms = Array.from(combinedMap.values()).sort((a, b) => {
+        const mergedRooms = Array.from(combinedMap.values()).filter((room) => !room.is_solo).sort((a, b) => {
           const dateA = new Date(a.created_at || 0).getTime();
           const dateB = new Date(b.created_at || 0).getTime();
           return dateB - dateA;

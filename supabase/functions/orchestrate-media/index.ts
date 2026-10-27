@@ -4,6 +4,7 @@ import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
 import { generateSceneNarration, sceneAudioFlags, SCENE_NARRATION_MODEL, SCENE_NARRATION_VOICE } from "../_shared/sceneNarration.ts";
 
 import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
+import { soloSceneRenderInput, soloVideoPrompt, type SavedSoloScene } from "../_shared/soloScene.ts";
 
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency and scene audio mapping,
@@ -25,6 +26,8 @@ const corsHeaders = {
 
 const NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE =
   "Do not generate background music or a musical score. Use natural in-scene ambience and sound effects.";
+const SOLO_SCENE_AUDIO_DIRECTIVE =
+  "Preserve any synchronized scene audio generated with the video. Do not mute or replace it. Do not add narration or voiceover.";
 
 export interface ReferenceComposition {
   kind: "person_composite";
@@ -354,7 +357,7 @@ async function generateMedia(req: Request): Promise<Response> {
       turnIndex,
       forceMock = false,
       room: bodyRoom,
-      turns: bodyTurns,
+      turns: suppliedTurns,
       isFinal = false,
     } = body;
     const targetMovieId = bodyMovieId || bodyRoom?.movie_id;
@@ -391,9 +394,20 @@ async function generateMedia(req: Request): Promise<Response> {
       }
     }
     const storedProjectType = room?.project_type;
+    const isSoloScene = room?.is_solo === true;
+    let soloScene: SavedSoloScene | null = null;
+    if (isSoloScene) {
+      const { data, error } = await supabase.from("solo_scenes").select("*")
+        .eq("id", roomId).eq("user_id", actor.user.id).maybeSingle();
+      if (error || !data || data.generation_request_id !== body.requestId || isFinal || turnIndex !== 1 || targetMovieId !== roomId) {
+        throw new Error("Solo generation must target its saved single scene.");
+      }
+      soloScene = data;
+    }
+    const bodyTurns = soloScene ? soloSceneRenderInput(soloScene).turns : suppliedTurns;
 
     // Merge with client-provided room data (client payload contains active movie settings)
-    if (bodyRoom) {
+    if (bodyRoom && !isSoloScene) {
       room = {
         ...(room || {}),
         ...bodyRoom,
@@ -434,7 +448,7 @@ async function generateMedia(req: Request): Promise<Response> {
     const sceneSeconds = 5;
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
-    const totalScenes = isFriendScene ? 4 : isFriendsHighlights
+    const totalScenes = isSoloScene ? 1 : isFriendScene ? 4 : isFriendsHighlights
       ? Number.isInteger(snapshotSceneCount) && snapshotSceneCount >= 1 && snapshotSceneCount <= 6
         ? snapshotSceneCount
         : 3
@@ -1039,7 +1053,7 @@ async function generateMedia(req: Request): Promise<Response> {
         throw new Error("The selected picture is unavailable. Choose it again or remove it to use an AI character.");
       }
     }
-    const backgroundLock = !isFriendsHighlights ? sceneBackgroundLock(sceneStory?.seed_text || "", Boolean(privateReferenceUrl)) : "";
+    const backgroundLock = !isFriendsHighlights && !isSoloScene ? sceneBackgroundLock(sceneStory?.seed_text || "", Boolean(privateReferenceUrl)) : "";
     const storyContext = movieAnalysis ? [
       `Movie: ${movieAnalysis.movie_title}`,
       `Intro hook: ${movieAnalysis.intro_hook}`,
@@ -1407,16 +1421,22 @@ async function generateMedia(req: Request): Promise<Response> {
         const friendDirection = isFriendScene
           ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch, Boolean(sceneStartingImage))
           : null;
-        sceneNarrationText = friendDirection?.narrationText || await generateSceneNarration(
-          openAiKey,
-          t.scene_text || [t.shot_1_subject, t.shot_1_action, t.shot_1_dialogue].filter(Boolean).join(". ") || movieScene?.video_prompt || "",
-          fetch,
-        );
-        const narrationSafety = await checkLayer2OpenAiModeration(sceneNarrationText, openAiKey);
-        if (!narrationSafety.passed) {
-          throw new Error("The generated scene narration did not pass the content check. Please try again.");
+        if (soloScene) {
+          sceneNarrationText = null;
+        } else {
+          sceneNarrationText = friendDirection?.narrationText || await generateSceneNarration(
+            openAiKey,
+            t.scene_text || [t.shot_1_subject, t.shot_1_action, t.shot_1_dialogue].filter(Boolean).join(". ") || movieScene?.video_prompt || "",
+            fetch,
+          );
+          const narrationSafety = await checkLayer2OpenAiModeration(sceneNarrationText, openAiKey);
+          if (!narrationSafety.passed) {
+            throw new Error("The generated scene narration did not pass the content check. Please try again.");
+          }
         }
-        const basePrompt = friendDirection
+        const basePrompt = soloScene
+          ? soloVideoPrompt(soloScene)
+          : friendDirection
           ? friendDirection.videoPrompt
           : movieAnalysis
           ? `${charAnchor}\n${storyContext ? `[Movie context: ${storyContext}]\n` : ""}${t.scene_text || movieScene?.video_prompt || ""}\nShow exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds, bystanders, or background people. Give the visible person one clear action beat. Avoid multi-step action.`.trim()
@@ -1435,13 +1455,13 @@ async function generateMedia(req: Request): Promise<Response> {
         );
 
         clipUrl = await renderFalMinimaxClip({
-          prompt: `${scenePrompt}\n\n${NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE}`,
+          prompt: `${scenePrompt}\n\n${soloScene ? SOLO_SCENE_AUDIO_DIRECTIVE : NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE}`,
           imageUrl: sceneStartingImage,
           requireImage: isFriendsHighlights || Boolean(sceneStartingImage),
           duration: sceneSeconds,
           label: `Scene ${overallSceneIdx} (${sceneSeconds}s Cut)`,
         });
-        if (clipUrl) {
+        if (clipUrl && !soloScene) {
           const muteResponse = await fetch(modalMuteVideoWebhook, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1829,7 +1849,7 @@ async function generateMedia(req: Request): Promise<Response> {
           const { error: inProgressRoomUpdateError } = await supabase
             .from("story_rooms")
             .update({
-              status: "in_progress",
+              status: isSoloScene ? "completed" : "in_progress",
               ...(isPrimaryMovie
                 ? {
                     last_frame_url: finalLastFrameUrl,

@@ -48,7 +48,7 @@ export async function handleBackgroundJob(req: Request): Promise<Response> {
       return reply({ error: "Invalid background job" }, 400);
     }
     const { data: room, error: roomError } = await db.from("story_rooms")
-      .select("id, created_by").eq("id", polledJob?.room_id || payload.roomId).maybeSingle();
+      .select("id, created_by, is_solo").eq("id", polledJob?.room_id || payload.roomId).maybeSingle();
     if (roomError) throw roomError;
     if (!room) return reply({ error: "Crew not found" }, 404);
     if (room.created_by !== auth.user.id) {
@@ -62,6 +62,15 @@ export async function handleBackgroundJob(req: Request): Promise<Response> {
     });
     if (moderation.error) throw moderation.error;
     if (moderation.data !== true) return reply({ error: "This account or crew is restricted" }, 403);
+    if (room.is_solo === true) {
+      const { data: solo, error } = await db.from("solo_scenes").select("generation_request_id")
+        .eq("id", room.id).eq("user_id", auth.user.id).maybeSingle();
+      if (error) throw error;
+      if (!solo || kind !== "scene" || solo.generation_request_id !== (polledJob?.id || input.requestId) ||
+        (!polledJob && (payload.movieId !== room.id || payload.turnIndex !== 1))) {
+        return reply({ error: "Solo projects can only render their saved single scene." }, 400);
+      }
+    }
     const sceneIndex = polledJob?.scene_index ?? (kind === "scene" ? Number(payload.turnIndex ?? payload.room?.target_scene_index) : 0);
     if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 6 || (kind === "scene" && !sceneIndex)) {
       return reply({ error: "Invalid scene" }, 400);

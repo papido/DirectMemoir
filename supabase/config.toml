@@ -26,6 +26,9 @@ verify_jwt = true
 [functions.background-jobs]
 verify_jwt = false
 
+[functions.solo-scenes]
+verify_jwt = false
+
 
 [functions.revenuecat-webhook]
 verify_jwt = false
