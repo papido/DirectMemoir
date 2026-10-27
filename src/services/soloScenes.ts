@@ -62,6 +62,7 @@ export async function submitSoloScene(
     title: draft.title,
     prompt: draft.prompt,
     style: draft.style,
+    dialogueLanguage: draft.dialogueLanguage,
   });
   if (!isCurrentAccount())
     throw new Error("Your account changed. Reopen Solo to generate.");

@@ -210,6 +210,7 @@ export const SoloScreen: React.FC<SoloScreenProps> = ({
                 title: item.title,
                 prompt: item.prompt,
                 style: item.style,
+                dialogueLanguage: item.dialogueLanguage,
               })
             }
             onDelete={() => {

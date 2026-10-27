@@ -20,6 +20,19 @@ const uuid = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const styles = new Set(["Cinematic", "Natural", "Dreamy", "Animation"]);
+const languages = new Set([
+  "Arabic",
+  "Chinese",
+  "English",
+  "French",
+  "German",
+  "Italian",
+  "Japanese",
+  "Korean",
+  "Portuguese",
+  "Russian",
+  "Spanish",
+]);
 
 export async function handleSoloScenes(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
@@ -74,6 +87,7 @@ export async function handleSoloScenes(req: Request): Promise<Response> {
     };
 
     if (input.action === "create") {
+      const dialogueLanguage = input.dialogueLanguage ?? "English";
       if (
         !uuid(input.sceneId) ||
         typeof input.title !== "string" ||
@@ -82,7 +96,8 @@ export async function handleSoloScenes(req: Request): Promise<Response> {
         typeof input.prompt !== "string" ||
         input.prompt.trim().length < 10 ||
         input.prompt.trim().length > 1000 ||
-        !styles.has(input.style)
+        !styles.has(input.style) ||
+        !languages.has(dialogueLanguage)
       ) {
         return reply(
           {
@@ -107,6 +122,7 @@ export async function handleSoloScenes(req: Request): Promise<Response> {
         p_title: input.title.trim(),
         p_prompt: input.prompt.trim(),
         p_style: input.style,
+        p_dialogue_language: dialogueLanguage,
       });
       if (error) throw error;
       return reply({ scene: Array.isArray(data) ? data[0] : data });
@@ -269,6 +285,7 @@ export async function handleSoloScenes(req: Request): Promise<Response> {
           title: scene.title,
           prompt: scene.prompt,
           style: scene.style,
+          dialogueLanguage: scene.dialogue_language,
           createdAt: scene.created_at,
           videoUrl,
           videoExpiresAt,

@@ -3,7 +3,8 @@
 Direct Scene submits one five-second video for one credit. A picture is optional:
 selected camera/library photos use the existing moderated private upload and
 image-to-video path; an empty picture uses text-to-video. The title and prompt
-are required, and the selected mood is included in the provider prompt.
+are required. The selected mood and dialogue language are persisted and included
+in the provider prompt.
 
 Each submission saves a private `solo_scenes` record and a backing one-scene
 project. These projects are excluded from Crew. The server reconstructs the

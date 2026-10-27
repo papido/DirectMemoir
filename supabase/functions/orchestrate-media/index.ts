@@ -1,17 +1,34 @@
-import { expandFriendScenePrompt, sceneBackgroundLock } from "../_shared/friendScenePrompt.ts";
+import {
+  expandFriendScenePrompt,
+  sceneBackgroundLock,
+} from "../_shared/friendScenePrompt.ts";
 /// <reference path="../deno.d.ts" />
 import { MOVIE_SCENE_KEYS } from "../_shared/movieAnalysis.ts";
-import { generateSceneNarration, sceneAudioFlags, SCENE_NARRATION_MODEL, SCENE_NARRATION_VOICE } from "../_shared/sceneNarration.ts";
+import {
+  generateSceneNarration,
+  sceneAudioFlags,
+  SCENE_NARRATION_MODEL,
+  SCENE_NARRATION_VOICE,
+} from "../_shared/sceneNarration.ts";
 
 import { handleMeteredGeneration } from "../_shared/generationGuard.ts";
-import { soloSceneRenderInput, soloVideoPrompt, type SavedSoloScene } from "../_shared/soloScene.ts";
+import {
+  soloSceneRenderInput,
+  soloVideoPrompt,
+  type SavedSoloScene,
+} from "../_shared/soloScene.ts";
 
 // Supabase Deno Edge Function: orchestrate-media
 // Orchestrates Character A & Character B visual consistency and scene audio mapping,
 // and Fal.ai + MiniMax H3 Max Image-to-Video generation using the owner's picture.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { getStitchDownloadUrl, uploadToR2, deletePrefixFromR2AndSupabase, isR2PublicUrl } from "../_shared/r2Storage.ts";
+import {
+  getStitchDownloadUrl,
+  uploadToR2,
+  deletePrefixFromR2AndSupabase,
+  isR2PublicUrl,
+} from "../_shared/r2Storage.ts";
 import {
   RegExpMatcher,
   englishDataset,
@@ -27,7 +44,7 @@ const corsHeaders = {
 const NO_BACKGROUND_MUSIC_SCENE_DIRECTIVE =
   "Do not generate background music or a musical score. Use natural in-scene ambience and sound effects.";
 const SOLO_SCENE_AUDIO_DIRECTIVE =
-  "Preserve any synchronized scene audio generated with the video. Do not mute or replace it. Do not add narration or voiceover.";
+  "Preserve synchronized audio generated with the video. Follow the selected dialogue language in the scene direction. Do not add narration or voiceover. Do not mute or replace the generated audio.";
 
 export interface ReferenceComposition {
   kind: "person_composite";
@@ -119,7 +136,8 @@ async function checkLayer2OpenAiModeration(
     );
     return {
       passed: false,
-      reason: "Content moderation is temporarily unavailable. Please try again later.",
+      reason:
+        "Content moderation is temporarily unavailable. Please try again later.",
     };
   }
 
@@ -142,7 +160,8 @@ async function checkLayer2OpenAiModeration(
       );
       return {
         passed: false,
-        reason: "Content moderation is temporarily unavailable. Please try again later.",
+        reason:
+          "Content moderation is temporarily unavailable. Please try again later.",
       };
     }
 
@@ -151,7 +170,8 @@ async function checkLayer2OpenAiModeration(
     if (!result) {
       return {
         passed: false,
-        reason: "Content moderation returned an invalid response. Please try again later.",
+        reason:
+          "Content moderation returned an invalid response. Please try again later.",
       };
     }
 
@@ -191,7 +211,8 @@ async function checkLayer2OpenAiModeration(
     console.warn("[orchestrate-media] Error in Layer 2 Moderation API:", err);
     return {
       passed: false,
-      reason: "Content moderation is temporarily unavailable. Please try again later.",
+      reason:
+        "Content moderation is temporarily unavailable. Please try again later.",
     };
   }
 }
@@ -207,7 +228,8 @@ async function checkLayer3LlmSafety(
     );
     return {
       passed: false,
-      reason: "Content moderation is temporarily unavailable. Please try again later.",
+      reason:
+        "Content moderation is temporarily unavailable. Please try again later.",
     };
   }
 
@@ -264,7 +286,8 @@ Respond ONLY with a valid JSON object matching this schema:
       console.warn(`[orchestrate-media] LLM safety check HTTP ${res.status}`);
       return {
         passed: false,
-        reason: "Content moderation is temporarily unavailable. Please try again later.",
+        reason:
+          "Content moderation is temporarily unavailable. Please try again later.",
       };
     }
 
@@ -273,7 +296,8 @@ Respond ONLY with a valid JSON object matching this schema:
     if (!content) {
       return {
         passed: false,
-        reason: "Content moderation returned an invalid response. Please try again later.",
+        reason:
+          "Content moderation returned an invalid response. Please try again later.",
       };
     }
 
@@ -281,7 +305,8 @@ Respond ONLY with a valid JSON object matching this schema:
     if (typeof parsed.safe !== "boolean") {
       return {
         passed: false,
-        reason: "Content moderation returned an invalid review. Please try again later.",
+        reason:
+          "Content moderation returned an invalid review. Please try again later.",
       };
     }
     if (parsed.safe === false) {
@@ -301,7 +326,8 @@ Respond ONLY with a valid JSON object matching this schema:
     );
     return {
       passed: false,
-      reason: "Content moderation is temporarily unavailable. Please try again later.",
+      reason:
+        "Content moderation is temporarily unavailable. Please try again later.",
     };
   }
 }
@@ -327,9 +353,8 @@ async function generateMedia(req: Request): Promise<Response> {
 
     const accessToken =
       req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "";
-    const { data: actor, error: actorError } = await supabase.auth.getUser(
-      accessToken,
-    );
+    const { data: actor, error: actorError } =
+      await supabase.auth.getUser(accessToken);
     if (actorError || !actor?.user) throw new Error("Session expired");
     const body = await req.json().catch(() => ({}));
     const storyCardImages = body?.storyCardImages;
@@ -338,7 +363,9 @@ async function generateMedia(req: Request): Promise<Response> {
       value.length > 0 &&
       value.length <= 2_000_000 &&
       value.startsWith("/9j/") &&
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+        value,
+      );
     if (
       storyCardImages !== undefined &&
       (!storyCardImages ||
@@ -346,7 +373,10 @@ async function generateMedia(req: Request): Promise<Response> {
         !isValidCardJpeg(storyCardImages.outroJpegBase64))
     ) {
       return Response.json(
-        { error: "The intro and outro card screenshots are invalid or too large." },
+        {
+          error:
+            "The intro and outro card screenshots are invalid or too large.",
+        },
         { status: 400, headers: corsHeaders },
       );
     }
@@ -397,14 +427,27 @@ async function generateMedia(req: Request): Promise<Response> {
     const isSoloScene = room?.is_solo === true;
     let soloScene: SavedSoloScene | null = null;
     if (isSoloScene) {
-      const { data, error } = await supabase.from("solo_scenes").select("*")
-        .eq("id", roomId).eq("user_id", actor.user.id).maybeSingle();
-      if (error || !data || data.generation_request_id !== body.requestId || isFinal || turnIndex !== 1 || targetMovieId !== roomId) {
+      const { data, error } = await supabase
+        .from("solo_scenes")
+        .select("*")
+        .eq("id", roomId)
+        .eq("user_id", actor.user.id)
+        .maybeSingle();
+      if (
+        error ||
+        !data ||
+        data.generation_request_id !== body.requestId ||
+        isFinal ||
+        turnIndex !== 1 ||
+        targetMovieId !== roomId
+      ) {
         throw new Error("Solo generation must target its saved single scene.");
       }
       soloScene = data;
     }
-    const bodyTurns = soloScene ? soloSceneRenderInput(soloScene).turns : suppliedTurns;
+    const bodyTurns = soloScene
+      ? soloSceneRenderInput(soloScene).turns
+      : suppliedTurns;
 
     // Merge with client-provided room data (client payload contains active movie settings)
     if (bodyRoom && !isSoloScene) {
@@ -439,20 +482,33 @@ async function generateMedia(req: Request): Promise<Response> {
       (targetMovieId || room.movie_id || roomId) === roomId;
 
     // Server-saved movie format overrides stale client and parent-room settings.
-    const { data: savedMovieFormat, error: savedMovieFormatError } = await supabase
-      .from("micro_scene_stories").select("project_type, scene_clips")
-      .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    const { data: savedMovieFormat, error: savedMovieFormatError } =
+      await supabase
+        .from("micro_scene_stories")
+        .select("project_type, scene_clips")
+        .eq("room_id", roomId)
+        .eq("movie_id", targetMovieId || roomId)
+        .maybeSingle();
     if (savedMovieFormatError) throw savedMovieFormatError;
-    if (savedMovieFormat?.project_type) room.project_type = savedMovieFormat.project_type;
+    if (savedMovieFormat?.project_type)
+      room.project_type = savedMovieFormat.project_type;
     const isFriendScene = room.project_type === "friend_scene";
     const sceneSeconds = 5;
     const isFriendsHighlights = room.project_type === "friends_highlights";
     const snapshotSceneCount = room.scene_count;
-    const totalScenes = isSoloScene ? 1 : isFriendScene ? 4 : isFriendsHighlights
-      ? Number.isInteger(snapshotSceneCount) && snapshotSceneCount >= 1 && snapshotSceneCount <= 6
+    const totalScenes = isSoloScene
+      ? 1
+      : isFriendScene
+        ? 4
+        : isFriendsHighlights
+          ? Number.isInteger(snapshotSceneCount) &&
+            snapshotSceneCount >= 1 &&
+            snapshotSceneCount <= 6
         ? snapshotSceneCount
         : 3
-      : snapshotSceneCount === 4 ? 4 : 3;
+          : snapshotSceneCount === 4
+            ? 4
+            : 3;
     const sourceVideoExpiresAt =
       room.video_expires_at ||
       new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -462,11 +518,17 @@ async function generateMedia(req: Request): Promise<Response> {
     if (body.exportClean === true || body.exportWatermarked === true) {
       let movieId = targetMovieId || roomId;
       const requestedClips = Array.isArray(body.clipUrls) ? body.clipUrls : [];
-      const movieIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
-      const { data: requestedExportStory, error: exportStoryError } = await supabase
+      const movieIdPattern =
+        /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|movie_[a-zA-Z0-9_-]{1,80})$/i;
+      const { data: requestedExportStory, error: exportStoryError } =
+        await supabase
         .from("micro_scene_stories")
-        .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards")
-        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+          .select(
+            "movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards",
+          )
+          .eq("room_id", roomId)
+          .eq("movie_id", movieId)
+          .maybeSingle();
       if (exportStoryError) throw exportStoryError;
       let exportStory = requestedExportStory;
       // A stale client can submit an old movie ID. If this room has exactly
@@ -475,11 +537,16 @@ async function generateMedia(req: Request): Promise<Response> {
       if (body.exportClean === true && !exportStory) {
         const { data: roomMovies, error: roomMoviesError } = await supabase
           .from("micro_scene_stories")
-          .select("movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards")
+          .select(
+            "movie_id, movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, scene_clips, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards",
+          )
           .eq("room_id", roomId)
           .limit(2);
         if (roomMoviesError) throw roomMoviesError;
-        if (roomMovies?.length === 1 && typeof roomMovies[0].movie_id === "string") {
+        if (
+          roomMovies?.length === 1 &&
+          typeof roomMovies[0].movie_id === "string"
+        ) {
           movieId = roomMovies[0].movie_id;
           exportStory = roomMovies[0];
           console.warn(
@@ -490,11 +557,18 @@ async function generateMedia(req: Request): Promise<Response> {
       const allowedPath = `/rooms/${roomId}/movies/${movieId}/`;
       const savedScenesByIndex = new Map<number, string>();
       const sceneAuthorsByIndex = new Map<number, string>();
-      for (const [sceneKey, scene] of Object.entries(exportStory?.scene_clips || {})) {
-        const sceneIndex = Number((scene as any)?.turn_index) || Number(sceneKey);
+      for (const [sceneKey, scene] of Object.entries(
+        exportStory?.scene_clips || {},
+      )) {
+        const sceneIndex =
+          Number((scene as any)?.turn_index) || Number(sceneKey);
         const clipUrl = (scene as any)?.clip_video_url;
-        if (Number.isInteger(sceneIndex) && sceneIndex >= 1 &&
-            typeof clipUrl === "string" && clipUrl) {
+        if (
+          Number.isInteger(sceneIndex) &&
+          sceneIndex >= 1 &&
+          typeof clipUrl === "string" &&
+          clipUrl
+        ) {
           savedScenesByIndex.set(sceneIndex, clipUrl);
           if (typeof (scene as any)?.user_id === "string") {
             sceneAuthorsByIndex.set(sceneIndex, (scene as any).user_id);
@@ -518,85 +592,130 @@ async function generateMedia(req: Request): Promise<Response> {
       }
       if (movieId === roomId && Array.isArray(room.block_video_urls)) {
         room.block_video_urls.forEach((url: unknown, index: number) => {
-          if (typeof url === "string" && url && !savedScenesByIndex.has(index + 1)) {
+          if (
+            typeof url === "string" &&
+            url &&
+            !savedScenesByIndex.has(index + 1)
+          ) {
             savedScenesByIndex.set(index + 1, url);
           }
         });
       }
-      const savedSceneIndices = [...savedScenesByIndex.keys()].sort((a, b) => a - b);
-      const canonicalClips = savedSceneIndices.map((index) => savedScenesByIndex.get(index)!);
+      const savedSceneIndices = [...savedScenesByIndex.keys()].sort(
+        (a, b) => a - b,
+      );
+      const canonicalClips = savedSceneIndices.map(
+        (index) => savedScenesByIndex.get(index)!,
+      );
       const callerClient = createClient(
         supabaseUrl,
         Deno.env.get("SUPABASE_ANON_KEY") || "",
         { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
       );
-      const { data: hiddenIdsData, error: hiddenIdsError } = await callerClient.rpc(
-        "get_hidden_crew_members",
-        { p_room_id: roomId },
-      );
+      const { data: hiddenIdsData, error: hiddenIdsError } =
+        await callerClient.rpc("get_hidden_crew_members", {
+          p_room_id: roomId,
+        });
       if (hiddenIdsError || !Array.isArray(hiddenIdsData)) {
-        return Response.json({ error: "Could not verify crew content visibility. Apply pending crew visibility migrations and try again." },
-          { status: 503, headers: corsHeaders });
+        return Response.json(
+          {
+            error:
+              "Could not verify crew content visibility. Apply pending crew visibility migrations and try again.",
+          },
+          { status: 503, headers: corsHeaders },
+        );
       }
       const hiddenMemberIds = new Set<string>(hiddenIdsData);
       const visibleCanonicalClips = savedSceneIndices
         .filter((index) => {
           const authorId = sceneAuthorsByIndex.get(index);
-          return hiddenMemberIds.size === 0 ||
-            (Boolean(authorId) && !hiddenMemberIds.has(authorId!));
+          return (
+            hiddenMemberIds.size === 0 ||
+            (Boolean(authorId) && !hiddenMemberIds.has(authorId!))
+          );
         })
         .map((index) => savedScenesByIndex.get(index)!);
       const visibleCanonicalSet = new Set(visibleCanonicalClips);
-      const canonicalSetIsComplete = canonicalClips.length > 1 &&
+      const canonicalSetIsComplete =
+        canonicalClips.length > 1 &&
         canonicalClips.length <= 6 &&
         savedSceneIndices.every((index, position) => index === position + 1);
       // The client can hold stale URLs or an incomplete clip list after a
       // re-stitch. For a complete multi-scene clean export, use this movie's
       // contiguous saved scene records as the source of truth. Room-level
       // scene_count can lag behind a movie's own saved scene records.
-      const clips = body.exportClean === true && canonicalSetIsComplete
+      const clips =
+        body.exportClean === true && canonicalSetIsComplete
         ? visibleCanonicalClips
-        : requestedClips.filter((url: unknown): url is string =>
+          : requestedClips.filter(
+              (url: unknown): url is string =>
           typeof url === "string" && visibleCanonicalSet.has(url),
         );
       const storedMovieSceneUrls = new Set(
-        [...canonicalClips, ...(Array.isArray(room.block_video_urls) ? room.block_video_urls : [])]
-          .filter((url: unknown): url is string => typeof url === "string"),
+        [
+          ...canonicalClips,
+          ...(Array.isArray(room.block_video_urls)
+            ? room.block_video_urls
+            : []),
+        ].filter((url: unknown): url is string => typeof url === "string"),
       );
       const sourceBases = [
-        Deno.env.get("R2_PUBLIC_URL"), Deno.env.get("R2_LEGACY_PUBLIC_URL"),
+        Deno.env.get("R2_PUBLIC_URL"),
+        Deno.env.get("R2_LEGACY_PUBLIC_URL"),
         `${supabaseUrl}/storage/v1/object/public/story-media`,
-      ].filter(Boolean).map((base) => base!.replace(/\/$/, ""));
+      ]
+        .filter(Boolean)
+        .map((base) => base!.replace(/\/$/, ""));
       const isOwnedSource = (url: unknown): boolean => {
         if (typeof url !== "string") return false;
         try {
           const parsedUrl = new URL(url);
           if (parsedUrl.protocol !== "https:") return false;
           const path = parsedUrl.pathname;
-          const isConfiguredStorageUrl = sourceBases.some((base) => url.startsWith(`${base}/`));
-          const isStoredRoomScene = storedMovieSceneUrls.has(url) &&
-            path.includes(`/rooms/${roomId}/`) && /\/scene_\d+_[^/]+\.mp4$/i.test(path);
+          const isConfiguredStorageUrl = sourceBases.some((base) =>
+            url.startsWith(`${base}/`),
+          );
+          const isStoredRoomScene =
+            storedMovieSceneUrls.has(url) &&
+            path.includes(`/rooms/${roomId}/`) &&
+            /\/scene_\d+_[^/]+\.mp4$/i.test(path);
           if (!isConfiguredStorageUrl && !isStoredRoomScene) return false;
-          const belongsToMovieFolder = path.startsWith(allowedPath) || path.includes(allowedPath);
-          const belongsToPrimaryRoomFolder = movieId === roomId &&
+          const belongsToMovieFolder =
+            path.startsWith(allowedPath) || path.includes(allowedPath);
+          const belongsToPrimaryRoomFolder =
+            movieId === roomId &&
             /\/(?:scene_\d+_|master_film_)/.test(path) &&
             path.includes(`/rooms/${roomId}/`);
           // Older independent movies could publish their scene under the
           // primary movie's folder. Accept only URLs persisted on this movie's
           // own scene row, and only when the object is still in this room.
-          return belongsToMovieFolder || belongsToPrimaryRoomFolder || isStoredRoomScene;
-        } catch { return false; }
+          return (
+            belongsToMovieFolder ||
+            belongsToPrimaryRoomFolder ||
+            isStoredRoomScene
+          );
+        } catch {
+          return false;
+        }
       };
       const invalidSourceClipIndices = clips
-        .map((url: unknown, index: number) => isOwnedSource(url) ? null : index + 1)
+        .map((url: unknown, index: number) =>
+          isOwnedSource(url) ? null : index + 1,
+        )
         .filter((index: number | null): index is number => index !== null);
       const validationIssues: string[] = [];
-      if (!movieIdPattern.test(movieId)) validationIssues.push("invalid_movie_id");
-      if (clips.length < 1 || clips.length > 6) validationIssues.push("invalid_clip_count");
-      if (body.exportWatermarked === true && clips.length !== 1) validationIssues.push("watermarked_export_requires_one_clip");
-      if (invalidSourceClipIndices.length > 0) validationIssues.push("unverified_source_clips");
+      if (!movieIdPattern.test(movieId))
+        validationIssues.push("invalid_movie_id");
+      if (clips.length < 1 || clips.length > 6)
+        validationIssues.push("invalid_clip_count");
+      if (body.exportWatermarked === true && clips.length !== 1)
+        validationIssues.push("watermarked_export_requires_one_clip");
+      if (invalidSourceClipIndices.length > 0)
+        validationIssues.push("unverified_source_clips");
       if (validationIssues.length > 0) {
-        console.warn("[orchestrate-media] Clean export rejected before Modal worker", {
+        console.warn(
+          "[orchestrate-media] Clean export rejected before Modal worker",
+          {
           roomId,
           movieId,
           requestedClipCount: requestedClips.length,
@@ -605,64 +724,140 @@ async function generateMedia(req: Request): Promise<Response> {
           canonicalSetIsComplete,
           invalidSourceClipIndices,
           validationIssues,
-        });
-        return Response.json({
+          },
+        );
+        return Response.json(
+          {
           error: `Clean export validation failed before the Modal worker (${validationIssues.join(", ")}; saved scenes: ${canonicalClips.length}; requested clips: ${requestedClips.length}; selected clips: ${clips.length}; invalid source positions: ${invalidSourceClipIndices.join(",") || "none"}).`,
-        }, { status: 400, headers: corsHeaders });
+          },
+          { status: 400, headers: corsHeaders },
+        );
       }
       const { data: usage, error: usageError } = await supabase
         .from("movie_stitch_usage")
         .select("successful_stitches")
-        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+        .eq("room_id", roomId)
+        .eq("movie_id", movieId)
+        .maybeSingle();
       if (usageError) throw usageError;
-      if (body.exportClean === true && clips.length > 1 && !usage?.successful_stitches && !(movieId === roomId && room.final_stitch_at)) {
-        return Response.json({ error: "Stitch the watermarked master before saving a clean copy." }, { status: 400, headers: corsHeaders });
+      if (
+        body.exportClean === true &&
+        clips.length > 1 &&
+        !usage?.successful_stitches &&
+        !(movieId === roomId && room.final_stitch_at)
+      ) {
+        return Response.json(
+          {
+            error: "Stitch the watermarked master before saving a clean copy.",
+          },
+          { status: 400, headers: corsHeaders },
+        );
       }
-      if (body.exportClean === true && clips.length === 1 &&
-          /(?:_watermarked|\/watermarked_)/i.test(clips[0])) {
-        return Response.json({ error: "The original scene clip is required for a clean save." }, { status: 400, headers: corsHeaders });
+      if (
+        body.exportClean === true &&
+        clips.length === 1 &&
+        /(?:_watermarked|\/watermarked_)/i.test(clips[0])
+      ) {
+        return Response.json(
+          { error: "The original scene clip is required for a clean save." },
+          { status: 400, headers: corsHeaders },
+        );
       }
       if (clips.length === 1 && body.exportClean === true) {
         // Scene sources are already clean. The metered guard charges for access
         // to the clean save; re-encoding would shorten the generated scene.
-        return Response.json({ success: true, exportUrl: clips[0] }, { headers: corsHeaders });
+        return Response.json(
+          { success: true, exportUrl: clips[0] },
+          { headers: corsHeaders },
+        );
       }
       const modalRes = await fetch(modalFfmpegWebhook, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
-          room_id: roomId, movie_id: movieId,
+          internal_stitch_key:
+            Deno.env.get("MODAL_STITCH_SHARED_SECRET") ||
+            Deno.env.get("R2_SECRET_ACCESS_KEY") ||
+            "",
+          room_id: roomId,
+          movie_id: movieId,
           project_type: room.project_type || "micro_scene",
           video_clip_urls: await Promise.all(clips.map(getStitchDownloadUrl)),
           scene_audio_flags: sceneAudioFlags(clips, exportStory?.scene_clips),
-          intro_image_url: exportStory?.include_story_cards !== false && !hiddenMemberIds.has(exportStory?.intro_title_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.intro_image_url
-            ? await getStitchDownloadUrl(exportStory.intro_image_url) : null,
-          outro_image_url: exportStory?.include_story_cards !== false && !hiddenMemberIds.has(exportStory?.epilogue_edited_by || exportStory?.created_by || room.created_by || "") && exportStory?.outro_image_url
-            ? await getStitchDownloadUrl(exportStory.outro_image_url) : null,
-          title_text: exportStory?.movie_analysis?.intro_title || exportStory?.movie_analysis?.movie_title || exportStory?.blueprint?.title || room.title,
-          epilogue_text: exportStory?.movie_analysis?.outro_moral || exportStory?.epilogue || "",
+          intro_image_url:
+            exportStory?.include_story_cards !== false &&
+            !hiddenMemberIds.has(
+              exportStory?.intro_title_edited_by ||
+                exportStory?.created_by ||
+                room.created_by ||
+                "",
+            ) &&
+            exportStory?.intro_image_url
+              ? await getStitchDownloadUrl(exportStory.intro_image_url)
+              : null,
+          outro_image_url:
+            exportStory?.include_story_cards !== false &&
+            !hiddenMemberIds.has(
+              exportStory?.epilogue_edited_by ||
+                exportStory?.created_by ||
+                room.created_by ||
+                "",
+            ) &&
+            exportStory?.outro_image_url
+              ? await getStitchDownloadUrl(exportStory.outro_image_url)
+              : null,
+          title_text:
+            exportStory?.movie_analysis?.intro_title ||
+            exportStory?.movie_analysis?.movie_title ||
+            exportStory?.blueprint?.title ||
+            room.title,
+          epilogue_text:
+            exportStory?.movie_analysis?.outro_moral ||
+            exportStory?.epilogue ||
+            "",
           genre: exportStory?.blueprint?.genre || room.genre || "Cinematic",
-          master_audio_url: isFriendScene ? "" : body.audioUrl || room.final_song_url || "",
-          supabase_url: supabaseUrl, service_role_key: supabaseServiceKey,
-          access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
-          is_watermarked: body.exportWatermarked === true, export_only: true,
+          master_audio_url: isFriendScene
+            ? ""
+            : body.audioUrl || room.final_song_url || "",
+          supabase_url: supabaseUrl,
+          service_role_key: supabaseServiceKey,
+          access_token:
+            req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+          is_watermarked: body.exportWatermarked === true,
+          export_only: true,
           preserve_single_scene: clips.length === 1,
         }),
       });
       const modalData = await modalRes.json().catch(() => ({}));
       const exportUrl = modalData.master_video_url;
-      if (!modalRes.ok || modalData.success !== true || typeof exportUrl !== "string" || !isR2PublicUrl(exportUrl)) {
-        return Response.json({ error: "Could not prepare the video. Any reserved credit was refunded." }, { status: 502, headers: corsHeaders });
+      if (
+        !modalRes.ok ||
+        modalData.success !== true ||
+        typeof exportUrl !== "string" ||
+        !isR2PublicUrl(exportUrl)
+      ) {
+        return Response.json(
+          {
+            error:
+              "Could not prepare the video. Any reserved credit was refunded.",
+          },
+          { status: 502, headers: corsHeaders },
+        );
       }
-      return Response.json({ success: true, exportUrl }, { headers: corsHeaders });
+      return Response.json(
+        { success: true, exportUrl },
+        { headers: corsHeaders },
+      );
     }
 
-    if (storedProjectType === "friends_highlights" ||
-        room.project_type === "friends_highlights") {
+    if (
+      storedProjectType === "friends_highlights" ||
+      room.project_type === "friends_highlights"
+    ) {
       return Response.json(
         {
-          error: "Video generation is available for Micro-Scene and Crew-Scene movies. Existing Friends Highlights clips can still be watched and exported.",
+          error:
+            "Video generation is available for Micro-Scene and Crew-Scene movies. Existing Friends Highlights clips can still be watched and exported.",
         },
         { status: 410, headers: corsHeaders },
       );
@@ -694,13 +889,21 @@ async function generateMedia(req: Request): Promise<Response> {
 
     if (isFriendScene) {
       const scenes = new Map<number, TurnData>(
-        Object.values(savedMovieFormat?.scene_clips || {}).map((turn: any) => [turn.turn_index, turn]),
+        Object.values(savedMovieFormat?.scene_clips || {}).map((turn: any) => [
+          turn.turn_index,
+          turn,
+        ]),
       );
       for (const turn of allTurns) {
         const saved = scenes.get(turn.turn_index);
-        scenes.set(turn.turn_index, isFinal && saved?.clip_video_url ? saved : turn);
+        scenes.set(
+          turn.turn_index,
+          isFinal && saved?.clip_video_url ? saved : turn,
+        );
       }
-      allTurns = [...scenes.values()].sort((a, b) => a.turn_index - b.turn_index);
+      allTurns = [...scenes.values()].sort(
+        (a, b) => a.turn_index - b.turn_index,
+      );
     }
 
     if (allTurns.length === 0) {
@@ -718,10 +921,15 @@ async function generateMedia(req: Request): Promise<Response> {
     // Avoids re-generating any video scene! Directly concatenates existing clips.
     // =========================================================================
     if (isFinal === true) {
-      if (bodyRoom?.project_type === "friends_highlights" ||
-          (bodyRoom?.project_type == null && isFriendsHighlights)) {
+      if (
+        bodyRoom?.project_type === "friends_highlights" ||
+        (bodyRoom?.project_type == null && isFriendsHighlights)
+      ) {
         return Response.json(
-          { error: "Final stitching is available for Micro-Scene and Crew-Scene movies." },
+          {
+            error:
+              "Final stitching is available for Micro-Scene and Crew-Scene movies.",
+          },
           { status: 400, headers: corsHeaders },
         );
       }
@@ -737,29 +945,43 @@ async function generateMedia(req: Request): Promise<Response> {
         room.final_song_url ||
         "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=synthwave-80s-110045.mp3";
       let masterVideoUrl: string | null = null;
-      let stitchFailureReason = "The video stitch could not be completed. Please try again.";
+      let stitchFailureReason =
+        "The video stitch could not be completed. Please try again.";
       const isWatermarked = false;
 
       const movieId = targetMovieId || roomId;
       const { data: movieStory, error: movieStoryError } = await supabase
         .from("micro_scene_stories")
-        .select("movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards")
-        .eq("room_id", roomId).eq("movie_id", movieId).maybeSingle();
+        .select(
+          "movie_analysis, blueprint, intro_image_url, outro_image_url, epilogue, created_by, intro_title_edited_by, epilogue_edited_by, include_story_cards",
+        )
+        .eq("room_id", roomId)
+        .eq("movie_id", movieId)
+        .maybeSingle();
       if (movieStoryError) throw movieStoryError;
       const callerClient = createClient(
         supabaseUrl,
         Deno.env.get("SUPABASE_ANON_KEY") || "",
         { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
       );
-      const { data: hiddenIdsData, error: hiddenIdsError } = await callerClient.rpc(
-        "get_hidden_crew_members",
-        { p_room_id: roomId },
-      );
+      const { data: hiddenIdsData, error: hiddenIdsError } =
+        await callerClient.rpc("get_hidden_crew_members", {
+          p_room_id: roomId,
+        });
       if (hiddenIdsError || !Array.isArray(hiddenIdsData)) {
-        console.error("Could not verify hidden crew content before stitching:", hiddenIdsError);
+        console.error(
+          "Could not verify hidden crew content before stitching:",
+          hiddenIdsError,
+        );
         return new Response(
-          JSON.stringify({ error: "Could not verify crew content visibility. Apply pending crew visibility migrations and try again." }),
-          { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          JSON.stringify({
+            error:
+              "Could not verify crew content visibility. Apply pending crew visibility migrations and try again.",
+          }),
+          {
+            status: 503,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
         );
       }
       const hiddenMemberIds = new Set<string>(hiddenIdsData);
@@ -767,11 +989,19 @@ async function generateMedia(req: Request): Promise<Response> {
       // Story cards are rendered as a pair; omit the pair if either author is hidden.
       const includeStoryCards =
         movieStory?.include_story_cards !== false &&
-        !hiddenMemberIds.has(movieStory?.intro_title_edited_by || storyCreatorId) &&
+        !hiddenMemberIds.has(
+          movieStory?.intro_title_edited_by || storyCreatorId,
+        ) &&
         !hiddenMemberIds.has(movieStory?.epilogue_edited_by || storyCreatorId);
-      if (includeStoryCards && movieStory && (!movieStory.intro_image_url || !movieStory.outro_image_url)) {
-        return Response.json({ error: "The intro and epilogue must be ready before stitching." },
-          { status: 409, headers: corsHeaders });
+      if (
+        includeStoryCards &&
+        movieStory &&
+        (!movieStory.intro_image_url || !movieStory.outro_image_url)
+      ) {
+        return Response.json(
+          { error: "The intro and epilogue must be ready before stitching." },
+          { status: 409, headers: corsHeaders },
+        );
       }
 
       // Preserve scene order and omit clips whose author is hidden in this crew.
@@ -779,8 +1009,13 @@ async function generateMedia(req: Request): Promise<Response> {
       // no hidden members to account for.
       const allClipUrls: string[] = [];
       const includedSceneIndices: number[] = [];
-      const sceneBlockUrls = Array.from({ length: totalScenes }, (_, index) =>
-        allTurns.find((turn) => turn.turn_index === index + 1)?.clip_video_url || roomBlocks[index] || "",
+      const sceneBlockUrls = Array.from(
+        { length: totalScenes },
+        (_, index) =>
+          allTurns.find((turn) => turn.turn_index === index + 1)
+            ?.clip_video_url ||
+          roomBlocks[index] ||
+          "",
       );
       Array.from({ length: totalScenes }, (_, bi) => {
         const turn = allTurns.find((item) => item.turn_index === bi + 1);
@@ -798,21 +1033,33 @@ async function generateMedia(req: Request): Promise<Response> {
       });
       if (allClipUrls.length === 0) {
         return new Response(
-          JSON.stringify({ error: "There are no visible scene clips to stitch." }),
-          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          JSON.stringify({
+            error: "There are no visible scene clips to stitch.",
+          }),
+          {
+            status: 409,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
         );
       }
 
-      const { data: stitchReservation, error: reservationError } = await supabase.rpc("reserve_movie_stitch", {
-        p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId,
+      const { data: stitchReservation, error: reservationError } =
+        await supabase.rpc("reserve_movie_stitch", {
+          p_room_id: roomId,
+          p_movie_id: movieId,
+          p_request_id: body.requestId,
       });
       if (reservationError) throw reservationError;
       if (!stitchReservation?.accepted) {
         const limitReached = stitchReservation?.status === "limit_reached";
-        return Response.json({ error: limitReached
+        return Response.json(
+          {
+            error: limitReached
           ? "This short movie has used all 5 free re-stitches."
-          : "A stitch is already in progress for this short movie." },
-          { status: limitReached ? 403 : 429, headers: corsHeaders });
+              : "A stitch is already in progress for this short movie.",
+          },
+          { status: limitReached ? 403 : 429, headers: corsHeaders },
+        );
       }
 
       if (modalFfmpegWebhook) {
@@ -820,10 +1067,14 @@ async function generateMedia(req: Request): Promise<Response> {
           const workerClipUrls = await Promise.all(
             allClipUrls.map(getStitchDownloadUrl),
           );
-          const introImageUrl = includeStoryCards && movieStory?.intro_image_url
-            ? await getStitchDownloadUrl(movieStory.intro_image_url) : null;
-          const outroImageUrl = includeStoryCards && movieStory?.outro_image_url
-            ? await getStitchDownloadUrl(movieStory.outro_image_url) : null;
+          const introImageUrl =
+            includeStoryCards && movieStory?.intro_image_url
+              ? await getStitchDownloadUrl(movieStory.intro_image_url)
+              : null;
+          const outroImageUrl =
+            includeStoryCards && movieStory?.outro_image_url
+              ? await getStitchDownloadUrl(movieStory.outro_image_url)
+              : null;
           console.log(
             `⚡ Calling Modal FFmpeg worker at: ${modalFfmpegWebhook} (watermarked: ${isWatermarked})`,
           );
@@ -831,12 +1082,18 @@ async function generateMedia(req: Request): Promise<Response> {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
+              internal_stitch_key:
+                Deno.env.get("MODAL_STITCH_SHARED_SECRET") ||
+                Deno.env.get("R2_SECRET_ACCESS_KEY") ||
+                "",
               room_id: roomId,
               movie_id: targetMovieId || room?.movie_id || roomId,
               project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
-              scene_audio_flags: sceneAudioFlags(allClipUrls, savedMovieFormat?.scene_clips),
+              scene_audio_flags: sceneAudioFlags(
+                allClipUrls,
+                savedMovieFormat?.scene_clips,
+              ),
               intro_image_url: introImageUrl,
               outro_image_url: outroImageUrl,
               intro_card_jpeg_base64: includeStoryCards
@@ -845,13 +1102,22 @@ async function generateMedia(req: Request): Promise<Response> {
               outro_card_jpeg_base64: includeStoryCards
                 ? storyCardImages?.outroJpegBase64 || null
                 : null,
-              title_text: movieStory?.movie_analysis?.intro_title || movieStory?.movie_analysis?.movie_title || movieStory?.blueprint?.title || room.title,
-              epilogue_text: movieStory?.movie_analysis?.outro_moral || movieStory?.epilogue || "",
+              title_text:
+                movieStory?.movie_analysis?.intro_title ||
+                movieStory?.movie_analysis?.movie_title ||
+                movieStory?.blueprint?.title ||
+                room.title,
+              epilogue_text:
+                movieStory?.movie_analysis?.outro_moral ||
+                movieStory?.epilogue ||
+                "",
               genre: movieStory?.blueprint?.genre || room.genre || "Cinematic",
               master_audio_url: isFriendScene ? "" : finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
-              access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+              access_token:
+                req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ||
+                "",
               is_watermarked: isWatermarked,
             }),
           });
@@ -871,9 +1137,13 @@ async function generateMedia(req: Request): Promise<Response> {
                 `✅ Modal FFmpeg stitched successfully: ${masterVideoUrl}`,
               );
             } else {
-              console.warn("Modal stitch worker reported failure:", modalData.error || modalData);
+              console.warn(
+                "Modal stitch worker reported failure:",
+                modalData.error || modalData,
+              );
               if (/timed out/i.test(String(modalData.error || ""))) {
-                stitchFailureReason = "A scene clip timed out while downloading. Please try stitching again.";
+                stitchFailureReason =
+                  "A scene clip timed out while downloading. Please try stitching again.";
               }
             }
           } else {
@@ -883,40 +1153,57 @@ async function generateMedia(req: Request): Promise<Response> {
             );
           }
         } catch (modalErr) {
-          console.warn(
-            "Modal FFmpeg worker error:",
-            modalErr,
-          );
+          console.warn("Modal FFmpeg worker error:", modalErr);
         }
       }
 
       if (!masterVideoUrl) {
         await supabase.rpc("settle_movie_stitch", {
-          p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId, p_success: false,
+          p_room_id: roomId,
+          p_movie_id: movieId,
+          p_request_id: body.requestId,
+          p_success: false,
         });
-        return new Response(
-          JSON.stringify({ error: stitchFailureReason }),
-          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ error: stitchFailureReason }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
 
-      const { data: stitchCount, error: settleError } = await supabase.rpc("settle_movie_stitch", {
-        p_room_id: roomId, p_movie_id: movieId, p_request_id: body.requestId, p_success: true,
-      });
-      if (settleError || typeof stitchCount !== "number") throw settleError || new Error("Could not record the stitch");
+      const { data: stitchCount, error: settleError } = await supabase.rpc(
+        "settle_movie_stitch",
+        {
+          p_room_id: roomId,
+          p_movie_id: movieId,
+          p_request_id: body.requestId,
+          p_success: true,
+        },
+      );
+      if (settleError || typeof stitchCount !== "number")
+        throw settleError || new Error("Could not record the stitch");
 
       // Persist every movie's master before acknowledging completion. A user's
       // device may be suspended or gone by the time Modal finishes stitching.
-      const { error: finalCutError } = await supabase.from("micro_scene_stories").update({
+      const { error: finalCutError } = await supabase
+        .from("micro_scene_stories")
+        .update({
         final_cut: {
-          master_video_url: masterVideoUrl, final_video_url: masterVideoUrl,
+            master_video_url: masterVideoUrl,
+            final_video_url: masterVideoUrl,
           master_watermarked_url: isWatermarked ? masterVideoUrl : null,
-          is_watermarked: isWatermarked, final_stitch_at: new Date().toISOString(),
+            is_watermarked: isWatermarked,
+            final_stitch_at: new Date().toISOString(),
           final_stitch_scene_indices: includedSceneIndices,
-          final_stitch_includes_story_cards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
+            final_stitch_includes_story_cards:
+              includeStoryCards &&
+              Boolean(
+                movieStory?.intro_image_url && movieStory?.outro_image_url,
+              ),
           restitches_used: Math.max(0, stitchCount - 1),
         },
-      }).eq("room_id", roomId).eq("movie_id", movieId);
+        })
+        .eq("room_id", roomId)
+        .eq("movie_id", movieId);
       if (finalCutError) throw finalCutError;
 
       // The source clip expiry remains separate from the master's 30-day expiry.
@@ -929,14 +1216,16 @@ async function generateMedia(req: Request): Promise<Response> {
               status: "completed",
               final_video_url: masterVideoUrl,
               master_video_url: masterVideoUrl,
-              master_watermarked_url: isWatermarked
-                ? masterVideoUrl
-                : null,
+              master_watermarked_url: isWatermarked ? masterVideoUrl : null,
               is_watermarked: isWatermarked,
               video_expires_at: sourceVideoExpiresAt,
               video_expired: false,
               final_stitch_at: new Date().toISOString(),
-              final_stitch_includes_story_cards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
+              final_stitch_includes_story_cards:
+                includeStoryCards &&
+                Boolean(
+                  movieStory?.intro_image_url && movieStory?.outro_image_url,
+                ),
               final_stitch_scene_indices: includedSceneIndices,
               block_video_urls: sceneBlockUrls,
               active_claim_scene_index: null,
@@ -965,7 +1254,9 @@ async function generateMedia(req: Request): Promise<Response> {
           videoExpiresAt: sourceVideoExpiresAt,
           allClipUrls,
           includedSceneIndices,
-          finalStitchIncludesStoryCards: includeStoryCards && Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
+          finalStitchIncludesStoryCards:
+            includeStoryCards &&
+            Boolean(movieStory?.intro_image_url && movieStory?.outro_image_url),
           status: "completed",
           message: "Master film rendered via Modal FFmpeg",
         }),
@@ -982,8 +1273,13 @@ async function generateMedia(req: Request): Promise<Response> {
     targetTurnNumber = turnIndex || allTurns.length;
     if (targetTurnNumber < 1 || targetTurnNumber > totalScenes) {
       return new Response(
-        JSON.stringify({ error: `Only Scenes 1 through ${totalScenes} can be rendered in this short movie.` }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        JSON.stringify({
+          error: `Only Scenes 1 through ${totalScenes} can be rendered in this short movie.`,
+        }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
     startTurnIdx = targetTurnNumber - 1;
@@ -997,21 +1293,28 @@ async function generateMedia(req: Request): Promise<Response> {
       );
     }
     currentBlockTurns = [targetTurn];
-    const { data: sceneStory, error: sceneStoryError } = await supabase.from("micro_scene_stories")
-      .select("movie_analysis, blueprint, intro_image_url, seed_text, scene_clips, created_by")
-      .eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+    const { data: sceneStory, error: sceneStoryError } = await supabase
+      .from("micro_scene_stories")
+      .select(
+        "movie_analysis, blueprint, intro_image_url, seed_text, scene_clips, created_by",
+      )
+      .eq("room_id", roomId)
+      .eq("movie_id", targetMovieId || roomId)
+      .maybeSingle();
     if (sceneStoryError) throw sceneStoryError;
     const visibilityClient = createClient(
       supabaseUrl,
       Deno.env.get("SUPABASE_ANON_KEY") || "",
       { global: { headers: { Authorization: `Bearer ${accessToken}` } } },
     );
-    const { data: hiddenAuthors, error: hiddenAuthorsError } = await visibilityClient.rpc(
-      "get_hidden_crew_members",
-      { p_room_id: roomId },
-    );
+    const { data: hiddenAuthors, error: hiddenAuthorsError } =
+      await visibilityClient.rpc("get_hidden_crew_members", {
+        p_room_id: roomId,
+      });
     if (hiddenAuthorsError || !Array.isArray(hiddenAuthors)) {
-      throw new Error("Could not verify crew content visibility. Please try again.");
+      throw new Error(
+        "Could not verify crew content visibility. Please try again.",
+      );
     }
     const hiddenAuthorIds = new Set<string>(hiddenAuthors);
     if (
@@ -1025,46 +1328,78 @@ async function generateMedia(req: Request): Promise<Response> {
     }
     const movieAnalysis = sceneStory?.movie_analysis;
     const movieScene = movieAnalysis?.[MOVIE_SCENE_KEYS[targetTurnNumber - 1]];
-    const sceneBeat = sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
+    const sceneBeat =
+      sceneStory?.blueprint?.scenePlan?.[targetTurnNumber - 1]?.beat;
     // Use only the authenticated owner's original picture. Legacy composites
     // cannot be substituted for an original or authorized by client metadata.
     if (!isFriendsHighlights && targetTurn.reference_composition) {
-      throw new Error("Update the app and choose your picture again. Combined intro references are no longer used.");
+      throw new Error(
+        "Update the app and choose your picture again. Combined intro references are no longer used.",
+      );
     }
     let privateReferenceUrl: string | null = null;
-    if (!isFriendsHighlights && targetTurn.generation_mode !== "text_to_video") {
+    if (
+      !isFriendsHighlights &&
+      targetTurn.generation_mode !== "text_to_video"
+    ) {
       let privatePath = targetTurn.reference_picture_path;
       if (!privatePath) {
-        const personal = await supabase.from("personal_scene_pictures").select("storage_path")
-          .eq("user_id", actor.user.id).eq("room_id", roomId).eq("movie_id", targetMovieId || roomId).maybeSingle();
+        const personal = await supabase
+          .from("personal_scene_pictures")
+          .select("storage_path")
+          .eq("user_id", actor.user.id)
+          .eq("room_id", roomId)
+          .eq("movie_id", targetMovieId || roomId)
+          .maybeSingle();
         if (personal.error) throw personal.error;
         privatePath = personal.data?.storage_path;
       }
       if (privatePath != null) {
         const ownerPrefix = `${actor.user.id}/${roomId}/`;
-        if (typeof privatePath !== "string" || !privatePath.startsWith(ownerPrefix) ||
-            !/^[0-9a-f-]{36}\.jpg$/i.test(privatePath.slice(ownerPrefix.length))) {
+        if (
+          typeof privatePath !== "string" ||
+          !privatePath.startsWith(ownerPrefix) ||
+          !/^[0-9a-f-]{36}\.jpg$/i.test(privatePath.slice(ownerPrefix.length))
+        ) {
           throw new Error("Add your own private picture before rendering.");
         }
-        const signed = await supabase.storage.from("personal-scene-pictures").createSignedUrl(privatePath, 3600);
+        const signed = await supabase.storage
+          .from("personal-scene-pictures")
+          .createSignedUrl(privatePath, 3600);
         if (signed.error) throw signed.error;
         privateReferenceUrl = signed.data.signedUrl;
       } else if (targetTurn.generation_mode === "image_to_video") {
-        throw new Error("The selected picture is unavailable. Choose it again or remove it to use an AI character.");
+        throw new Error(
+          "The selected picture is unavailable. Choose it again or remove it to use an AI character.",
+        );
       }
     }
-    const backgroundLock = !isFriendsHighlights && !isSoloScene ? sceneBackgroundLock(sceneStory?.seed_text || "", Boolean(privateReferenceUrl)) : "";
-    const storyContext = movieAnalysis ? [
+    const backgroundLock =
+      !isFriendsHighlights && !isSoloScene
+        ? sceneBackgroundLock(
+            sceneStory?.seed_text || "",
+            Boolean(privateReferenceUrl),
+          )
+        : "";
+    const storyContext = movieAnalysis
+      ? [
       `Movie: ${movieAnalysis.movie_title}`,
       `Intro hook: ${movieAnalysis.intro_hook}`,
       `Scene: ${movieScene?.title || ""}. ${movieScene?.visual_description || ""}`,
       `Movie lesson: ${movieAnalysis.outro_moral}`,
-    ].join(". ").slice(0, 1800) : sceneStory ? [
+        ]
+          .join(". ")
+          .slice(0, 1800)
+      : sceneStory
+        ? [
       `Premise: ${sceneStory.blueprint?.premise || ""}`,
       `Scene ${targetTurnNumber} beat: ${sceneBeat || ""}`,
       `Ending target: ${sceneStory.blueprint?.endingTarget || ""}`,
       `World rules: ${Array.isArray(sceneStory.blueprint?.worldRules) ? sceneStory.blueprint.worldRules.join("; ") : ""}`,
-    ].join(". ").slice(0, 1800) : "";
+          ]
+            .join(". ")
+            .slice(0, 1800)
+        : "";
 
     const friendsScenePhoto = isFriendsHighlights
       ? targetTurn.reference_image_urls?.[0] ||
@@ -1072,12 +1407,18 @@ async function generateMedia(req: Request): Promise<Response> {
           ? bodyRoom?.character_a_url
           : null)
       : null;
-    if (isFriendsHighlights &&
+    if (
+      isFriendsHighlights &&
         (typeof friendsScenePhoto !== "string" ||
           !friendsScenePhoto.startsWith("https://") ||
-          /dicebear\.com|unsplash\.com|last_frame|\/frames\/|thumbnail|frame_|extracted|scene_frame/i.test(friendsScenePhoto))) {
+        /dicebear\.com|unsplash\.com|last_frame|\/frames\/|thumbnail|frame_|extracted|scene_frame/i.test(
+          friendsScenePhoto,
+        ))
+    ) {
       return Response.json(
-        { error: `Take a valid photo for Friend ${targetTurnNumber} before rendering.` },
+        {
+          error: `Take a valid photo for Friend ${targetTurnNumber} before rendering.`,
+        },
         { status: 400, headers: corsHeaders },
       );
     }
@@ -1212,20 +1553,34 @@ async function generateMedia(req: Request): Promise<Response> {
       return true;
     };
 
-    const characterA = isFriendsHighlights ? friendsScenePhoto : privateReferenceUrl;
-    if ((isFriendsHighlights || characterA !== null) && !isRealPhotoUrl(characterA)) throw new Error("Add your picture before rendering.");
+    const characterA = isFriendsHighlights
+      ? friendsScenePhoto
+      : privateReferenceUrl;
+    if (
+      (isFriendsHighlights || characterA !== null) &&
+      !isRealPhotoUrl(characterA)
+    )
+      throw new Error("Add your picture before rendering.");
 
     for (const referenceUrl of characterA ? [characterA] : []) {
       // This exact URL was signed above from the authenticated owner's private
       // upload. Private originals are moderated on upload and
       // their rotating signed URLs must never enter the public-image registry.
       if (privateReferenceUrl && referenceUrl === privateReferenceUrl) continue;
-      const checked = await supabase.rpc("get_image_publication_access", { p_url: referenceUrl });
-      if (checked.error || checked.data !== true) throw new Error("Photo safety check required. Update the app and upload your photo again.");
+      const checked = await supabase.rpc("get_image_publication_access", {
+        p_url: referenceUrl,
+      });
+      if (checked.error || checked.data !== true)
+        throw new Error(
+          "Photo safety check required. Update the app and upload your photo again.",
+        );
     }
 
-    const expandShorthand = (text: string) => text
-      ? text.replace(/\b[Cc]1\b/g, "Character 1").replace(/\b[Cc]2\b/g, "Character 2")
+    const expandShorthand = (text: string) =>
+      text
+        ? text
+            .replace(/\b[Cc]1\b/g, "Character 1")
+            .replace(/\b[Cc]2\b/g, "Character 2")
       : text;
 
     // =========================================================================
@@ -1271,7 +1626,9 @@ async function generateMedia(req: Request): Promise<Response> {
         (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")),
       );
       if (requireImage && !hasImg) {
-        throw new Error("This scene requires a valid reference photo for image-to-video generation.");
+        throw new Error(
+          "This scene requires a valid reference photo for image-to-video generation.",
+        );
       }
 
       const endpoint = hasImg
@@ -1322,7 +1679,9 @@ async function generateMedia(req: Request): Promise<Response> {
       const pollDeadline = Date.now() + 125_000;
       let renderedUrl = "";
       while (Date.now() < pollDeadline) {
-        await new Promise((r) => setTimeout(r, Math.min(1000, pollDeadline - Date.now())));
+        await new Promise((r) =>
+          setTimeout(r, Math.min(1000, pollDeadline - Date.now())),
+        );
         const pollRes = await fetch(statusUrl, {
           headers: { Authorization: `Key ${falKey}` },
         });
@@ -1419,19 +1778,37 @@ async function generateMedia(req: Request): Promise<Response> {
         const sceneSound = t.shot_1_sound || "Atmospheric cinematic ambience";
 
         const friendDirection = isFriendScene
-          ? await expandFriendScenePrompt(openAiKey, t.scene_text || "", backgroundLock, fetch, Boolean(sceneStartingImage))
+          ? await expandFriendScenePrompt(
+              openAiKey,
+              t.scene_text || "",
+              backgroundLock,
+              fetch,
+              Boolean(sceneStartingImage),
+            )
           : null;
         if (soloScene) {
           sceneNarrationText = null;
         } else {
-          sceneNarrationText = friendDirection?.narrationText || await generateSceneNarration(
+          sceneNarrationText =
+            friendDirection?.narrationText ||
+            (await generateSceneNarration(
             openAiKey,
-            t.scene_text || [t.shot_1_subject, t.shot_1_action, t.shot_1_dialogue].filter(Boolean).join(". ") || movieScene?.video_prompt || "",
+              t.scene_text ||
+                [t.shot_1_subject, t.shot_1_action, t.shot_1_dialogue]
+                  .filter(Boolean)
+                  .join(". ") ||
+                movieScene?.video_prompt ||
+                "",
             fetch,
+            ));
+          const narrationSafety = await checkLayer2OpenAiModeration(
+            sceneNarrationText,
+            openAiKey,
           );
-          const narrationSafety = await checkLayer2OpenAiModeration(sceneNarrationText, openAiKey);
           if (!narrationSafety.passed) {
-            throw new Error("The generated scene narration did not pass the content check. Please try again.");
+            throw new Error(
+              "The generated scene narration did not pass the content check. Please try again.",
+            );
           }
         }
         const basePrompt = soloScene
@@ -1443,7 +1820,8 @@ async function generateMedia(req: Request): Promise<Response> {
           : `${charAnchor} ${charADesc ? `(Character description: ${charADesc})` : ""}\n${storyContext ? `[Story Blueprint: ${storyContext}]\n` : ""}Subject: ${expandShorthand(sceneSubject)}. Camera: ${expandShorthand(sceneCamera)}. Action: ${expandShorthand(sceneAction)}.${sceneSound ? ` Ambience: ${expandShorthand(sceneSound)}.` : ""} Show exactly one person in a standalone 5-second continuous cinematic scene; keep every other person offscreen, with no crowds or background people. Show one simple, readable action beat.`.trim();
 
         // Keep every clip to one readable action beat without a forced ending pose.
-        const scenePrompt = isFriendScene || !backgroundLock
+        const scenePrompt =
+          isFriendScene || !backgroundLock
           ? basePrompt
           : `${basePrompt}\n\n${backgroundLock}`;
 
@@ -1475,14 +1853,25 @@ async function generateMedia(req: Request): Promise<Response> {
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
               access_token: accessToken,
-              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
+              internal_stitch_key:
+                Deno.env.get("MODAL_STITCH_SHARED_SECRET") ||
+                Deno.env.get("R2_SECRET_ACCESS_KEY") ||
+                "",
             }),
           });
           const muteResult = await muteResponse.json().catch(() => ({}));
-          if (!muteResponse.ok || muteResult.success !== true || typeof muteResult.video_url !== "string" ||
-              !isR2PublicUrl(muteResult.video_url) || muteResult.narration_model !== SCENE_NARRATION_MODEL ||
-              muteResult.narration_voice !== SCENE_NARRATION_VOICE) {
-            throw new Error(muteResult.error || `Could not add scene narration (${muteResponse.status}).`);
+          if (
+            !muteResponse.ok ||
+            muteResult.success !== true ||
+            typeof muteResult.video_url !== "string" ||
+            !isR2PublicUrl(muteResult.video_url) ||
+            muteResult.narration_model !== SCENE_NARRATION_MODEL ||
+            muteResult.narration_voice !== SCENE_NARRATION_VOICE
+          ) {
+            throw new Error(
+              muteResult.error ||
+                `Could not add scene narration (${muteResponse.status}).`,
+            );
           }
           clipUrl = muteResult.video_url;
         }
@@ -1560,7 +1949,10 @@ async function generateMedia(req: Request): Promise<Response> {
       try {
         if (!isR2PublicUrl(newlyRenderedUrl)) {
           const videoRes = await fetch(newlyRenderedUrl);
-          if (!videoRes.ok) throw new Error(`Generated clip download failed (${videoRes.status}).`);
+          if (!videoRes.ok)
+            throw new Error(
+              `Generated clip download failed (${videoRes.status}).`,
+            );
           const videoBuffer = await videoRes.arrayBuffer();
           const movieId = targetMovieId || room.movie_id || roomId;
           const storagePath = `rooms/${roomId}/movies/${movieId}/scene_${targetTurnNumber}_${Date.now()}.mp4`;
@@ -1577,22 +1969,34 @@ async function generateMedia(req: Request): Promise<Response> {
     }
 
     const savedScene = {
-      ...targetTurn, room_id: roomId, user_id: actor.user.id,
-      turn_index: targetTurnNumber, clip_video_url: storedVideoUrl,
-      shot_1_video_url: storedVideoUrl, shot_2_video_url: null,
-      last_frame_url: null, generated_at: generatedAt,
+      ...targetTurn,
+      room_id: roomId,
+      user_id: actor.user.id,
+      turn_index: targetTurnNumber,
+      clip_video_url: storedVideoUrl,
+      shot_1_video_url: storedVideoUrl,
+      shot_2_video_url: null,
+      last_frame_url: null,
+      generated_at: generatedAt,
       narration_text: sceneNarrationText,
       narration_model: sceneNarrationText ? SCENE_NARRATION_MODEL : null,
       narration_voice: sceneNarrationText ? SCENE_NARRATION_VOICE : null,
-      reference_image_urls: !isFriendsHighlights ? [] : targetTurn.reference_image_urls,
+      reference_image_urls: !isFriendsHighlights
+        ? []
+        : targetTurn.reference_image_urls,
       generation_mode: characterA ? "image_to_video" : "text_to_video",
       reference_picture_path: undefined,
       reference_composition: undefined,
     };
-    const { error: saveSceneError } = await supabase.rpc("save_generated_movie_scene", {
-      p_room_id: roomId, p_movie_id: targetMovieId || roomId,
-      p_scene_index: targetTurnNumber, p_scene: savedScene,
-    });
+    const { error: saveSceneError } = await supabase.rpc(
+      "save_generated_movie_scene",
+      {
+        p_room_id: roomId,
+        p_movie_id: targetMovieId || roomId,
+        p_scene_index: targetTurnNumber,
+        p_scene: savedScene,
+      },
+    );
     if (saveSceneError) throw saveSceneError;
     const { error: reservationReleaseError } = await supabase.rpc(
       "release_scene_reservation_after_generation",
@@ -1612,21 +2016,25 @@ async function generateMedia(req: Request): Promise<Response> {
     // Only the original room movie stores its clip URL in story_turns.
     if (isUuid && isPrimaryMovie && !isFriendScene) {
       const currentTurnId = currentBlockTurns[0]?.id;
-      let turnUpdate = supabase.from("story_turns")
+      let turnUpdate = supabase
+        .from("story_turns")
         .update({
           clip_video_url: storedVideoUrl,
           generated_at: generatedAt,
           user_id: actor.user.id,
         })
         .eq("room_id", roomId);
-      turnUpdate = currentTurnId && !currentTurnId.startsWith("turn_")
+      turnUpdate =
+        currentTurnId && !currentTurnId.startsWith("turn_")
         ? turnUpdate.eq("id", currentTurnId)
         : turnUpdate.eq("turn_index", targetTurnNumber);
       const { error: clipUpdateError } = await turnUpdate;
       if (clipUpdateError) throw clipUpdateError;
     }
     clipVideoUrls[0] = storedVideoUrl;
-    const activeTurn = allTurns.find((turn) => turn.turn_index === targetTurnNumber);
+    const activeTurn = allTurns.find(
+      (turn) => turn.turn_index === targetTurnNumber,
+    );
     if (activeTurn) activeTurn.clip_video_url = storedVideoUrl;
 
     // Update room's block_video_urls array, preserving existing clips from DB, bodyRoom, and allTurns
@@ -1637,7 +2045,11 @@ async function generateMedia(req: Request): Promise<Response> {
       ? [...bodyRoom.block_video_urls]
       : [];
     const existingBlockUrls: string[] = [];
-    const maxLen = Math.max(rawRoomBlocks.length, rawBodyBlocks.length, totalScenes);
+    const maxLen = Math.max(
+      rawRoomBlocks.length,
+      rawBodyBlocks.length,
+      totalScenes,
+    );
 
     for (let bIdx = 0; bIdx < maxLen; bIdx++) {
       const bFromRoom = rawRoomBlocks[bIdx];
@@ -1713,7 +2125,8 @@ async function generateMedia(req: Request): Promise<Response> {
 
       // 2. Delegate to Modal FFmpeg Worker if configured
       let stitchedSuccess = false;
-      let stitchFailureReason = "The video stitch could not be completed. Please try again.";
+      let stitchFailureReason =
+        "The video stitch could not be completed. Please try again.";
       const targetMovieId =
         bodyMovieId || bodyRoom?.movie_id || room?.movie_id || roomId;
 
@@ -1729,18 +2142,24 @@ async function generateMedia(req: Request): Promise<Response> {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              internal_stitch_key: Deno.env.get("MODAL_STITCH_SHARED_SECRET") || Deno.env.get("R2_SECRET_ACCESS_KEY") || "",
+              internal_stitch_key:
+                Deno.env.get("MODAL_STITCH_SHARED_SECRET") ||
+                Deno.env.get("R2_SECRET_ACCESS_KEY") ||
+                "",
               room_id: roomId,
               movie_id: targetMovieId,
               project_type: room.project_type || "micro_scene",
               video_clip_urls: workerClipUrls,
               scene_audio_flags: sceneAudioFlags(allClipUrls, {
-                ...savedMovieFormat?.scene_clips, [targetTurnNumber]: savedScene,
+                ...savedMovieFormat?.scene_clips,
+                [targetTurnNumber]: savedScene,
               }),
               master_audio_url: isFriendScene ? "" : finalSongUrl,
               supabase_url: supabaseUrl,
               service_role_key: supabaseServiceKey,
-              access_token: req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "",
+              access_token:
+                req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ||
+                "",
               is_watermarked: isWatermarked,
             }),
           });
@@ -1761,9 +2180,13 @@ async function generateMedia(req: Request): Promise<Response> {
                 `✅ Modal FFmpeg stitched successfully for movie ${targetMovieId}: ${masterVideoUrl}`,
               );
             } else {
-              console.warn("Modal stitch worker reported failure:", modalData.error || modalData);
+              console.warn(
+                "Modal stitch worker reported failure:",
+                modalData.error || modalData,
+              );
               if (/timed out/i.test(String(modalData.error || ""))) {
-                stitchFailureReason = "A scene clip timed out while downloading. Please try stitching again.";
+                stitchFailureReason =
+                  "A scene clip timed out while downloading. Please try stitching again.";
               }
             }
           } else {
@@ -1778,10 +2201,10 @@ async function generateMedia(req: Request): Promise<Response> {
       }
 
       if (!stitchedSuccess) {
-        return new Response(
-          JSON.stringify({ error: stitchFailureReason }),
-          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ error: stitchFailureReason }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
 
       // The source clip expiry remains separate from the master's 30-day expiry.
@@ -1795,9 +2218,7 @@ async function generateMedia(req: Request): Promise<Response> {
               block_video_urls: updatedBlockUrls,
               final_video_url: masterVideoUrl,
               master_video_url: masterVideoUrl,
-              master_watermarked_url: isWatermarked
-                ? masterVideoUrl
-                : null,
+              master_watermarked_url: isWatermarked ? masterVideoUrl : null,
               is_watermarked: isWatermarked,
               final_song_url: finalSongUrl,
               last_frame_url: finalLastFrameUrl,
@@ -1833,7 +2254,10 @@ async function generateMedia(req: Request): Promise<Response> {
             .delete()
             .eq("track_id", room.audio_track_id);
           const segmentFolder = `tracks/${room.audio_track_id}/segments`;
-          await deletePrefixFromR2AndSupabase({ prefix: segmentFolder, supabase });
+          await deletePrefixFromR2AndSupabase({
+            prefix: segmentFolder,
+            supabase,
+          });
         } catch (cleanupErr) {
           console.warn("Segment cleanup warning:", cleanupErr);
         }

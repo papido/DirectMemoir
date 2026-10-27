@@ -31,8 +31,10 @@ import { usePaywallStore } from "../stores/paywallStore";
 import { backgroundJobRequestId } from "../services/backgroundJobs";
 import { submitSoloScene, type SoloSubmission } from "../services/soloScenes";
 import {
+  SOLO_SCENE_LANGUAGES,
   SOLO_SCENE_STYLES,
   type SoloSceneDraft,
+  type SoloSceneLanguage,
   type SoloSceneStyle,
 } from "../types/solo";
 
@@ -73,6 +75,9 @@ export const DirectSceneScreen: React.FC<DirectSceneScreenProps> = ({
   const [prompt, setPrompt] = useState(initialDraft?.prompt ?? "");
   const [style, setStyle] = useState<SoloSceneStyle>(
     initialDraft?.style ?? "Cinematic",
+  );
+  const [dialogueLanguage, setDialogueLanguage] = useState<SoloSceneLanguage>(
+    initialDraft?.dialogueLanguage ?? "English",
   );
   const submitting = useRef(false);
   const mounted = useRef(true);
@@ -176,6 +181,7 @@ export const DirectSceneScreen: React.FC<DirectSceneScreenProps> = ({
       title: title.trim(),
       prompt: prompt.trim(),
       style,
+      dialogueLanguage,
     };
     const isCurrentAccount = () => useAuthStore.getState().user?.id === userId;
     try {
@@ -379,6 +385,37 @@ export const DirectSceneScreen: React.FC<DirectSceneScreenProps> = ({
                   style={[
                     styles.styleChipText,
                     style === option && styles.styleChipTextSelected,
+                  ]}
+                >
+                  {option}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={[styles.label, styles.styleLabel]}>
+            Dialogue language
+          </Text>
+          <Text style={styles.languageHint}>
+            Used for any dialogue the scene generates.
+          </Text>
+          <View style={styles.chipRow}>
+            {SOLO_SCENE_LANGUAGES.map((option) => (
+              <TouchableOpacity
+                key={option}
+                disabled={busy}
+                onPress={() => setDialogueLanguage(option)}
+                style={[
+                  styles.styleChip,
+                  dialogueLanguage === option && styles.styleChipSelected,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: dialogueLanguage === option }}
+              >
+                <Text
+                  style={[
+                    styles.styleChipText,
+                    dialogueLanguage === option && styles.styleChipTextSelected,
                   ]}
                 >
                   {option}
@@ -602,6 +639,13 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   styleLabel: { marginTop: 25, marginBottom: 12 },
+  languageHint: {
+    color: THEME.colors.textDim,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: -5,
+    marginBottom: 10,
+  },
   styleChip: {
     minHeight: 44,
     flexDirection: "row",

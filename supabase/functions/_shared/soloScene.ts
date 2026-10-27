@@ -4,6 +4,7 @@ export interface SavedSoloScene {
   title: string;
   prompt: string;
   style: string;
+  dialogue_language: string;
   picture_path: string | null;
   generation_request_id: string | null;
   created_at: string;
@@ -64,6 +65,7 @@ export function soloVideoPrompt(scene: SavedSoloScene) {
       : "Create the scene from the direction below, with original fictional subjects where needed.",
     `Scene direction: ${scene.prompt}`,
     `Visual style: ${moods[scene.style] || moods.Cinematic}`,
+    `Dialogue language: ${scene.dialogue_language || "English"}. Any spoken dialogue must use this language only. Do not use another language. Do not add narration or voiceover.`,
     "Render exactly one continuous five-second scene with one clear action. No cuts, montage, intro, outro, or on-screen text.",
   ].join("\n");
 }
