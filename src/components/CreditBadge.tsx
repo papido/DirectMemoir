@@ -1,6 +1,6 @@
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
-import { Zap, Plus } from "lucide-react-native";
+import { Plus } from "lucide-react-native";
 import { useAuthStore } from "../stores/authStore";
 import { usePaywallStore } from "../stores/paywallStore";
 import { THEME } from "../constants/theme";
@@ -8,22 +8,19 @@ import { THEME } from "../constants/theme";
 export const CreditBadge: React.FC = () => {
   const credits = useAuthStore((s) => s.user?.credits_balance ?? 0);
   const openPaywall = usePaywallStore((s) => s.openPaywall);
-
   const handlePress = () => {
     console.log("[CreditBadge] Pressed -> Opening Paywall Modal");
     openPaywall();
   };
 
   return (
+    <View style={styles.actions}>
     <TouchableOpacity
       activeOpacity={0.7}
       onPress={handlePress}
-      hitSlop={{ top: 14, bottom: 14, left: 14, right: 18 }}
+      hitSlop={{ top: 10, bottom: 10, left: 0, right: 10 }}
       style={styles.container}
     >
-      <View style={styles.iconBox}>
-        <Zap size={14} color="#F59E0B" fill="#F59E0B" />
-      </View>
       <Text style={styles.creditsText}>
         {credits} {credits === 1 ? "Credit" : "Credits"}
       </Text>
@@ -31,10 +28,12 @@ export const CreditBadge: React.FC = () => {
         <Plus size={12} color="#FFF" />
       </View>
     </TouchableOpacity>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  actions: { flexDirection: "row", alignItems: "center" },
   container: {
     flexDirection: "row",
     alignItems: "center",

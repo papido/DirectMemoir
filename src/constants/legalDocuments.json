@@ -1,7 +1,7 @@
 {
   "terms": {
     "title": "Terms of Service",
-    "updated": "October 16, 2026",
+    "updated": "November 1, 2026",
     "sections": [
       {
         "title": "1. Agreement and contact",
@@ -42,6 +42,7 @@
         "title": "6. Credits, purchases, and storage",
         "paragraphs": [
           "Features that cost credits show the charge before you confirm. Credit purchases on iOS use Apple's in-app purchase system. Apple's billing and refund procedures and applicable consumer law apply; these terms do not remove statutory refund or other consumer rights. Credits do not grant rights to third-party material.",
+          "Credits are for use within your own DirectMemoir account. Credits cannot be transferred to another user, exchanged for cash, or redeemed outside DirectMemoir. Optional rewarded ads can earn progress based on the provider's reported ad revenue after confirmed completions. Each $0.13 in eligible ad reward progress earns one credit, with any remainder retained. The value per ad varies and may be zero. Progress can take several days or longer to confirm. Up to 20 ad starts are permitted per UTC day, including skipped or abandoned ads. There is a 15-second wait between ads and a 10-minute cooldown after every five confirmed completions. You may stop at any time. An unconfirmed ad can temporarily prevent another start. Ad availability is not guaranteed.",
           "Generation and storage availability can vary. Keep a copy of content you want to retain; media may expire or be removed under the retention rules shown in the app and Privacy Policy. Account deletion is available from Profile. Deletion and any effect on content are described in the Privacy Policy."
         ]
       },
@@ -49,7 +50,7 @@
         "title": "7. Reports, removals, and appeals",
         "paragraphs": [
           "We review reports and may remove or disable access to content, restrict a crew, or suspend an account for violations or legal reasons. We aim to review reports within 24 hours and prioritize urgent cases; this is a response target rather than a guaranteed legal deadline. Repeated substantiated infringement can result in account suspension or termination. We consider the facts and applicable law rather than treating every allegation as proof.",
-          "Any current crew member can kick another member, including the host, using Kick Member in the Share a Credit window. If the host is kicked, the member performing the kick becomes the new host and receives crew-management permissions. A kick removes the person from that crew; a new join request needs approval. Use Block User and Remove for a persistent personal block: it removes the blocked person from every crew you share, hides their contributions from your account, and prevents the pair from joining a crew containing the other until you unblock them. Unblocking does not restore crew membership; a new join request still needs approval. Existing contributions remain available to other crew members unless separately removed through moderation or deletion. You cannot kick or block yourself; use the leave option where available.",
+          "Any current crew member can kick another member, including the host, using Kick Member in the Crew member window. If the host is kicked, the member performing the kick becomes the new host and receives crew-management permissions. A kick removes the person from that crew; a new join request needs approval. Use Block User and Remove for a persistent personal block: it removes the blocked person from every crew you share, hides their contributions from your account, and prevents the pair from joining a crew containing the other until you unblock them. Unblocking does not restore crew membership; a new join request still needs approval. Existing contributions remain available to other crew members unless separately removed through moderation or deletion. You cannot kick or block yourself; use the leave option where available.",
           "To report an infringement or appeal a moderation decision, follow the Copyright & IP Policy or email fauzankamadev@gmail.com. Include the relevant content and report reference if available. We may request information, consider a response, and restore content where it is still available, appropriate, and lawful. Some removals and account suspensions are permanent and cannot be technically reversed. Restoration is not automatic."
         ]
       },

@@ -32,6 +32,7 @@
     "expo-image-picker": "~57.0.19",
     "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.10",
+    "expo-location": "~57.0.19",
     "expo-media-library": "~57.0.5",
     "expo-sharing": "~57.0.21",
     "expo-splash-screen": "~57.0.9",
@@ -44,6 +45,7 @@
     "obscenity": "^0.4.6",
     "react": "19.2.3",
     "react-native": "0.86.3",
+    "react-native-google-mobile-ads": "17.4.0",
     "react-native-purchases": "9.4.2",
     "react-native-purchases-ui": "9.4.2",
     "react-native-safe-area-context": "~5.7.0",
@@ -51,6 +53,8 @@
     "react-native-svg": "15.15.4",
     "react-native-url-polyfill": "^2.0.0",
     "react-native-view-shot": "5.1.0",
+    "react-native-webview": "13.16.0",
+    "unity-levelplay-mediation": "9.4.0",
     "zustand": "^4.5.2"
   },
   "devDependencies": {

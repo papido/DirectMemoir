@@ -53,3 +53,12 @@ verify_jwt = false
 
 [functions.delete-account]
 verify_jwt = false
+
+[functions.free-rewards]
+verify_jwt = false # Calls auth.getUser before any account operation.
+
+[functions.reward-callback]
+verify_jwt = false # Authenticates provider secrets/signatures; never a client grant API.
+
+[functions.levelplay-revenue-sync]
+verify_jwt = false # Authenticates its dedicated private job token.

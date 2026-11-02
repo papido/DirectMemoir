@@ -68,7 +68,7 @@ and Edge Function admission checks. Open room screens recheck access every
 not show this account-suspension action.
 
 Active member, photo and scene reports hide the reported creator's content from
-the crew. Any current crew member can use **Kick Member** in Share a Credit to
+the crew. Any current crew member can use **Kick Member** in the Crew member window to
 remove another member from that crew, including the host. Kicking the host
 transfers ownership to the member performing the kick. Self-kicking, kicking
 outsiders, and moderation by suspended accounts are rejected. Kicking revokes
@@ -553,3 +553,18 @@ The short movie list refreshes at expiry and every minute; movies with only
 expired videos are removed from the list and local cache, while a live final
 cut keeps its movie available. Movies without any renders keep their existing
 empty-movie retention period.
+
+## Free credits
+
+LevelPlay rewards use completed ads and reconciled provider revenue: $0.13 of
+reported ad progress earns one credit, with 20 ad starts per UTC day,
+15 seconds between ads, and a 10-minute cooldown after every fifth confirmed
+completion. Rewarded ads remain disabled in the server/client code.
+Credit transfers are disabled in both UI and backend.
+See [LevelPlay setup](docs/levelplay-rewards.md) for the five network adapters,
+consent, backend secrets, callback setup and the required native build.
+
+The Free button is hidden and CPX survey discovery is disabled; Torox support is
+configured for later activation. See [the rewards setup guide](docs/free-rewards.md) for
+backend secrets, provider callbacks, the $0.13 conversion, native builds, and
+production activation.

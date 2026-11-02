@@ -101,7 +101,7 @@
   <body>
     <main class="wrap">
       <h1><span>DirectMemoir</span> Privacy Policy &amp; Account Deletion</h1>
-      <div class="meta">Last updated: October 16, 2026</div>
+      <div class="meta">Last updated: November 2, 2026</div>
       <nav class="intro" aria-label="Legal documents"><a href="terms/">Terms of Service</a> · <a href="copyright/">Copyright &amp; IP Policy</a> · <a href="delete-account/">Request Account Deletion</a></nav>
       <p class="intro">
         This Privacy Policy explains how <strong>DirectMemoir</strong> (also
@@ -172,9 +172,42 @@
             is handled by Apple App Store, Google Play, and RevenueCat.
           </li>
           <li>
+            <strong>Rewarded ads and surveys:</strong> if you choose to earn
+            credits, we process your account ID, reward attempts, completion
+            events, ad network and placement identifiers, estimated ad revenue,
+            country, and reward balances
+            to verify and grant rewards and prevent duplicate claims. Ad SDKs
+            may process device and advertising identifiers, IP address, device
+            information, consent choices and ad interactions for delivery,
+            measurement and fraud prevention. CPX Research collects survey
+            responses and profile information directly and receives your stable
+            account identifier and connection IP for survey matching. Provider
+            completion identifiers can remain as replay-prevention records after
+            account deletion, with the account association removed.
+          </li>
+          <li>
             <strong>Device identifiers:</strong> a locally generated device ID
             stored on your device for credit bookkeeping and abuse prevention.
             New accounts do not receive signup or invite reward credits.
+          </li>
+          <li>
+            <strong>Ad connection checks:</strong> when rewarded ads are enabled,
+            we send a signed-in iOS user's connection IP to proxycheck.io when
+            they request an ad, to identify high-confidence commercial VPN or
+            hosting connections. We check Apple's published relay ranges to avoid
+            blocking identified iCloud Private Relay addresses. On Android we
+            check available VPN signals and send the connection IP to IPinfo to
+            estimate its country before an ad. If you enable the Android
+            optional location comparison, we request foreground location access,
+            use a recent cached position or a brief location request, and ask
+            your device's geocoding service to identify the country. Apple,
+            Google, or your device's location provider may process coordinates
+            for that lookup. DirectMemoir receives only the country and available
+            VPN/mock-location signals, not your precise coordinates. An in-memory
+            connection result may be reused for one minute and is removed when
+            the server clears the entry or stops the function instance.
+            No background location is requested.
+            Declining location access does not prevent earning rewards.
           </li>
           <li>
             <strong>Device permissions:</strong> microphone access (for
@@ -241,6 +274,29 @@
         <h2>3. Data Storage &amp; Service Providers</h2>
         <p>Your data is processed and stored by the following providers:</p>
         <ul>
+          <li><strong>Unity LevelPlay and advertising partners</strong> —
+            optional rewarded ad delivery, mediation, measurement, consent and
+            completion verification. The native integration supports Unity Ads,
+            Google AdMob, Meta Audience Network, Mintegral and Pangle; available
+            partners depend on network activation and consent. See
+            <a href="https://unity.com/legal/privacy-policy">Unity's Privacy Policy</a>
+            and <a href="https://policies.google.com/privacy">Google's Privacy Policy</a>.
+            The consent form lists the participating partners and their policies.
+          </li>
+          <li><strong>CPX Research</strong> — optional survey matching, hosted
+            surveys and verified rewards. See
+            <a href="https://www.cpx-research.com/main/en/privacy.php">CPX Research Privacy Policy</a>.
+          </li>
+          <li><strong>IPinfo</strong> — network-country lookup for rewarded-ad
+            connection checks. Receives the connection IP, without your account
+            ID or GPS coordinates. See
+            <a href="https://ipinfo.io/privacy-policy">IPinfo Privacy Policy</a>.
+          </li>
+          <li><strong>proxycheck.io</strong> — VPN, proxy, Tor and hosting IP
+            checks for iOS rewarded ads. Receives the connection IP, without your
+            account ID or GPS coordinates. See
+            <a href="https://proxycheck.io/privacy/">proxycheck.io Privacy Policy</a>.
+          </li>
           <li>
             <strong>Supabase</strong> — authentication (Email + Password,
             Google, Apple, Guest), PostgreSQL database with Row Level Security
@@ -337,8 +393,13 @@
       <section class="card">
         <h2>4. Data Sharing</h2>
         <p>
-          We do <strong>not</strong> sell your personal data. Data is shared
-          with the service providers listed above only as needed to operate app
+          We do not sell your uploaded stories or media. Advertising partners
+          may process device and ad interaction data, subject to your consent
+          and privacy choices, for advertising and measurement. Such processing
+          may be considered sale or sharing under some privacy laws. Use Ad
+          privacy choices and the do-not-sell-or-share switch in Profile or Free
+          to manage these preferences. Other data is shared
+          with the service providers listed above as needed to operate app
           functionality. Your uploaded photos may be sent to OpenAI for the
           automated safety check before upload; photos and prompts may also be
           sent to generation providers when you request AI content. Room
@@ -397,7 +458,7 @@
             administrator; we aim to review them within 24 hours. Reporting a
             member, photo, or scene hides the creator's content from the crew
             while reviewed. Any crew member can kick another member, including
-            the host, from the Share a Credit window. If the host is kicked,
+            the host, from the Crew member window. If the host is kicked,
             the member performing the kick becomes the new host. You can also
             choose Block User and Remove to remove someone from every crew you
             share, hide their contributions from your account, and prevent the

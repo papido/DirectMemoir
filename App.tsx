@@ -27,6 +27,7 @@ import { FilmPremiereScreen } from "./src/screens/FilmPremiereScreen";
 import { MainTabNavigator } from "./src/navigation/MainTabNavigator";
 import { DirectorProfileModal } from "./src/components/DirectorProfileModal";
 import { PaywallModal } from "./src/components/PaywallModal";
+import { FreeRewardsModal } from "./src/components/FreeRewardsModal";
 import { usePaywallStore } from "./src/stores/paywallStore";
 import { StoryRoom } from "./src/types";
 import { THEME } from "./src/constants/theme";
@@ -336,6 +337,7 @@ export default function App() {
 
         {/* Global React Native Modals */}
         <PaywallModal />
+        <FreeRewardsModal />
         <Modal visible={isGuestLinkOpen} onRequestClose={() => setIsGuestLinkOpen(false)}>
           <AuthScreen
             mode="linkGuest"

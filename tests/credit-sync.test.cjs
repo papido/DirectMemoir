@@ -72,6 +72,10 @@ test('legacy offline cache changes do not send RPCs', async () => {
   assert.equal(f.store.getState().user.credits_balance, 19);
   assert.equal(f.calls.length, 0);
   assert.equal(JSON.parse(f.storage.get('@cinerelay_guest_profile')).credits_balance, 19);
+  f.store.getState().updateCreditsLocally(1000000);
+  await new Promise(setImmediate);
+  assert.equal(f.store.getState().user.credits_balance, 19);
+  assert.equal(f.calls.length, 0);
 });
 
 test('rejected requests and declined deductions warn without blocking the queue', async () => {

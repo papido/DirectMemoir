@@ -81,7 +81,7 @@ import {
 } from "../services/sharing";
 import { CreditBadge } from "../components/CreditBadge";
 import { InviteModal } from "../components/InviteModal";
-import { ShareCreditModal } from "../components/ShareCreditModal";
+import { CrewMemberActionsModal } from "../components/CrewMemberActionsModal";
 import { ScenePreviewModal } from "../components/ScenePreviewModal";
 import { StoryImagePreviewModal } from "../components/StoryImagePreviewModal";
 import { ReportButton } from "../components/ReportButton";
@@ -342,7 +342,7 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
   // Selected Room ID in Crew Tab
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [isInviteModalVisible, setIsInviteModalVisible] = useState(false);
-  const [creditRecipient, setCreditRecipient] = useState<RoomMember | null>(
+  const [selectedCrewMember, setSelectedCrewMember] = useState<RoomMember | null>(
     null,
   );
   useFocusEffect(
@@ -3527,10 +3527,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                       </View>
                     ) : (
                       <TouchableOpacity
-                        onPress={() => setCreditRecipient(adminMember)}
+                        onPress={() => setSelectedCrewMember(adminMember)}
                         activeOpacity={0.75}
                         accessibilityRole="button"
-                        accessibilityLabel={`Share a credit with ${adminProfile?.username || "the host"}`}
+                        accessibilityLabel={`Actions for ${adminProfile?.username || "the host"}`}
                       >
                         <View style={styles.avatarBorderWrapper}>
                           <Image
@@ -3584,10 +3584,10 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
                         </View>
                       ) : (
                         <TouchableOpacity
-                          onPress={() => setCreditRecipient(m)}
+                          onPress={() => setSelectedCrewMember(m)}
                           activeOpacity={0.75}
                           accessibilityRole="button"
-                          accessibilityLabel={`Share a credit with ${directorName}`}
+                          accessibilityLabel={`Actions for ${directorName}`}
                         >
                           <View style={styles.avatarBorderWrapperMuted}>
                             <Image
@@ -6557,13 +6557,13 @@ export const CrewScreen: React.FC<CrewScreenProps> = ({
       )}
 
       {selectedRoom && (
-        <ShareCreditModal
-          visible={creditRecipient !== null}
-          recipient={creditRecipient}
+        <CrewMemberActionsModal
+          visible={selectedCrewMember !== null}
+          recipient={selectedCrewMember}
           roomId={selectedRoom.id}
           hostUserId={selectedRoom.created_by || null}
           onClose={() => {
-            setCreditRecipient(null);
+            setSelectedCrewMember(null);
           }}
         />
       )}

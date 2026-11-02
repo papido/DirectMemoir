@@ -212,14 +212,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       await pendingCreditSync;
       const deviceId = await getOrCreateDeviceId();
-      const localDeviceCredits = await getDeviceRemainingCredits();
 
       const { data: serverCredits, error } = await supabase.rpc(
         "claim_or_sync_device_credits",
         {
           p_device_id: deviceId,
           p_user_id: userId,
-          p_local_credits: localDeviceCredits,
+          p_local_credits: 0, // Local storage is a display cache, never evidence of funds.
         },
       );
 
@@ -227,10 +226,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await setDeviceRemainingCredits(serverCredits);
         return serverCredits;
       }
-      return localDeviceCredits;
+      return get().user?.credits_balance ?? 0;
     } catch (err) {
       console.warn("syncDeviceCreditsWithServer error:", err);
-      return await getDeviceRemainingCredits();
+      return get().user?.credits_balance ?? 0;
     }
   },
 
@@ -497,7 +496,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { user, session } = get();
     if (!user || !Number.isSafeInteger(delta) || delta === 0) return;
     // Rewards and generation refunds are server-owned; never mint positive credits.
-    if (delta > 0 && session?.user) {
+    if (delta > 0) {
       void get().refreshProfile();
       return;
     }

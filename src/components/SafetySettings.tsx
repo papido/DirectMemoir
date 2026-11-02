@@ -3,6 +3,7 @@ import { Alert, Linking, Modal, ScrollView, Text, TouchableOpacity, View, StyleS
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { THEME } from "../constants/theme";
 import { LegalDocumentModal, SUPPORT_EMAIL, contactIPSupport, type LegalDocumentKey } from "./LegalDocumentModal";
+import { AdPrivacyControls } from './AdPrivacyControls';
 
 export function SafetySettings() {
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -22,6 +23,7 @@ export function SafetySettings() {
     ],
   );
   return <>
+    <AdPrivacyControls />
     <TouchableOpacity style={styles.row} accessibilityRole="button" onPress={() => setLegalDocument("terms")}>
       <Text style={styles.title}>Terms of Service</Text><Text style={styles.sub}>Account, content, credits, and AI output terms</Text>
     </TouchableOpacity>
@@ -41,7 +43,7 @@ export function SafetySettings() {
             <Text style={styles.copy}>Do not upload, generate, or share material that infringes copyright, trademarks, or other rights. Obtain permission or another lawful basis for reference photos, artwork, characters, film scenes, logos, music, and recordings. AI generation and purchasing credits do not establish permission or guarantee unrestricted commercial use.</Text>
             <Text style={styles.copy}>Photos are sent securely to OpenAI for automated safety checks before upload. Uploads are refused if checks fail. These checks do not verify ownership or consent. Automated checks can make mistakes; use Report for any content that concerns you.</Text>
             <Text style={styles.copy}>For a rights concern, choose Copyright or intellectual property in Report, or email support identifying the original work and the disputed content. The Copyright &amp; IP Policy in Profile explains how rights holders can submit a complaint without an account, and how to appeal a removal. Repeated substantiated infringement can lead to account suspension or termination.</Text>
-            <Text style={styles.copy}>Use Report for possible policy violations. Reporting a member or their content hides the creator's content from the crew while the report is reviewed. Any crew member can kick another member from the Share a Credit window, including the host. Kicking removes them from that crew; they need approval to rejoin, and their existing contributions remain. Use Block User and Remove from member actions or the member report form to remove someone from every crew you share, hide their contributions from your account, and prevent them from joining crews you are in until you unblock them. Unblocking does not restore crew membership; a fresh join request still needs approval. Other crew members may continue to see existing contributions.</Text>
+            <Text style={styles.copy}>Use Report for possible policy violations. Reporting a member or their content hides the creator's content from the crew while the report is reviewed. Any crew member can kick another member from the Crew member window, including the host. Kicking removes them from that crew; they need approval to rejoin, and their existing contributions remain. Use Block User and Remove from member actions or the member report form to remove someone from every crew you share, hide their contributions from your account, and prevent them from joining crews you are in until you unblock them. Unblocking does not restore crew membership; a fresh join request still needs approval. Other crew members may continue to see existing contributions.</Text>
             <Text style={styles.copy}>We aim to review reports within 24 hours and prioritize urgent safety concerns. Confirmed violations may lead to content removal, crew restriction or account suspension. If someone is in immediate danger, contact local emergency services.</Text>
             <Text selectable style={styles.copy}>Questions or appeals: {SUPPORT_EMAIL}</Text>
             <TouchableOpacity style={styles.row} onPress={() => void contact()}><Text style={styles.title}>Email support</Text></TouchableOpacity>

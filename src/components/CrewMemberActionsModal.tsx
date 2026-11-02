@@ -9,7 +9,7 @@ import {
   View,
   Alert,
 } from "react-native";
-import { ArrowRight, X, Zap } from "lucide-react-native";
+import { X } from "lucide-react-native";
 import { RoomMember } from "../types";
 import { THEME } from "../constants/theme";
 import { defaultDirectorAvatarUrl } from "../constants/avatar";
@@ -19,7 +19,7 @@ import { useRoomStore } from "../stores/roomStore";
 import { useReportedMemberStore } from "../stores/reportedMemberStore";
 import { ReportContentModal } from "./ReportContentModal";
 
-interface ShareCreditModalProps {
+interface CrewMemberActionsModalProps {
   visible: boolean;
   recipient: RoomMember | null;
   roomId: string;
@@ -27,62 +27,22 @@ interface ShareCreditModalProps {
   onClose: () => void;
 }
 
-export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
+export const CrewMemberActionsModal: React.FC<CrewMemberActionsModalProps> = ({
   visible,
   recipient,
   roomId,
   hostUserId,
   onClose,
 }) => {
-  const [isSending, setIsSending] = useState(false);
   const [isKicking, setIsKicking] = useState(false);
   const [isBlocking, setIsBlocking] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const canKick = !!currentUserId && !!recipient && recipient.user_id !== currentUserId;
-  const credits = useAuthStore((state) => state.user?.credits_balance ?? 0);
   const recipientName = recipient?.profile?.username || "crew member";
 
-  const sendOneCredit = async () => {
-    if (!recipient || isSending || isKicking || isBlocking) return;
-    setIsSending(true);
-    try {
-      const { data, error } = await supabase.rpc("share_crew_credit", {
-        p_room_id: roomId,
-        p_recipient_id: recipient.user_id,
-      });
-
-      if (error) throw error;
-      if (!data?.success) {
-        const message =
-          data?.error === "insufficient_credits"
-            ? "You need at least 1 credit to share."
-            : data?.error === "recipient_not_member"
-              ? "That person is no longer in this crew."
-              : data?.error === "room_not_found"
-                ? "This crew room could not be found."
-                : "Could not share a credit. Please try again.";
-        Alert.alert("Credit not sent", message);
-        return;
-      }
-
-      await useAuthStore.getState().refreshProfile();
-      onClose();
-      Alert.alert("Credit sent", `You sent 1 credit to ${recipientName}.`);
-    } catch (error) {
-      Alert.alert(
-        "Credit not sent",
-        error instanceof Error
-          ? error.message
-          : "Could not share a credit. Please try again.",
-      );
-    } finally {
-      setIsSending(false);
-    }
-  };
-
   const kickMember = async () => {
-    if (!recipient || !canKick || isKicking || isSending || isBlocking) return;
+    if (!recipient || !canKick || isKicking || isBlocking) return;
     setIsKicking(true);
     try {
       const { error } = await supabase.rpc("kick_crew_member", {
@@ -101,7 +61,7 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
     } finally { setIsKicking(false); }
   };
   const confirmKick = () => {
-    if (!canKick || isKicking || isSending || isBlocking) return;
+    if (!canKick || isKicking || isBlocking) return;
     const ownershipMessage = recipient?.user_id === hostUserId ? " You will become the crew host." : "";
     Alert.alert(`Kick ${recipientName}?`, `They will lose access to this crew and need approval to rejoin. Their existing contributions will stay in the crew.${ownershipMessage}`, [
       { text: "Cancel", style: "cancel" },
@@ -109,7 +69,7 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
     ]);
   };
   const blockAndRemoveMember = async () => {
-    if (!recipient || !canKick || isBlocking || isKicking || isSending) return;
+    if (!recipient || !canKick || isBlocking || isKicking) return;
     setIsBlocking(true);
     try {
       const { data, error } = await supabase.rpc("block_crew_member", {
@@ -138,7 +98,7 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
     }
   };
   const confirmBlock = () => {
-    if (!canKick || isBlocking || isKicking || isSending) return;
+    if (!canKick || isBlocking || isKicking) return;
     Alert.alert(
       `Block @${recipientName}?`,
       "They will be removed from every crew you share, and you will not see their contributions. They cannot rejoin a crew you are in unless you unblock them. If they host a shared crew, you will become its host. Their existing contributions remain visible to other crew members.",
@@ -158,18 +118,18 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => { if (!isSending && !isKicking && !isBlocking) onClose(); }}
+      onRequestClose={() => { if (!isKicking && !isBlocking) onClose(); }}
     >
       <View style={styles.overlay}>
         <View style={styles.card}>
           <View style={styles.header}>
-            <Text style={styles.title}>Share a credit</Text>
+            <Text style={styles.title}>Crew member</Text>
             <TouchableOpacity
               onPress={onClose}
-              disabled={isSending || isKicking || isBlocking}
+              disabled={isKicking || isBlocking}
               style={styles.closeButton}
               accessibilityRole="button"
-              accessibilityLabel="Close credit sharing"
+              accessibilityLabel="Close crew member actions"
             >
               <X size={20} color={THEME.colors.textMuted} />
             </TouchableOpacity>
@@ -186,60 +146,26 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
                 style={styles.avatar}
               />
               <View style={styles.recipientText}>
-                <Text style={styles.recipientLabel}>Send to</Text>
+                <Text style={styles.recipientLabel}>Crew member</Text>
                 <Text style={styles.recipientName} numberOfLines={1}>
                   {recipientName}
                 </Text>
               </View>
-              <ArrowRight size={18} color={THEME.colors.textMuted} />
-              <View style={styles.creditIcon}>
-                <Zap size={18} color={THEME.colors.secondaryLight} fill={THEME.colors.secondaryLight} />
-              </View>
             </View>
           )}
 
-          <View style={styles.balanceCard}>
-            <Text style={styles.balanceLabel}>Your available credits</Text>
-            <Text style={styles.balanceValue}>{credits}</Text>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.sendButton, (isSending || isKicking || isBlocking || credits < 1) && styles.disabledButton]}
-            onPress={sendOneCredit}
-            disabled={isSending || isKicking || isBlocking || credits < 1 || !recipient}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={`Send plus one credit to ${recipientName}`}
-          >
-            {isSending ? (
-              <ActivityIndicator color="#FFF" />
-            ) : (
-              <>
-                <Text style={styles.sendAmount}>+1</Text>
-                <Text style={styles.sendLabel}>Send 1 credit</Text>
-              </>
-            )}
-          </TouchableOpacity>
-
-          <Text style={styles.note}>
-            One credit will move from your balance to theirs.
-          </Text>
-          {credits < 1 && (
-            <Text style={styles.noCredits}>You don’t have a credit to share.</Text>
-          )}
-
           {canKick && (
-            <TouchableOpacity style={[styles.kickButton, (isKicking || isSending || isBlocking) && styles.disabledButton]}
-              onPress={confirmKick} disabled={isKicking || isSending || isBlocking}
+            <TouchableOpacity style={[styles.kickButton, (isKicking || isBlocking) && styles.disabledButton]}
+              onPress={confirmKick} disabled={isKicking || isBlocking}
               accessibilityRole="button" accessibilityLabel={`Kick ${recipientName} from crew`}>
               {isKicking ? <ActivityIndicator color="#F87171" /> : <Text style={styles.kickButtonText}>Kick Member</Text>}
             </TouchableOpacity>
           )}
           {canKick && (
             <TouchableOpacity
-              style={[styles.blockButton, (isBlocking || isKicking || isSending) && styles.disabledButton]}
+              style={[styles.blockButton, (isBlocking || isKicking) && styles.disabledButton]}
               onPress={confirmBlock}
-              disabled={isBlocking || isKicking || isSending}
+              disabled={isBlocking || isKicking}
               accessibilityRole="button"
               accessibilityLabel={`Block ${recipientName} and remove them from shared crews`}
             >
@@ -252,9 +178,9 @@ export const ShareCreditModal: React.FC<ShareCreditModalProps> = ({
           )}
           {canKick && recipient && (
             <TouchableOpacity
-              style={[styles.reportButton, (isKicking || isSending || isBlocking) && styles.disabledButton]}
+              style={[styles.reportButton, (isKicking || isBlocking) && styles.disabledButton]}
               onPress={() => setIsReporting(true)}
-              disabled={isKicking || isSending || isBlocking}
+              disabled={isKicking || isBlocking}
               accessibilityRole="button"
               accessibilityLabel={`Report ${recipientName}`}
             >
@@ -346,63 +272,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
   },
-  creditIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(245, 158, 11, 0.16)",
-  },
-  balanceCard: {
-    alignItems: "center",
-    paddingVertical: 12,
-    marginBottom: 14,
-  },
-  balanceLabel: {
-    color: THEME.colors.textMuted,
-    fontSize: 12,
-  },
-  balanceValue: {
-    color: THEME.colors.text,
-    fontSize: 28,
-    fontWeight: "800",
-    marginTop: 3,
-  },
-  sendButton: {
-    minHeight: 58,
-    backgroundColor: THEME.colors.primary,
-    borderRadius: THEME.radius.md,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-  },
   disabledButton: {
     opacity: 0.45,
-  },
-  sendAmount: {
-    color: "#FFF",
-    fontSize: 20,
-    fontWeight: "900",
-  },
-  sendLabel: {
-    color: "#FFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  note: {
-    color: THEME.colors.textMuted,
-    fontSize: 11,
-    textAlign: "center",
-    lineHeight: 16,
-    marginTop: 12,
-  },
-  noCredits: {
-    color: THEME.colors.secondaryLight,
-    fontSize: 12,
-    textAlign: "center",
-    marginTop: 8,
   },
   kickButton: {
     minHeight: 42,
