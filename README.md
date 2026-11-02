@@ -564,7 +564,5 @@ Credit transfers are disabled in both UI and backend.
 See [LevelPlay setup](docs/levelplay-rewards.md) for the five network adapters,
 consent, backend secrets, callback setup and the required native build.
 
-The Free button is hidden and CPX survey discovery is disabled; Torox support is
-configured for later activation. See [the rewards setup guide](docs/free-rewards.md) for
-backend secrets, provider callbacks, the $0.13 conversion, native builds, and
-production activation.
+The Free button remains hidden. See [the rewards setup guide](docs/levelplay-rewards.md) for
+backend configuration and production activation.

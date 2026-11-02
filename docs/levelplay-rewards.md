@@ -2,8 +2,7 @@
 
 **Current status: rewarded ads are disabled in both the mobile client and
 `free-rewards` Edge Function.** The client and server kill switches override
-dashboard credentials and environment flags. CPX survey discovery is also
-disabled, and the Free button is hidden. Existing signed callbacks are still handled so previously started
+dashboard credentials and environment flags. The Free button is hidden. Existing signed LevelPlay callbacks are still handled so previously started
 attempts, if any, can finish safely.
 
 When re-enabled, the Free screen can accumulate provider-reported revenue for
@@ -99,7 +98,7 @@ ADMOB_APP_ID_ANDROID=ca-app-pub-YOUR_PUBLISHER~YOUR_ANDROID_APP
 ```
 
 The native flag controls both Expo plugins and React Native autolinking. With it
-disabled, the existing survey-only build still works. Missing native modules in
+disabled, rewarded ads are unavailable in the build. Missing native modules in
 older binaries also disable the ad capability request. Do not flip this flag in
 an OTA update to a binary without the native SDKs. App version is now 1.3.0 and
 runtimeVersion follows appVersion; build a new native app for this integration.
@@ -218,7 +217,6 @@ a dollar. Every 130,000,000 units earns a credit; any remainder stays in the
 ad wallet. Repeated report entries and callbacks cannot add progress twice. Some
 provider values are estimates and cannot guarantee your actual cash payout. A
 reservation started under the earlier one-credit rule retains that promise.
-The ad and survey progress wallets are separate.
 
 A definite display failure cancels the reservation and releases its slot. Closing
 or skipping never cancels it, because the provider's reward event may arrive
@@ -247,7 +245,7 @@ the user's own tap. There is no automatic five-ad playback loop.
 
 LevelPlay's initialization user is tied to the signed-in account. After switching
 accounts in the same process, restart the app before watching another rewarded
-ad. Surveys and other app features remain available. This avoids assigning a
+ad. Other app features remain available. This avoids assigning a
 reward to the previous account when SDK initialization is reused.
 
 ## Report reconciliation and rollout

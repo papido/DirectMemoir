@@ -1,16 +1,16 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { creditUnitsToUsdMicros, gatewayIP, hash, secretMatches, usdMicros } from '../_shared/free-rewards.ts';
+import { hash, secretMatches } from '../_shared/free-rewards.ts';
 
 const reply = (status: number, body: string) => new Response(body, { status, headers: { 'Cache-Control': 'no-store' } });
 Deno.serve(async req => {
   if (req.method !== 'GET') return reply(405, '0');
   const q = new URL(req.url).searchParams;
   const provider = q.get('provider');
-  if (!['max','cpx','torox','levelplay'].includes(provider || '')) return reply(400, '0');
+  if (!['max','levelplay'].includes(provider || '')) return reply(400, '0');
   const prefix = provider!.toUpperCase();
   if (!secretMatches(q.get('key'), Deno.env.get(`${prefix}_CALLBACK_SECRET`))) return reply(401, '0');
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const user = q.get('user_id'), event = q.get('event_id') || q.get(provider === 'cpx' ? 'trans_id' : 'id');
+  const user = q.get('user_id'), event = q.get('event_id') || q.get('id');
   if (!user || !/^[a-f\d-]{36}$/i.test(user) || !event || event.length > 200) return reply(400, '0');
   try {
     if (provider === 'levelplay') {
@@ -50,36 +50,6 @@ Deno.serve(async req => {
       if (error) throw error;
       return reply(200, '1');
     }
-    let amount: number;
-    let reversal = false;
-    if (provider === 'cpx') {
-      const secret = Deno.env.get('CPX_SECURE_HASH');
-      if (!secret || !secretMatches(q.get('hash') || q.get('secure_hash'), hash('md5', `${event}-${secret}`))) return reply(401, '0');
-      if (!['1','2'].includes(q.get('status') || '')) return reply(400, '0');
-      reversal = q.get('status') === '2';
-      // CPX is configured to report user rewards in Credits. Its amount_local is
-      // credits (not dollars or publisher revenue); convert at $0.13 per credit.
-      if (Deno.env.get('CPX_REWARD_CURRENCY') !== 'Credits') return reply(503, '0');
-      amount = creditUnitsToUsdMicros(q.get('amount') || q.get('amount_local'));
-      if (!reversal && amount <= 0) return reply(400, '0');
-    } else {
-      const secret = Deno.env.get('TOROX_APP_TOKEN');
-      const offer = q.get('offer_id') || q.get('oid');
-      if (!secret || !offer || !secretMatches(q.get('sig'), hash('md5', `${offer}-${user}-${secret}`))) return reply(401, '0');
-      // Torox's legacy signature does not bind amounts or event IDs. Require
-      // its documented source IP as well as the private callback URL secret.
-      const allowed = (Deno.env.get('TOROX_CALLBACK_IPS') || '44.212.211.226').split(',').map(s => s.trim());
-      if (!allowed.includes(gatewayIP(req))) return reply(403, '0');
-      if ((q.get('currency') || q.get('currency_name')) !== 'USD') return reply(400, '0');
-      // The dashboard uses USD at 1 unit per USD. Convert user amount, not payout.
-      amount = usdMicros(q.get('amount')); reversal = amount < 0;
-      if (amount === 0) return reply(400, '0');
-      if (event === '100') return reply(200, '1'); // Acknowledge the dashboard tester without minting funds.
-    }
-    const { error } = await db.rpc('free_reward_offer_callback', { p_provider: provider, p_event_id: event,
-      p_user_id: user, p_amount_micros: amount, p_reversal: reversal });
-    if (error) throw error;
-    return reply(200, '1');
   } catch {
     return reply(500, '0'); // Retry without exposing signatures or callback URLs.
   }

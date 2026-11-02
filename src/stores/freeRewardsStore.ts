@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { Alert, Platform } from 'react-native';
-import { CPX_RESEARCH_ENABLED, rewardRequest, RewardStatus, SurveyResult, AdStatus } from '../services/freeRewards';
+import { rewardRequest, RewardStatus, AdStatus } from '../services/freeRewards';
 import { adDoNotSell, discardRewardedAd, nativeAdsAvailable, prepareRewardedAd, rewardedAdReady,
   setAdDoNotSell, showAdPrivacyOptions, showRewardedAd } from '../services/rewardedAds';
 import { useAuthStore } from './authStore';
@@ -12,8 +12,6 @@ type RewardsStore = {
   status: RewardStatus | null;
   adStatusReceivedAt: number | null;
   owner: string | null; error: string | null; notice: string | null;
-  surveys: SurveyResult | null; surveysLoading: boolean;
-  wall: { url: string; provider: 'cpx' | 'torox' } | null;
   adLoading: boolean; adReady: boolean; adDoNotSell: boolean;
   adChecking: boolean; locationChecksEnabled: boolean;
   adNetworkStatus: 'unknown' | 'checking' | 'allowed' | 'blocked' | 'unavailable';
@@ -21,8 +19,6 @@ type RewardsStore = {
   setLocationChecks: (enabled: boolean) => Promise<void>;
   open: () => Promise<void>; close: () => void; reset: () => void;
   refresh: () => Promise<void>;
-  checkSurveys: () => Promise<void>; openSurvey: () => Promise<void>;
-  openTorox: () => Promise<void>; closeWall: () => void;
   loadAd: () => Promise<void>; watchAd: () => Promise<void>;
   adPrivacy: () => Promise<void>; setAdDataSharing: (doNotSell: boolean) => Promise<void>;
 };
@@ -52,7 +48,6 @@ export const useFreeRewardsStore = create<RewardsStore>((set, get) => {
   return {
     visible: false, opening: false, busy: false,
     status: null, adStatusReceivedAt: null, owner: null, error: null, notice: null,
-    surveys: null, surveysLoading: false, wall: null,
     adLoading: false, adReady: false, adDoNotSell: true, adChecking: false, locationChecksEnabled: false,
     adNetworkStatus: 'unknown',
     checkAdNetwork: async () => {
@@ -77,27 +72,26 @@ export const useFreeRewardsStore = create<RewardsStore>((set, get) => {
       const owner = account();
       if (!owner) { Alert.alert('Sign in required', 'Sign in to earn free credits.'); return; }
       if (get().owner !== owner) get().reset();
-      set({ opening: true, owner, error: null, surveys: null, notice: null });
+      set({ opening: true, owner, error: null, notice: null });
       try {
         const state = await rewardRequest<RewardStatus>('bootstrap');
         if (account() !== owner || get().owner !== owner) return;
         accept(state, owner); set({ visible: true });
         if (state.adsEnabled && Platform.OS === 'ios') void get().checkAdNetwork();
         void adDoNotSell().then(value => { if (get().owner === owner) set({ adDoNotSell: value }); }).catch(() => {});
-        if (CPX_RESEARCH_ENABLED) void get().checkSurveys();
       } catch (error) {
         if (get().owner !== owner) return;
         if (get().visible) set({ error: message(error) });
         else Alert.alert('Free credits', message(error));
       } finally { if (get().owner === owner) set({ opening: false }); }
     },
-    close: () => { if (!get().busy && !get().adChecking && !get().adLoading) { discardRewardedAd(); set({ visible: false, wall: null, adReady: false, adLoading: false }); } },
+    close: () => { if (!get().busy && !get().adChecking && !get().adLoading) { discardRewardedAd(); set({ visible: false, adReady: false, adLoading: false }); } },
     reset: () => {
       networkCheckGeneration++;
       discardRewardedAd(); activeAdAttempt = null;
       set({ visible: false, opening: false, busy: false,
         status: null, adStatusReceivedAt: null, owner: null, error: null, notice: null,
-        surveys: null, surveysLoading: false, wall: null, adLoading: false, adReady: false, adDoNotSell: true,
+        adLoading: false, adReady: false, adDoNotSell: true,
         adChecking: false, locationChecksEnabled: false, adNetworkStatus: 'unknown' });
     },
     refresh: async () => {
@@ -109,29 +103,6 @@ export const useFreeRewardsStore = create<RewardsStore>((set, get) => {
       } catch (error) { if (get().owner === owner) set({ error: message(error) }); }
       finally { pollInFlight = false; }
     },
-    checkSurveys: async () => {
-      const { owner, status, surveysLoading } = get();
-      if (!CPX_RESEARCH_ENABLED || !owner || account() !== owner || !status?.cpxEnabled || surveysLoading) return;
-      set({ surveysLoading: true });
-      try { const result = await rewardRequest<SurveyResult>('surveys'); if (get().owner === owner && account() === owner) set({ surveys: result }); }
-      catch (error) { if (get().owner === owner) set({ surveys: { available: false, surveys: [] }, error: message(error) }); }
-      finally { if (get().owner === owner) set({ surveysLoading: false }); }
-    },
-    openSurvey: async () => {
-      if (!CPX_RESEARCH_ENABLED || get().busy || get().surveysLoading) return;
-      if (!get().surveys?.expiresAt || Date.parse(get().surveys!.expiresAt!) <= Date.now()) await get().checkSurveys();
-      const survey = get().surveys?.surveys[0];
-      if (get().surveys?.available && survey && get().owner === account()) set({ wall: { url: survey.url, provider: 'cpx' }, error: null });
-    },
-    openTorox: async () => {
-      const { owner, busy } = get();
-      if (!owner || owner !== account() || busy) return;
-      set({ busy: true, error: null });
-      try { const { url } = await rewardRequest<{ url: string }>('torox'); if (get().owner === owner && account() === owner) set({ wall: { url, provider: 'torox' } }); }
-      catch (error) { if (get().owner === owner) set({ error: message(error) }); }
-      finally { if (get().owner === owner) set({ busy: false }); }
-    },
-    closeWall: () => { set({ wall: null }); void get().refresh(); void useAuthStore.getState().refreshProfile(); },
     setLocationChecks: async enabled => {
       const owner = get().owner;
       if (!owner || owner !== account() || get().busy || get().adLoading || get().adChecking) return;

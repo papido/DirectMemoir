@@ -8,7 +8,7 @@ function run(file, mocks, globals={}, enabledFeatures=[]) {
   let source=fs.readFileSync(file,'utf8');
   // Exercise the future enabled branches in isolation while production stays paused.
   for(const feature of enabledFeatures) {
-    assert.ok(['CPX_RESEARCH_ENABLED','LEVELPLAY_REWARDED_ADS_ENABLED'].includes(feature));
+    assert.ok(['LEVELPLAY_REWARDED_ADS_ENABLED'].includes(feature));
     assert.ok(source.includes(`const ${feature} = false;`));
     source=source.replace(`const ${feature} = false;`,`const ${feature} = true;`);
   }
@@ -23,31 +23,9 @@ const adLocation=run('supabase/functions/_shared/ad-location.ts',{'./free-reward
   {fetch:async()=>new Response('US')});
 const adNetwork=run('supabase/functions/_shared/ad-network.ts',{'./free-rewards.ts':shared,'node:net':require('node:net')},
   {fetch:async()=>new Response(JSON.stringify({status:'ok','8.8.8.8':{detections:{vpn:false,proxy:false,tor:false,hosting:false,anonymous:false},network:{type:'Wireless'}}}))});
-test('reward amounts use exact decimal USD arithmetic and reject malformed values',()=>{
-  for(const [value,expected] of [['0.13',130000],['0.000001',1],['-0.13',-130000],['1',1000000]]) assert.equal(shared.usdMicros(value),expected);
-  for(const value of [null,'NaN','Infinity','1e3','0.1300001','-99999999','0x13']) assert.throws(()=>shared.usdMicros(value));
-});
-test('CPX credit units convert to the $0.13-per-credit ledger value',()=>{
-  assert.equal(shared.creditUnitsToUsdMicros('1'),130000);
-  assert.equal(shared.creditUnitsToUsdMicros('7.69'),999700);
-  assert.equal(shared.creditUnitsToUsdMicros('0.01'),1300);
-});
-test('CPX receives the final gateway IP rather than a client-forged forwarded prefix',()=>{
+test('gateway IP ignores a client-forged forwarded prefix',()=>{
   assert.equal(shared.gatewayIP(new Request('https://app.test',{headers:{'x-forwarded-for':'1.2.3.4, 8.8.8.8','x-real-ip':'1.2.3.4'}})),'8.8.8.8');
   assert.throws(()=>shared.gatewayIP(new Request('https://app.test',{headers:{'x-real-ip':'8.8.8.8'}})));
-});
-test('quick survey inventory requires short eligible surveys and safe new-design links',()=>{
-  const result=shared.quickSurveys({status:'success',surveys:[
-    {id:'slow',loi:6,href_new:'https://offers.cpx-research.com/slow'},
-    {id:'camera',loi:2,webcam:1,href_new:'https://offers.cpx-research.com/camera'},
-    {id:'bad',loi:2,href_new:'https://cpx-research.com.evil.test/'},
-    {id:'old',loi:2,href:'https://offers.cpx-research.com/old'},
-    {id:'five',loi:5,href_new:'https://offers.cpx-research.com/five'},
-    {id:'two',loi:2,href_new:'https://offers.cpx-research.com/two'},
-  ]},5);
-  assert.deepEqual(Array.from(result,x=>x.id),['two','five']);
-  assert.equal(shared.safeProviderURL('javascript:alert(1)','torox'),null);
-  assert.equal(shared.safeProviderURL('https://user:secret@wall.torox.io/','torox'),null);
 });
 const user='00000000-0000-4000-8000-000000000001';
 function callback() {
@@ -89,40 +67,25 @@ test('MAX requires a private callback secret, valid event token, bound ad unit a
   delete f.env.MAX_EVENT_KEY;
   assert.equal((await f.invoke(params)).status,401);
 });
-test('CPX converts its user reward in Credits and rejects unsigned, malformed, or unconfigured grants',async()=>{
-  const f=callback(),params={provider:'cpx',key:'cpx-secret',user_id:user,event_id:'tx',hash:shared.hash('md5','tx-cpx-hash'),status:'1',amount:'1',amount_usd:'1000'};
-  assert.equal((await f.invoke({...params,hash:'forged'})).status,401);
-  assert.equal((await f.invoke({...params,status:'pending'})).status,400);
+test('removed survey callbacks reject both providers without changing rewards',async()=>{
+  const f=callback();
+  for(const provider of ['cpx','torox']) {
+    const result=await f.invoke({provider,key:`${provider}-secret`,user_id:user,event_id:'event'});
+    assert.equal(result.status,400);
+  }
   assert.equal(f.calls.length,0);
-  assert.equal((await f.invoke(params)).status,200);
-  assert.equal(f.calls[0].args.p_amount_micros,130000);
-  assert.equal((await f.invoke({...params,status:'2'})).status,200);
-  assert.equal(f.calls[1].args.p_reversal,true);
-  delete f.env.CPX_REWARD_CURRENCY;
-  assert.equal((await f.invoke(params)).status,503);
-});
-test('Torox requires its source IP, private secret, signature, and USD user amount; tester never grants',async()=>{
-  const f=callback(),params={provider:'torox',key:'torox-secret',user_id:user,event_id:'conversion',offer_id:'offer',sig:shared.hash('md5',`offer-${user}-torox-token`),amount:'0.13',currency:'USD',payout:'1000'};
-  assert.equal((await f.invoke(params,'44.212.211.226, 8.8.8.8')).status,403);
-  assert.equal((await f.invoke({...params,currency:'Coins'})).status,400);
-  assert.equal((await f.invoke({...params,event_id:'100'})).status,200);
-  assert.equal(f.calls.length,0);
-  assert.equal((await f.invoke(params)).status,200);
-  assert.equal(f.calls[0].args.p_amount_micros,130000);
-  assert.equal(await (await f.invoke({...params,amount:'-0.13',event_id:'reversal'})).text(),'1');
-  assert.equal(f.calls[1].args.p_reversal,true);
 });
 test('client reward API binds the verified account and IP; it exposes no client verification or currency grant action',async()=>{
   let handler;const calls=[],fetches=[];
-  const env={FREE_REWARDS_ENABLED:'true',CPX_APP_ID:'test-app',CPX_SECURE_HASH:'test-hash',CPX_CALLBACK_SECRET:'callback-secret'};
+  const env={FREE_REWARDS_ENABLED:'true'};
   let sessionUser={id:user};
   const db={auth:{getUser:async()=>({data:{user:sessionUser}})},rpc:async(name,args)=>{
     calls.push({name,args});return {data:{tier:null,country:null}};
   }};
   run('supabase/functions/free-rewards/index.ts',{'https://esm.sh/@supabase/supabase-js@2.39.0':{createClient:()=>db},'../_shared/free-rewards.ts':shared,'../_shared/ad-location.ts':adLocation,'../_shared/ad-network.ts':adNetwork},
-    {Deno:{env:{get:key=>env[key]},serve:f=>{handler=f;}},fetch:async url=>{fetches.push(new URL(url));return new Response(JSON.stringify({status:'success',surveys:[{id:'short',loi:4,webcam:0,href_new:'https://offers.cpx-research.com/short'}]}));}},['CPX_RESEARCH_ENABLED']);
+    {Deno:{env:{get:key=>env[key]},serve:f=>{handler=f;}},fetch:async url=>{fetches.push(url);throw new Error('Unexpected provider request');}});
   const invoke=(body,headers={})=>handler(new Request('https://app.test',{method:'POST',headers:{Authorization:'Bearer user-jwt','content-type':'application/json','x-forwarded-for':'8.8.8.8',...headers},body:JSON.stringify(body)}));
-  for(const action of ['verify','grant','geo','free_reward_offer_callback']) assert.equal((await invoke({action})).status,400);
+  for(const action of ['verify','grant','geo','free_reward_offer_callback','surveys','torox']) assert.equal((await invoke({action})).status,400);
   assert.equal(calls.length,0);
   const response=await invoke({action:'bootstrap',user_id:'another-user',country:'US',tier:1,ip:'1.2.3.4'});
   assert.equal(response.status,200);
@@ -130,10 +93,6 @@ test('client reward API binds the verified account and IP; it exposes no client 
   assert.equal(calls[0].args.p_user_id,user);
   assert.equal(calls[0].args.p_tier,undefined);
   assert.equal(fetches.length,0);
-  const surveyResponse=await invoke({action:'surveys'});
-  assert.equal(surveyResponse.status,200);
-  assert.equal((await surveyResponse.json()).available,true);
-  assert.equal(fetches[0].searchParams.get('ip_user'),'8.8.8.8');
   sessionUser={id:user,is_anonymous:true};
   assert.equal((await invoke({action:'status'})).status,401);
   sessionUser=null;
@@ -186,7 +145,7 @@ test('LevelPlay API stages only configured native clients and binds reservations
   assert.equal((await invoke({action:'ad-start',platform:'ios',adClientVersion:2})).status,503);
 });
 
-test('paused ads and CPX remain unavailable even with every provider and rollout setting configured',async()=>{
+test('paused ads and removed surveys stay unavailable with provider settings configured',async()=>{
   let handler;const calls=[];
   const env={FREE_REWARDS_ENABLED:'true',CPX_APP_ID:'app',CPX_SECURE_HASH:'hash',CPX_CALLBACK_SECRET:'callback',
     LEVELPLAY_ADS_ENABLED:'true',LEVELPLAY_REVENUE_PIPELINE_READY:'true',LEVELPLAY_TEST_USER_IDS:user,
@@ -201,9 +160,10 @@ test('paused ads and CPX remain unavailable even with every provider and rollout
   const invoke=action=>handler(new Request('https://app.test',{method:'POST',headers:{Authorization:'Bearer jwt','content-type':'application/json','x-forwarded-for':'8.8.8.8'},
     body:JSON.stringify({action,platform:'ios',adClientVersion:4})}));
   const state=await (await invoke('status')).json();
-  assert.equal(state.adsEnabled,false);assert.equal(state.cpxEnabled,false);assert.equal(state.adConfig,null);
+  assert.equal(state.adsEnabled,false);assert.equal(state.adConfig,null);
   assert.equal((await invoke('ad-start')).status,503);
-  assert.equal((await (await invoke('surveys')).json()).available,false);
+  assert.equal((await invoke('surveys')).status,400);
+  assert.equal((await invoke('torox')).status,400);
   assert.equal(calls.some(x=>x.args.p_action==='start'||x.args.p_action==='provider_open'),false);
 });
 

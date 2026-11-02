@@ -46,6 +46,25 @@ const ad = async (db, action, attempt = null, event = null, owner = user, countr
 const offer = async (db, provider, event, amount, reversal = false, owner = user) =>
   (await db.query('select free_reward_offer_callback($1,$2,$3,$4,$5) as result', [provider,event,owner,amount,reversal])).rows[0].result;
 
+test('retiring survey callbacks preserves historical progress and credited balances', async () => {
+  const db = await setup();
+  try {
+    await offer(db, 'cpx', 'past-completion', 190000);
+    const removal = fs.readdirSync('supabase/migrations').find(name => name.endsWith('_remove_survey_reward_callback.sql'));
+    const sql = fs.readFileSync(`supabase/migrations/${removal}`, 'utf8');
+    await db.exec(sql);
+    await db.exec(sql);
+    const state = await db.query(`select p.credits_balance, a.offer_micros,
+      (select count(*)::int from free_offer_events where user_id = p.id) as events,
+      to_regprocedure('public.free_reward_offer_callback(text,text,uuid,bigint,boolean)') as callback
+      from profiles p join free_reward_accounts a on a.user_id = p.id where p.id = $1`, [user]);
+    assert.equal(state.rows[0].credits_balance, 1);
+    assert.equal(Number(state.rows[0].offer_micros), 60000);
+    assert.equal(state.rows[0].events, 1);
+    assert.equal(state.rows[0].callback, null);
+  } finally { await db.close(); }
+});
+
 test('five verified and closed ads grant exactly one credit; timers survive requests', async () => {
   const db = await setup();
   try {

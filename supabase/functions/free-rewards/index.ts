@@ -1,5 +1,4 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { gatewayIP, hash, quickSurveys, safeProviderURL } from '../_shared/free-rewards.ts';
 import { AdLocationError, verifyAdLocation } from '../_shared/ad-location.ts';
 import { AdNetworkError, checkIosAdNetwork, requireIosAdNetwork } from '../_shared/ad-network.ts';
 
@@ -7,12 +6,9 @@ const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Orig
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store' };
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
-const surveys = new Map<string, { until: number; data: unknown }>();
 // Keep rewarded ads off in both the mobile client and this endpoint until
 // intentionally re-enabled. Environment flags cannot override this kill switch.
 const LEVELPLAY_REWARDED_ADS_ENABLED = false;
-// Stop new CPX inventory requests until intentionally re-enabled.
-const CPX_RESEARCH_ENABLED = false;
 
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers });
@@ -25,7 +21,7 @@ Deno.serve(async req => {
   if (authError || !user || user.is_anonymous) return reply(401, { error: 'Sign in to earn free credits.' });
   let body: any;
   try { body = await req.json(); } catch { return reply(400, { error: 'Invalid JSON' }); }
-  if (!['bootstrap','status','surveys','torox','ad-network','ad-check','ad-start','ad-cancel','ad-closed','ad-impression'].includes(body?.action)) return reply(400, { error: 'Unknown action' });
+  if (!['bootstrap','status','ad-network','ad-check','ad-start','ad-cancel','ad-closed','ad-impression'].includes(body?.action)) return reply(400, { error: 'Unknown action' });
   const action = async (name: string, params: Record<string, unknown> = {}) => {
     const { data, error } = await db.rpc('free_reward_ad_action', { p_user_id: user.id, p_action: name, ...params });
     if (error) throw new Error(error.message);
@@ -34,8 +30,6 @@ Deno.serve(async req => {
   try {
     const state = await action('status');
 
-    const cpxReady = CPX_RESEARCH_ENABLED && !!(Deno.env.get('CPX_APP_ID') && Deno.env.get('CPX_SECURE_HASH') && Deno.env.get('CPX_CALLBACK_SECRET'));
-    const toroxReady = !!(Deno.env.get('TOROX_PLACEMENT_ID') && Deno.env.get('TOROX_APP_TOKEN') && Deno.env.get('TOROX_CALLBACK_SECRET'));
     const platform = body.platform === 'ios' ? 'IOS' : body.platform === 'android' ? 'ANDROID' : null;
     const appKey = platform && Deno.env.get(`LEVELPLAY_APP_KEY_${platform}`);
     const adUnitId = platform && Deno.env.get(`LEVELPLAY_REWARDED_AD_UNIT_${platform}`);
@@ -53,7 +47,7 @@ Deno.serve(async req => {
       if (error) throw new Error(error.message);
       return data;
     };
-    const capabilities = { adsEnabled, cpxEnabled: cpxReady, toroxEnabled: toroxReady,
+    const capabilities = { adsEnabled,
       adConfig: adsEnabled ? { appKey, adUnitId, placement } : null };
     if (body.action === 'ad-network') {
       if (!adsEnabled || platform !== 'IOS') return reply(503, { error: 'Rewarded ads are unavailable.', code: 'NETWORK_CHECK_UNAVAILABLE' });
@@ -82,44 +76,6 @@ Deno.serve(async req => {
       if (error) throw new Error(error.message);
       return reply(200, { recorded: true });
     }
-    if (body.action === 'surveys') {
-      if (!cpxReady) return reply(200, { available: false, surveys: [] });
-      const clientIP = gatewayIP(req);
-      const cacheKey = `${user.id}:${clientIP}`;
-      const cached = surveys.get(cacheKey);
-      if (cached && cached.until > Date.now()) return reply(200, cached.data);
-      await action('provider_open');
-      const url = new URL('https://live-api.cpx-research.com/api/get-surveys.php');
-      const params = { app_id: Deno.env.get('CPX_APP_ID')!, ext_user_id: user.id,
-        secure_hash: hash('md5', `${user.id}-${Deno.env.get('CPX_SECURE_HASH')}`),
-        // CPX requires the user's connection IP for survey matching. Pass it
-        // through without a separate country or VPN lookup.
-        ip_user: clientIP, output_method: 'api', limit: '50', user_agent: req.headers.get('user-agent') || '' };
-      Object.entries(params).forEach(([k,v]) => url.searchParams.set(k,v));
-      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error('Survey availability could not be checked.');
-      const results = quickSurveys(await response.json(), 5);
-      const data = { available: results.length > 0, surveys: results, expiresAt: new Date(Date.now() + 120000).toISOString() };
-      if (surveys.size > 1000) surveys.clear();
-      surveys.set(cacheKey, { until: Date.now() + 120000, data });
-      return reply(200, data);
-    }
-    if (body.action === 'torox') {
-      if (!toroxReady) return reply(503, { error: 'Games and tasks are unavailable.' });
-      await action('provider_open');
-      const url = new URL('https://api.wall.torox.io/partner/session');
-      url.searchParams.set('placement_id', Deno.env.get('TOROX_PLACEMENT_ID')!);
-      url.searchParams.set('token', Deno.env.get('TOROX_APP_TOKEN')!);
-      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ player: { uid: user.id } }), signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error('Games and tasks could not be opened.');
-      const result = await response.json();
-      const wallURL = result.ok && safeProviderURL(result.wall_url, 'torox');
-      if (!wallURL) throw new Error('Games and tasks could not be opened.');
-      return reply(200, { url: wallURL });
-    }
-    // Only new native clients need the LevelPlay ledger. Older installed apps
-    // continue to use the survey API while this migration/build rolls out.
     const adState = [1,2,3,4].includes(body.adClientVersion) ? await adAction('status') : {};
     return reply(200, { ...state, ...adState, ...capabilities });
   } catch (error) {
